@@ -4,8 +4,8 @@ use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink, IdleUnit,
-    MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
+    AttackPreview, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    IdleUnit, MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
     TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
     UnloadCommandRequested,
 };
@@ -203,7 +203,7 @@ pub struct CanUnload;
 /// The exchanges presentation was last told about, so unchanged ones are not
 /// re-sent every frame.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct EmittedAttackPreview(AttackPreviewChanged);
+pub(crate) struct EmittedAttackPreview(Option<AttackPreview>);
 
 /// Take back an exchange the page was told of as the board is left, telling
 /// it so.
@@ -211,7 +211,7 @@ fn withdraw_attack_preview(
     mut preview: ResMut<EmittedAttackPreview>,
     sink: Option<Res<EventSink<AttackPreviewChanged>>>,
 ) {
-    if std::mem::take(&mut preview.0) != AttackPreviewChanged::default()
+    if preview.0.take().is_some()
         && let Some(sink) = sink
     {
         sink.emit(AttackPreviewChanged::default());

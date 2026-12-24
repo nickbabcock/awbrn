@@ -9,60 +9,48 @@ import {
   BoardMenuShell,
   boardMenuStyles,
   followPointerCursor,
-  type AnchorClearance,
   type BoardMenuPresentation,
 } from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
+import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { LAB_RULE, LabTag } from "#/matches/components/UnitRules.tsx";
+import type { ProductionMenu } from "#/engine/store.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { ProductionOption, ProductionSite, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 interface BuildMenuProps {
-  /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
-  anchor: { x: number; y: number } | null;
-  /** How far the menu stays from the anchor, to leave its tile in view. */
-  anchorClearance?: AnchorClearance;
-  /** The tile the menu is about: the menu follows it as the camera moves. */
-  anchorTile?: { x: number; y: number } | null;
   /** Why the commands are inert, when they are. */
   disabledReason?: string;
   factionCode: string;
   funds: number | null;
-  isEnabled: boolean;
-  /** The sheet only: false while it leaves. */
+  /** The sheet only: false while it leaves, when it takes no order. */
   isOpen?: boolean;
-  onBuild: (unit: UnitKind) => void;
+  menu: ProductionMenu;
+  onBuild: (unit: UnitKind, site: ProductionSite) => void;
   onDismiss: () => void;
   /** Hands the keyboard back to the board once the menu has closed. */
   onRestoreFocus: () => void;
-  options: ProductionOption[];
   presentation: BoardMenuPresentation;
-  site: ProductionSite;
 }
 
 export function BuildMenu({
-  anchor,
-  anchorClearance,
-  anchorTile,
   disabledReason,
   factionCode,
   funds,
-  isEnabled,
-  isOpen,
+  isOpen = true,
+  menu: { anchor, options, site },
   onBuild,
   onDismiss,
   onRestoreFocus,
-  options,
   presentation,
-  site,
 }: BuildMenuProps) {
   return (
     <BoardMenuShell
-      anchor={anchor}
-      anchorClearance={anchorClearance}
-      anchorTile={anchorTile}
+      anchor={anchor ?? null}
+      anchorClearance={menuClearance}
+      anchorTile={site}
       isOpen={isOpen}
       label={`Build at ${facilityLabel(site)}${funds === null ? "" : `, ${funds.toLocaleString("en-US")} to spend`}`}
       onDismiss={onDismiss}
@@ -75,8 +63,9 @@ export function BuildMenu({
           factionCode={factionCode}
           funds={funds}
           isSheet={isSheet}
-          isEnabled={isEnabled}
-          onBuild={onBuild}
+          onBuild={(unit) => {
+            if (isOpen) onBuild(unit, site);
+          }}
           options={options}
           spriteScale={spriteScale}
         />
@@ -97,7 +86,6 @@ function BuildMenuBody({
   factionCode,
   funds,
   isSheet,
-  isEnabled,
   onBuild,
   options,
   spriteScale,
@@ -106,7 +94,6 @@ function BuildMenuBody({
   factionCode: string;
   funds: number | null;
   isSheet: boolean;
-  isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
   options: ProductionOption[];
   spriteScale: 1 | 2;
@@ -158,20 +145,19 @@ function BuildMenuBody({
             ) : (
               <BuildRow
                 factionCode={factionCode}
+                disabledReason={disabledReason}
                 isAffordable={funds === null ? option.affordable : option.cost <= funds}
-                isEnabled={isEnabled}
                 key={option.unit}
                 onBuild={onBuild}
                 option={option}
                 spriteScale={spriteScale}
-                title={disabledReason}
               />
             ),
           )}
         </VStack>
       )}
 
-      {isEnabled || !disabledReason ? null : (
+      {disabledReason === undefined ? null : (
         <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
           <Text color="secondary" type="supporting">
             {disabledReason}
@@ -205,29 +191,27 @@ function FundsLine({ funds }: { funds: number | null }) {
  * rather than as a catalog.
  */
 function BuildRow({
+  disabledReason,
   factionCode,
   isAffordable,
-  isEnabled,
   onBuild,
   option,
   spriteScale,
-  title,
 }: {
+  disabledReason?: string;
   factionCode: string;
   /** By the funds now, which can change while the menu is open. */
   isAffordable: boolean;
-  isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
   option: ProductionOption;
   spriteScale: 1 | 2;
-  title?: string;
 }) {
   const spriteStyle = unitSpriteStyle(option.unit, factionCode, 2);
-  const isOrderable = isEnabled && isAffordable;
+  const isEnabled = disabledReason === undefined;
 
   return (
     <button
-      disabled={!isOrderable}
+      disabled={!isEnabled || !isAffordable}
       aria-label={
         isAffordable
           ? undefined
@@ -237,7 +221,7 @@ function BuildRow({
       // The cursor follows the pointer rather than doubling it: entering a row
       // moves the one cursor there, so hover and keyboard never light two rows.
       onPointerMove={followPointerCursor}
-      title={isEnabled ? undefined : title}
+      title={disabledReason}
       type="button"
       {...stylex.props(
         boardMenuStyles.row,

@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use awvm::combat::{self, Forecast, Side};
+use awvm::combat::{self, Fate, Forecast, Side};
 use awvm::commander;
 use awvm::ruleset::{self, MovementClass, Terrain, TerrainTrait, UnitKind};
 use awvm::semantic::{
@@ -3980,7 +3980,7 @@ impl Scorer<'_> {
         let mut score = parts.exchange;
         // A kill is worth the count as well as the funds, and only the worst
         // roll proves one. The best roll destroying it is a hope.
-        if forecast.destroys() {
+        if forecast.target_fate() == Fate::Falls {
             parts.guaranteed_removal = weights.unit_count;
             score += weights.unit_count;
         }
@@ -4113,7 +4113,7 @@ impl Scorer<'_> {
         let before = self.urgency(points, rate(capture_progress(defender)));
         // A kill resets the tile, so the whole of the urgency goes away. The
         // worst roll is what proves one.
-        let after = if forecast.destroys() {
+        let after = if forecast.target_fate() == Fate::Falls {
             0.0
         } else {
             let dealt = u8::try_from(forecast.attack.low).unwrap_or(u8::MAX);

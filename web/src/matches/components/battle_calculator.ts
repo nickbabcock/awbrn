@@ -1,10 +1,9 @@
+import { span } from "#/matches/components/attack_forecast.ts";
 import type {
-  BattleBracket,
   BattleFighter,
   BattleImpossible,
   BattleResult,
   BattleSide,
-  CatalogDomain,
   CatalogTerrain,
   CatalogUnit,
   CommanderKind,
@@ -52,27 +51,6 @@ export function barsToPoints(bars: number): number {
  */
 export function pointsToBars(points: number): number {
   return Math.max(1, Math.min(10, Math.ceil(points / HEALTH_STEP)));
-}
-
-/**
- * The ground a unit is put on when nothing has said otherwise.
- *
- * Chosen per domain because a picker that opened every unit on a plain would
- * open a Battleship on dry land, and the first number a player read would be
- * one they had to correct before it meant anything.
- */
-export function defaultTerrain(domain: CatalogDomain): Terrain {
-  switch (domain) {
-    case "sea":
-      return "sea";
-    // Air units are not on the ground at all. The plain is the neutral choice
-    // for them the way the road is for nothing else: it is what the map is
-    // mostly made of.
-    case "air":
-      return "plain";
-    default:
-      return "plain";
-  }
 }
 
 /**
@@ -200,11 +178,6 @@ export function commanderFrom(coKey: string | undefined): CommanderKind | undefi
   return coKey as CommanderKind;
 }
 
-/** `65–75`, or one figure when no commander in the exchange grants luck. */
-export function span({ low, high }: BattleBracket): string {
-  return low === high ? `${low}` : `${low}–${high}`;
-}
-
 /** Funds, grouped the way money is read. */
 export function formatFunds(value: number): string {
   return value.toLocaleString("en-US");
@@ -225,26 +198,17 @@ export function engagementLabel(
   attackerName: string,
   targetName: string,
   target: BattleFighter,
-  result: BattleResult | undefined,
-  reason: BattleImpossible | undefined,
+  { damage, fate, reply, valueDealt }: BattleResult,
 ): string {
-  const who = `${targetName} at ${pointsToBars(target.health)} HP`;
-  if (!result) {
-    return `${attackerName} against ${who}: ${(reason && impossibleLabel(reason)) ?? "no forecast"}`;
-  }
-
-  const outcome = result.destroys
-    ? ", destroying it"
-    : result.mayDestroy
-      ? ", possibly destroying it"
-      : "";
-  const reply = result.counter
-    ? `, taking ${span(result.counter)}%${result.counterFirst ? " first" : " back"} and losing ${fundsSpan(result.valueTaken ?? { low: 0, high: 0 })} funds`
-    : result.destroys
+  const outcome =
+    fate === "falls" ? ", destroying it" : fate === "mayFall" ? ", possibly destroying it" : "";
+  const answer = reply
+    ? `, taking ${span(reply.damage)}%${reply.first ? " first" : " back"} and losing ${fundsSpan(reply.value)} funds`
+    : fate === "falls"
       ? ""
       : ", with no reply";
 
-  return `${attackerName} against ${who}: dealing ${span(result.damage)}%${outcome}, worth ${fundsSpan(result.valueDealt)} funds${reply}.`;
+  return `${attackerName} against ${targetName} at ${pointsToBars(target.health)} HP: dealing ${span(damage)}%${outcome}, worth ${fundsSpan(valueDealt)} funds${answer}.`;
 }
 
 /** The catalog entry for a kind, which every picker needs and none may guess. */

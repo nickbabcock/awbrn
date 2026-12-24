@@ -2,9 +2,10 @@ import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { UnitSprite } from "#/matches/components/AttackEngagement.tsx";
 import { PowerStars, powerName } from "#/matches/components/Armies.tsx";
+import { uiAtlasSpriteStyle, unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import {
+  aimedAttack,
   dealFigure,
   engagementLabel,
   healthBoxes,
@@ -22,9 +23,10 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type {
   AttackAim,
   AttackForecast,
-  AttackPreviewChanged,
+  AttackPreview,
   PlayerRosterEntry,
   Tile,
+  UnitBadge,
 } from "#/wasm/awbrn_wasm.js";
 
 /** What the targets in reach need besides the forecasts. */
@@ -33,7 +35,7 @@ interface TargetsProps {
   entry: PlayerRosterEntry | null;
   onAim: (target: Tile) => void;
   ownerOf?: (factionCode: string) => string | null;
-  preview: AttackPreviewChanged;
+  preview: AttackPreview;
 }
 
 /**
@@ -47,7 +49,7 @@ export function PhoneTargets({
   const { entry, onAim, ownerOf, preview } = targets;
   const ref = useRef<HTMLElement>(null);
   useCoverReport(ref, onCover);
-  const aimed = preview.aimed === undefined ? null : (preview.targets[preview.aimed] ?? null);
+  const aimed = aimedAttack(preview);
   const rowRef = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     // The row alone scrolls: `scrollIntoView` would scroll the page too.
@@ -63,8 +65,8 @@ export function PhoneTargets({
       row.scrollTop = down;
     }
   }, [preview.aimed]);
-  const reach = aimed && entry ? reachOf(entry, aimed) : null;
-  const lines = aimed ? forecastLines(aimed, preview, entry) : [];
+  const reach = aimed ? reachOf(entry, aimed) : null;
+  const lines = aimed ? forecastLines(aimed.forecast, preview.attacker, entry, reach) : [];
   return (
     <VStack aria-label="In reach" gap={0} ref={ref} role="group" xstyle={styles.rise}>
       <ul ref={rowRef} {...stylex.props(styles.cards)}>
@@ -120,7 +122,7 @@ function TargetKey({
 }) {
   const { forecast, target } = aim;
   const what = forecast.target;
-  const fills = entry !== null && reachOf(entry, aim)?.fills === "surely";
+  const fills = reachOf(entry, aim)?.fills === "surely";
   return (
     <button
       aria-label={`${engagementLabel("Aim at", forecast, target, ownerOf)}${fills ? ", filling your CO power" : ""}`}
@@ -130,18 +132,28 @@ function TargetKey({
       {...stylex.props(styles.card, isAimed && styles.cardAimed)}
     >
       {what.type === "unit" ? (
-        <UnitSprite
-          badge={forecast.healthHidden ? { ...what, health: undefined } : what}
-          scale={2}
-        />
+        <UnitSprite badge={what} scale={2} />
       ) : (
         // A tile has no art to be told by.
         <span {...stylex.props(styles.name)}>{what.name}</span>
       )}
-      <span {...stylex.props(styles.figures)}>
-        <Exchange forecast={forecast} isAimed={isAimed} />
-      </span>
+      <ExchangeFigures forecast={forecast} isAimed={isAimed} />
     </button>
+  );
+}
+
+/** An exchange at the end of a key, one figure over the other. */
+export function ExchangeFigures({
+  forecast,
+  isAimed,
+}: {
+  forecast: AttackForecast;
+  isAimed?: boolean;
+}) {
+  return (
+    <span {...stylex.props(styles.figures)}>
+      <Exchange forecast={forecast} isAimed={isAimed} />
+    </span>
   );
 }
 
@@ -151,12 +163,12 @@ function Exchange({ forecast, isAimed = false }: { forecast: AttackForecast; isA
   return (
     <>
       <b {...stylex.props(styles.figure)}>
-        {forecast.destroys && !isAimed ? "Destroyed" : `${dealFigure(forecast)}%`}
+        {forecast.fate === "falls" && !isAimed ? "Destroyed" : `${dealFigure(forecast)}%`}
       </b>
       {take === null ? null : (
         <span>
           {/* A commander who answers first is answered for before the strike. */}
-          {forecast.counterFirst ? "Take first " : "Take "}
+          {forecast.reply?.first ? "Take first " : "Take "}
           <b {...stylex.props(styles.figure, styles.takeSmall)}>{take}</b>
         </span>
       )}
@@ -201,7 +213,7 @@ function BoardLabels({
   preview,
 }: {
   entry: PlayerRosterEntry | null;
-  preview: AttackPreviewChanged;
+  preview: AttackPreview;
 }) {
   const ref = useRef<HTMLElement>(null);
   const isSmall = useGameStore((state) => (state.boardView?.scale ?? 0) * TILE_PX < SMALL_TILE);
@@ -216,7 +228,7 @@ function BoardLabels({
   const aimed = shown.indexOf(preview.targets[preview.aimed ?? -1]!);
 
   // Written straight onto the labels in the frame the view changed in, as a
-  // menu's place is (`BoardAnchoredPanel`): a render would trail the board.
+  // menu's place is (`BoardAnchoredMenu`): a render would trail the board.
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -282,7 +294,7 @@ function Plate({
   aim: AttackAim;
   entry: PlayerRosterEntry | null;
   isSmall: boolean;
-  preview: AttackPreviewChanged;
+  preview: AttackPreview;
 }) {
   const { forecast } = aim;
   const take = takeFigure(forecast);
@@ -292,13 +304,13 @@ function Plate({
         <b {...stylex.props(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
         {take === null ? null : (
           <span {...stylex.props(styles.take)}>
-            {forecast.counterFirst ? "Take first" : "Take"}
+            {forecast.reply?.first ? "Take first" : "Take"}
             <b {...stylex.props(styles.takeFigure)}>{take}</b>
           </span>
         )}
       </span>
       {isSmall ? null : <HealthBoxes forecast={forecast} />}
-      {forecastLines(aim, preview, entry).map((line) => (
+      {forecastLines(forecast, preview.attacker, entry, reachOf(entry, aim)).map((line) => (
         <b key={line} {...stylex.props(styles.words)}>
           {line}
         </b>
@@ -309,14 +321,14 @@ function Plate({
 
 /** What the figures and the boxes leave unsaid of the attack, a line each. */
 function forecastLines(
-  { charge, forecast }: AttackAim,
-  preview: AttackPreviewChanged,
+  forecast: AttackForecast,
+  attacker: UnitBadge,
   entry: PlayerRosterEntry | null,
+  reach: PowerReach | null,
 ): string[] {
-  const reach = entry && charge ? powerReach(entry, charge.attacker) : null;
   return [
     outcomeWords(forecast),
-    replyWords(forecast, preview.attacker?.name ?? "unit"),
+    replyWords(forecast, attacker.name),
     entry === null || reach === null || reach.fills === "no"
       ? null
       : `${reach.fills === "surely" ? "Fills" : "Might fill"} ${powerName(entry, reach.level)}`,
@@ -355,8 +367,33 @@ function HealthBoxes({
   );
 }
 
-function reachOf(entry: PlayerRosterEntry, aim: AttackAim): PowerReach | null {
-  return aim.charge ? powerReach(entry, aim.charge.attacker) : null;
+function reachOf(entry: PlayerRosterEntry | null, aim: AttackAim): PowerReach | null {
+  return entry && aim.charge ? powerReach(entry, aim.charge.attacker) : null;
+}
+
+/** The health at which the board stops drawing a number on a unit. */
+const FULL_HEALTH = 10;
+
+/** A unit as the board draws it, wearing its health in the corner once it is not whole. */
+export function UnitSprite({ badge, scale }: { badge: UnitBadge; scale: 1 | 2 }) {
+  const sprite = unitSpriteStyle(badge.unit, badge.factionCode, scale);
+  if (!sprite) return null;
+  const digit =
+    badge.health === undefined
+      ? uiAtlasSpriteStyle("Healthv2/Question.png", scale)
+      : badge.health < FULL_HEALTH
+        ? uiAtlasSpriteStyle(`Healthv2/${badge.health}.png`, scale)
+        : null;
+  const { height, width } = unitSpriteSize(scale);
+  return (
+    <Stack as="span" height={height} width={width} xstyle={styles.unitSprite}>
+      {/* Raw spans: the sprite and its digit are inline atlas crops. */}
+      <span aria-hidden="true" style={sprite} {...stylex.props(styles.sprite)} />
+      {digit ? (
+        <span aria-hidden="true" style={digit} {...stylex.props(styles.healthDigit)} />
+      ) : null}
+    </Stack>
+  );
 }
 
 /** The light outline of a target's row: its own words, held back. */
@@ -364,6 +401,20 @@ const ROW_EDGE = "color-mix(in srgb, currentColor 45%, transparent)";
 const SIDE = pageLayout.sidewaysMedia;
 
 const styles = stylex.create({
+  unitSprite: {
+    position: "relative",
+    display: "block",
+    flex: "0 0 auto",
+  },
+  sprite: {
+    display: "block",
+  },
+  healthDigit: {
+    position: "absolute",
+    insetInlineEnd: 0,
+    insetBlockEnd: 0,
+    display: "block",
+  },
   name: {
     minInlineSize: 0,
     paddingInlineStart: "4px",
@@ -380,6 +431,9 @@ const styles = stylex.create({
     flexShrink: 0,
     gap: "3px",
     marginInlineStart: "auto",
+    fontSize: "12px",
+    fontStretch: "88%",
+    fontWeight: 600,
     lineHeight: 1,
     textAlign: "end",
     whiteSpace: "nowrap",

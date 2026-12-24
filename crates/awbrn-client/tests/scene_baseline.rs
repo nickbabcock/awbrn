@@ -2188,11 +2188,11 @@ fn listen_for_aim_and_reading(app: &mut App) -> Told {
 /// Whether the page is showing an exchange, and a reading, by what it was
 /// told last.
 fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) {
-    let aimed = previews
-        .lock()
-        .unwrap()
-        .last()
-        .is_some_and(|told| told.aimed.is_some());
+    let aimed = previews.lock().unwrap().last().is_some_and(|told| {
+        told.preview
+            .as_ref()
+            .is_some_and(|preview| preview.aimed.is_some())
+    });
     let read = readings
         .lock()
         .unwrap()

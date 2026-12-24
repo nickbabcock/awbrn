@@ -80,7 +80,6 @@ import {
 } from "#/ui/icons.tsx";
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
-import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import { PlannerMissiles } from "./PlannerMissiles.tsx";
 
 type PlannerEdit = Parameters<GameRunner["editPlanner"]>[0];
@@ -516,7 +515,6 @@ export function PlannerBoard({
       anchorTile={unitActions.destination}
       armed={unitActions.armed ?? undefined}
       attacker={unitActions.attacker ?? undefined}
-      isEnabled
       onChoose={(index) => ask(runner.chooseUnitAction(index), "The order could not be given.")}
       onCover={coverBoard}
       onDismiss={(how) =>
@@ -539,29 +537,23 @@ export function PlannerBoard({
   // The phone sheet keeps its last site while it leaves, so its exit plays.
   const buildSheet = useLeaving(isPhone && site ? production : null);
   const renderBuildMenu = (
-    options: NonNullable<typeof production>,
+    menu: NonNullable<typeof production>,
     presentation: "sheet" | "board",
     isOpen = true,
   ) => (
     <BuildMenu
-      key={`${options.site!.x},${options.site!.y}`}
-      anchor={options.anchor ?? null}
-      anchorClearance={menuClearance}
-      anchorTile={options.site!}
+      key={`${menu.site.x},${menu.site.y}`}
       factionCode={factionCode}
       funds={active?.stats.funds ?? null}
-      isEnabled
       isOpen={isOpen}
-      onBuild={(unit: UnitKind) => {
-        if (!isOpen) return;
-        order({ type: "build", position: options.site!, unit_type: unit });
+      menu={menu}
+      onBuild={(unit, position) => {
+        order({ type: "build", position, unit_type: unit });
         setProduction(null);
       }}
       onDismiss={() => setProduction(null)}
       onRestoreFocus={focus}
-      options={options.options}
       presentation={presentation}
-      site={options.site!}
     />
   );
 

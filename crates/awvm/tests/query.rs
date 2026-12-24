@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use awvm::combat::{DamageRange, HpRange};
+use awvm::combat::{DamageRange, Fate, HpRange};
 use awvm::commander::Domain;
 use awvm::conformance::fixture_documents;
 use awvm::prelude::*;
@@ -1416,18 +1416,13 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                             "{case}: charge"
                         );
                         assert_eq!(forecast.target_bars_left(), bars_left, "{case}");
-                        assert_eq!(forecast.destroys(), kills == outcomes, "{case}");
-                        assert_eq!(
-                            forecast.may_destroy(),
-                            (1..outcomes).contains(&kills),
-                            "{case}"
-                        );
-                        assert_eq!(forecast.counter_destroys(), losses == outcomes, "{case}");
-                        assert_eq!(
-                            forecast.counter_may_destroy(),
-                            (1..outcomes).contains(&losses),
-                            "{case}"
-                        );
+                        let fate = |falls: u32| match falls {
+                            0 => Fate::Survives,
+                            falls if falls == outcomes => Fate::Falls,
+                            _ => Fate::MayFall,
+                        };
+                        assert_eq!(forecast.target_fate(), fate(kills), "{case}");
+                        assert_eq!(forecast.attacker_fate(), fate(losses), "{case}");
                         // No wider than it has to be, either. The best rolls
                         // on a hidden health are those on its weakest bar,
                         // which cannot take the whole of them.
@@ -1452,7 +1447,7 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                         forecasts += 1;
                         counter_first += u32::from(forecast.counter_first);
                         hidden += u32::from(is_hidden);
-                        chances += u32::from(forecast.may_destroy());
+                        chances += u32::from(forecast.target_fate() == Fate::MayFall);
                     }
                 }
             }
@@ -1506,7 +1501,11 @@ fn a_tile_forecast_is_what_the_corpus_resolves() {
                 let hp = forecast.target_hp.high;
                 let dealt = destructible_damage(&execution.events, *position);
                 assert_eq!(landed(forecast.attack, hp), dealt..=dealt, "{relative}");
-                assert_eq!(forecast.destroys(), dealt == hp, "{relative}");
+                assert_eq!(
+                    forecast.target_fate() == Fate::Falls,
+                    dealt == hp,
+                    "{relative}"
+                );
                 checked += 1;
             }
             state = execution.state;

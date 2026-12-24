@@ -1016,7 +1016,7 @@ export class GameRunner {
       case "ProductionOptionsChanged": {
         useGameStore
           .getState()
-          .actions.setProductionOptions(event.site === undefined ? null : event);
+          .actions.setProductionOptions(event.site ? { ...event, site: event.site } : null);
         break;
       }
       case "UnitInspectionChanged": {
@@ -1043,7 +1043,7 @@ export class GameRunner {
         break;
       }
       case "AttackPreviewChanged": {
-        useGameStore.getState().actions.setAttackPreview(event);
+        useGameStore.getState().actions.setAttackPreview(event.preview ?? null);
         break;
       }
       case "TurnReadinessChanged": {

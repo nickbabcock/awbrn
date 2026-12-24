@@ -13,16 +13,15 @@ import {
   terrainSpriteStyle,
   terrainTileStyle,
   uiAtlasSpriteStyle,
-  unitSpriteSize,
-  unitSpriteStyle,
 } from "#/components/game_sprites.ts";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { getCoAbilities } from "#/co_abilities.ts";
+import { span } from "#/matches/components/attack_forecast.ts";
+import { UnitSprite } from "#/matches/components/UnitRules.tsx";
 import {
   FULL_HEALTH_POINTS,
   HEALTH_BARS_MAX,
   barsToPoints,
-  defaultTerrain,
   completeSide,
   engagementLabel,
   figuresUsed,
@@ -34,7 +33,6 @@ import {
   retypeFighter,
   seatsFrom,
   sideFrom,
-  span,
   terrainEntry,
   unitEntry,
   type CalculatorSide,
@@ -50,7 +48,7 @@ import type {
   BattleCatalog,
   BattleCalculatorError,
   BattleFighter,
-  BattleReportWire,
+  BattleForecastResponse,
   CatalogDomain,
   PlayerRosterSnapshot,
   Terrain,
@@ -148,7 +146,7 @@ export function BattleCalculator({
   const [defenderSide, setDefenderSide] = useState<CalculatorSide>(() => sideFrom(seats.defender));
   const [attacker, setAttacker] = useState<BattleFighter>(() => blankFighter());
   const [defender, setDefender] = useState<BattleFighter>(() => blankFighter());
-  const [report, setReport] = useState<BattleReportWire | null>(null);
+  const [report, setReport] = useState<BattleForecastResponse | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
 
   // Which seat each army is standing in. The board seats them once; the swap
@@ -187,41 +185,26 @@ export function BattleCalculator({
   // scores an engagement in microseconds, and a figure that lagged a keystroke
   // behind would be a figure a player could read and act on while it was still
   // describing the previous board.
-  //
-  // The defender is sent as a column of one. The wire scores a list because the
-  // reducer does, and the panel asks about a single pairing.
   useEffect(() => {
     const attackerContext = completeSide(attackerSide);
     const defenderContext = completeSide(defenderSide);
-    if (!runner || !attackerContext || !defenderContext) {
-      setReport(null);
-      setReportError(null);
-      return;
-    }
-    let canceled = false;
     setReport(null);
     setReportError(null);
+    if (!runner || !attackerContext || !defenderContext) return;
+    let canceled = false;
 
     runner
       .forecastBattle({
         attacker: attackerContext,
         attackingUnit: attacker,
         defender: defenderContext,
-        defendingUnits: [defender],
+        defendingUnit: defender,
       })
       .then((response) => {
-        if (canceled) return;
-        if (response.status === "failure") {
-          setReport(null);
-          setReportError(errorMessage(response.error));
-          return;
-        }
-        setReport(response.report);
-        setReportError(null);
+        if (!canceled) setReport(response);
       })
       .catch((error: unknown) => {
         if (canceled) return;
-        setReport(null);
         setReportError(unexpectedErrorMessage(error, "The engagement could not be scored."));
       });
 
@@ -283,7 +266,10 @@ export function BattleCalculator({
       side: defenderSide,
       units: defenderUnits,
     },
-    failure: catalogError ?? reportError,
+    failure:
+      catalogError ??
+      reportError ??
+      (report?.status === "failure" ? errorMessage(report.error) : null),
     isOpen,
     isSheet: presentation === "sheet",
     onDismiss,
@@ -310,7 +296,7 @@ interface PanelKit {
   onDismiss: () => void;
   onRestoreFocus: () => void;
   onSwap: () => void;
-  report: BattleReportWire | null;
+  report: BattleForecastResponse | null;
   terrains: SpritePickerOption[];
 }
 
@@ -327,13 +313,13 @@ interface Seat {
 
 /** Two armies facing each other, each on its own ground, and what their fight comes to. */
 function DuelPanel({ kit }: { kit: PanelKit }) {
-  const row = kit.report?.rows?.[0];
-  const result = row?.result;
+  const { report } = kit;
+  const result = report?.status === "scored" ? report.result : null;
   const attackerName = unitName(kit.catalog, kit.attacker.fighter.unit);
   const missing = [
     ...new Set([...missingFigures(kit.attacker.side), ...missingFigures(kit.defender.side)]),
   ];
-  const targetName = row?.name ?? unitName(kit.catalog, kit.defender.fighter.unit);
+  const targetName = unitName(kit.catalog, kit.defender.fighter.unit);
 
   return (
     <PanelFrame kit={kit}>
@@ -358,7 +344,7 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
         ) : result ? (
           <>
             <VisuallyHidden>
-              {engagementLabel(attackerName, targetName, kit.defender.fighter, result, undefined)}
+              {engagementLabel(attackerName, targetName, kit.defender.fighter, result)}
             </VisuallyHidden>
             <span aria-hidden="true" {...stylex.props(styles.figures)}>
               <b {...stylex.props(styles.deal)}>{span(result.damage)}%</b>
@@ -367,21 +353,23 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
                 {fundsSpan(result.valueDealt)}
               </span>
             </span>
-            {result.destroys || result.mayDestroy ? (
+            {result.fate === "survives" ? null : (
               <b aria-hidden="true" {...stylex.props(styles.words)}>
-                {result.destroys ? "Destroyed" : "Might be destroyed"}
+                {result.fate === "falls" ? "Destroyed" : "Might be destroyed"}
               </b>
-            ) : null}
-            {result.destroys && !result.counter ? null : (
+            )}
+            {result.fate === "falls" && !result.reply ? null : (
               <span aria-hidden="true" {...stylex.props(styles.figures, styles.figuresEnd)}>
                 <span {...stylex.props(styles.takeWord)}>
-                  {result.counterFirst ? "Take first" : "Take"}
+                  {result.reply?.first ? "Take first" : "Take"}
                 </span>
-                <b {...stylex.props(styles.take)}>{result.counter ? span(result.counter) : "0"}</b>
-                {result.valueTaken ? (
+                <b {...stylex.props(styles.take)}>
+                  {result.reply ? span(result.reply.damage) : "0"}
+                </b>
+                {result.reply ? (
                   <span {...stylex.props(styles.funds)}>
                     <Coin />
-                    {fundsSpan(result.valueTaken)}
+                    {fundsSpan(result.reply.value)}
                   </span>
                 ) : null}
               </span>
@@ -391,9 +379,9 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
           <Text color="inherit" type="inherit" xstyle={styles.words}>
             Enter their {missing.join(" and ")}
           </Text>
-        ) : row ? (
+        ) : report?.status === "impossible" ? (
           <Text color="inherit" type="inherit" xstyle={styles.words}>
-            {impossibleLabel(row.impossible ?? "no-weapon")}
+            {impossibleLabel(report.reason)}
           </Text>
         ) : null}
       </Stack>
@@ -475,7 +463,7 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           }}
           options={seat.units}
           shape="unit"
-          triggerArt={<UnitSprite factionCode={factionCode} scale={2} unit={fighter.unit} />}
+          triggerArt={<UnitSprite factionCode={factionCode} kind={fighter.unit} />}
           triggerXstyle={styles.picker}
           value={fighter.unit}
         />
@@ -673,33 +661,6 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
   );
 }
 
-/** A unit in an army's colors, at a whole multiple of its own pixels. */
-function UnitSprite({
-  factionCode,
-  scale,
-  unit,
-}: {
-  factionCode: string;
-  scale: 1 | 2;
-  unit: UnitKind;
-}) {
-  const sprite = unitSpriteStyle(unit, factionCode, scale);
-  if (!sprite) return null;
-
-  return (
-    <Stack
-      aria-hidden="true"
-      as="span"
-      height={unitSpriteSize(scale).height}
-      width={unitSpriteSize(scale).width}
-      xstyle={styles.sprite}
-    >
-      {/* Raw span: an inline atlas crop. */}
-      <span style={sprite} {...stylex.props(styles.spriteArt)} />
-    </Stack>
-  );
-}
-
 /**
  * What each picker may offer, built once per army rather than per control.
  *
@@ -722,7 +683,7 @@ function unitOptionsFor(catalog: BattleCatalog | null, factionCode: string): Spr
         value: unit.unit,
         label: unit.name,
         detail: formatFunds(unit.cost),
-        art: <UnitSprite factionCode={factionCode} scale={2} unit={unit.unit} />,
+        art: <UnitSprite factionCode={factionCode} kind={unit.unit} />,
         group: DOMAIN_NAMES[unit.domain],
       }))
   );
@@ -777,7 +738,7 @@ function blankFighter(): BattleFighter {
     unit: FALLBACK_UNIT,
     health: FULL_HEALTH_POINTS,
     ammo: undefined,
-    terrain: defaultTerrain("ground"),
+    terrain: "plain",
   };
 }
 
@@ -999,11 +960,6 @@ const styles = stylex.create({
     position: "relative",
     minBlockSize: 0,
     outline: "none",
-  },
-  sprite: {
-    position: "relative",
-    display: "block",
-    flex: "0 0 auto",
   },
   spriteArt: {
     display: "block",

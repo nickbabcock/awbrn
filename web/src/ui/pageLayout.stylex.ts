@@ -22,11 +22,6 @@ export const pageLayout = stylex.defineConsts({
   tabBarHeight: "64px",
   /** The phone's tab bar stands over the page (`TabBar`). */
   tabBarLayer: 40,
-  /**
-   * What stands over the tab bar while it is up: orders at the foot of a
-   * phone's page, which a sheet would have covered the tab bar for.
-   */
-  overTabBarLayer: 41,
   /** Where a page sets its rail beside its main column. */
   desktopMedia: "@media (min-width: 1181px)",
   belowRailMedia: "@media (max-width: 1180px)",

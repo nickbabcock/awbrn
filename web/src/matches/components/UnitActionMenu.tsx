@@ -28,8 +28,7 @@ import {
   MenuCaret,
   menuRowMarker,
   walkOrders,
-  type AnchorClearance,
-  type BoardMenuPresentation,
+  type BoardMenuShellProps,
 } from "#/matches/components/BoardMenu.tsx";
 import { inputModality, scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -41,9 +40,9 @@ import { Button } from "#/ui/Button.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { UiSprite } from "#/components/UiSprite.tsx";
-import { AttackEngagement, Attacker, UnitSprite } from "#/matches/components/AttackEngagement.tsx";
+import { ExchangeFigures, UnitSprite } from "#/matches/components/AttackForecast.tsx";
 import { useCoverReport } from "#/matches/components/useBoardCover.ts";
-import { engagementLabel } from "#/matches/components/attack_forecast.ts";
+import { engagementLabel, replyWords } from "#/matches/components/attack_forecast.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { tileWords } from "#/matches/components/board_announcements.ts";
 import { leavingState, settleLeaving, type Leaving } from "#/matches/components/order_leaving.ts";
@@ -64,15 +63,12 @@ import type {
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
 
-interface UnitActionMenuProps {
+interface UnitActionMenuProps extends Pick<
+  BoardMenuShellProps,
+  "anchor" | "anchorClearance" | "anchorTile"
+> {
   /** Where a cargo would land, once a tile is aimed at. */
   aim?: DropAim;
-  /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
-  anchor: { x: number; y: number } | null;
-  /** How far the menu stays from the anchor, to leave its tile in view. */
-  anchorClearance?: AnchorClearance;
-  /** The tile the menu is about: the menu follows it as the camera moves. */
-  anchorTile?: { x: number; y: number } | null;
   /**
    * The Unload row whose cargo is being put down. The board picks the tile, so
    * the menu asks only for the commit or the way back.
@@ -82,7 +78,6 @@ interface UnitActionMenuProps {
   attacker?: UnitBadge;
   /** Why the orders are inert, when they are. */
   disabledReason?: string;
-  isEnabled: boolean;
   onChoose: (index: number) => void;
   /**
    * Let go of the orders. Settles true when the engine kept them open, which
@@ -114,10 +109,9 @@ interface UnitActionMenuProps {
   preselected?: number;
   /**
    * `board`: a menu beside the tile. `dock`: the phone's order dock, in place
-   * of the tile row and the dock. `sheet`: the same dock, standing on its own
-   * at the foot of the page, for a finger or a narrow page.
+   * of the tile row and the dock.
    */
-  presentation: BoardMenuPresentation | "dock";
+  presentation: "board" | "dock";
 }
 
 /**
@@ -137,7 +131,6 @@ export function UnitActionMenu({
   armed,
   attacker,
   disabledReason,
-  isEnabled,
   onChoose,
   onDismiss,
   onHighlight,
@@ -149,6 +142,7 @@ export function UnitActionMenu({
   preselected,
   presentation,
 }: UnitActionMenuProps) {
+  const isEnabled = disabledReason === undefined;
   // Which order is waiting on a second press, if any. It is held by identity
   // rather than by index: the engine may re-offer the orders while the question
   // is on screen, and a remembered index would then commit whatever moved into
@@ -262,15 +256,13 @@ export function UnitActionMenu({
   // does, rather than in a modal sheet over the board: drop tiles are picked
   // on the board, a Fire key is told apart by its target, and the board
   // keeps the unit's tile above them.
-  if (presentation === "dock" || presentation === "sheet") {
+  if (presentation === "dock") {
     return (
       <OrderDock
         aimedRow={aimedRow}
         announcement={announcement}
         attacker={attacker}
         disabledReason={disabledReason}
-        isEnabled={isEnabled}
-        isFloating={presentation === "sheet"}
         onBack={stepBack}
         onCancelPending={cancelConfirmation}
         onChoose={handleChoose}
@@ -334,9 +326,9 @@ export function UnitActionMenu({
                 here rather than repeated down the list. Armed, the cargo is
                 what is being decided about. */}
             {unloading ? (
-              <Attacker badge={unloading.option.cargo} spriteScale={1} />
+              <Attacker badge={unloading.option.cargo} />
             ) : attacker && !pending ? (
-              <Attacker badge={attacker} spriteScale={1} />
+              <Attacker badge={attacker} />
             ) : (
               <Text type="label" xstyle={styles.heading}>
                 {pending ? pending.name : "Orders"}
@@ -371,23 +363,22 @@ export function UnitActionMenu({
             <VStack gap={0} xstyle={boardMenuStyles.list}>
               {options.map((option, index) => (
                 <OrderRow
+                  attacker={attacker}
+                  disabledReason={disabledReason}
                   index={index}
                   isChosen={index === aimedRow}
-                  isEnabled={isEnabled}
                   isPreselected={index === preselected}
                   key={rowKey(option)}
                   onChoose={handleChoose}
                   onHighlight={highlight}
                   option={option}
                   ownerOf={ownerOf}
-                  spriteScale={1}
-                  title={disabledReason}
                 />
               ))}
             </VStack>
           )}
 
-          {isEnabled || !disabledReason ? null : (
+          {isEnabled ? null : (
             <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
               <Text color="secondary" type="supporting">
                 {disabledReason}
@@ -494,11 +485,11 @@ function ConfirmOrder({
  * look, and the tile is the least of what they need to know about it.
  */
 function OrderRow({
-  attackerUnit,
+  attacker,
+  disabledReason,
   index,
   isChosen = false,
   isCompact = false,
-  isEnabled,
   isOverClose = false,
   isPreselected,
   isTileNamed = false,
@@ -507,17 +498,15 @@ function OrderRow({
   onHighlight,
   option,
   ownerOf,
-  spriteScale,
-  title,
 }: {
-  /** The kind of unit the orders are for, which a Fire key's target may share. */
-  attackerUnit?: UnitKind;
+  /** The unit the orders are for. */
+  attacker?: UnitBadge;
+  disabledReason?: string;
   index: number;
   /** The board has chosen this row: a lone cargo aimed before it was armed. */
   isChosen?: boolean;
   /** A dock key sharing its row: the caret's slot goes to the name. */
   isCompact?: boolean;
-  isEnabled: boolean;
   /**
    * A dock key over the last row: only the last row shares its width with
    * the close key, so a Fire key above it reaches over the close key's
@@ -533,9 +522,8 @@ function OrderRow({
   onHighlight?: (index: number | null) => void;
   option: UnitActionOption;
   ownerOf?: (factionCode: string) => string | null;
-  spriteScale: 1 | 2;
-  title?: string;
 }) {
+  const isEnabled = disabledReason === undefined;
   const target =
     option.action.type === "move" &&
     (option.action.action.type === "attack" || option.action.action.type === "launch")
@@ -543,6 +531,7 @@ function OrderRow({
       : null;
   const forecast = option.forecast;
   const unload = isUnload(option) ? option : undefined;
+  const loss = forecast && attacker && !isWide ? replyWords(forecast, attacker.name) : null;
 
   return (
     <button
@@ -567,12 +556,12 @@ function OrderRow({
         // Back onto the row that kept the focus while the pointer was away.
         onHighlight?.(index);
       }}
-      title={isEnabled ? undefined : title}
+      title={disabledReason}
       type="button"
       {...stylex.props(
         menuRowMarker,
         boardMenuStyles.row,
-        spriteScale === 2 && boardMenuStyles.rowSpacious,
+        isWide && boardMenuStyles.rowSpacious,
         isWide && styles.dockRow,
         isWide && index === 0 && !needsConfirmation(option) && styles.dockLead,
         // Only a Fire row's forecast needs more than the dock's 52px, so the
@@ -593,28 +582,35 @@ function OrderRow({
       <HStack as="span" xstyle={[styles.orderBody, isWide && styles.orderBodyWide]}>
         {isWide && forecast ? (
           <DockTarget
-            attackerUnit={attackerUnit}
+            attackerUnit={attacker?.unit}
             forecast={forecast}
             order={option.name}
             ownerOf={ownerOf}
             tile={isTileNamed ? target : null}
           />
         ) : (
-          <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-            {/* The sprite names the cargo, as Fire's names its target. */}
-            {unload ? "Unload" : option.name}
-          </Text>
+          <VStack as="span" gap={0} xstyle={styles.orderName}>
+            <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+              {/* The sprite names the cargo, as Fire's names its target. */}
+              {unload ? "Unload" : option.name}
+            </Text>
+            {loss === null ? null : (
+              <Text color="inherit" type="inherit" xstyle={styles.orderLoss}>
+                {loss}
+              </Text>
+            )}
+          </VStack>
         )}
-        {forecast ? (
-          <HStack as="span" xstyle={[styles.forecast, isWide && styles.forecastWide]}>
-            <AttackEngagement
-              forecast={forecast}
-              isProminent={isWide}
-              isTargetShown={!isWide}
-              spriteScale={2}
-            />
-          </HStack>
+        {forecast && !isWide ? (
+          forecast.target.type === "unit" ? (
+            <UnitSprite badge={forecast.target} scale={2} />
+          ) : (
+            <Text color="inherit" type="inherit" xstyle={styles.target}>
+              {forecast.target.name}
+            </Text>
+          )
         ) : null}
+        {forecast ? <ExchangeFigures forecast={forecast} /> : null}
       </HStack>
       {unload ? <CargoSprite cargo={unload.cargo} /> : null}
       {target && !forecast ? (
@@ -660,7 +656,6 @@ function DockTarget({
   tile?: { x: number; y: number } | null;
 }) {
   const target = forecast.target;
-  const isBound = forecast.healthHidden;
   const isTileFirst = tile !== null && target.type === "unit";
   const owner =
     target.type === "unit" && target.unit === attackerUnit
@@ -669,14 +664,12 @@ function DockTarget({
   const health =
     target.type !== "unit"
       ? null
-      : isBound || target.health === undefined
+      : target.health === undefined
         ? "HP hidden"
         : `${target.health} HP`;
   return (
     <HStack as="span" align="center" xstyle={styles.dockTarget}>
-      {target.type === "unit" ? (
-        <UnitSprite badge={isBound ? { ...target, health: undefined } : target} scale={2} />
-      ) : null}
+      {target.type === "unit" ? <UnitSprite badge={target} scale={2} /> : null}
       <VStack as="span" gap={0} xstyle={styles.dockTargetText}>
         <Text color="inherit" type="inherit" xstyle={styles.dockTargetName}>
           {order}
@@ -739,9 +732,7 @@ function lookAlikes(options: readonly UnitActionOption[]): Set<number> {
     if (!forecast) return null;
     const target = forecast.target;
     if (target.type !== "unit") return `${option.name}|${target.name}`;
-    // Health hidden reads the same however it came to be hidden.
-    const health = forecast.healthHidden || target.health === undefined ? null : target.health;
-    return `${option.name}|${target.unit}|${target.factionCode}|${health}`;
+    return `${option.name}|${target.unit}|${target.factionCode}|${target.health}`;
   });
   return new Set(
     looks.flatMap((look, index) =>
@@ -851,8 +842,6 @@ function OrderDock({
   announcement,
   attacker,
   disabledReason,
-  isEnabled,
-  isFloating,
   onBack,
   onCancelPending,
   onChoose,
@@ -873,9 +862,6 @@ function OrderDock({
   announcement: ReactNode;
   attacker?: UnitBadge;
   disabledReason?: string;
-  isEnabled: boolean;
-  /** Over the foot of the page, where no tile row and dock stand to replace. */
-  isFloating: boolean;
   onBack: () => void;
   onCancelPending: () => void;
   onChoose: (index: number) => void;
@@ -903,6 +889,7 @@ function OrderDock({
   // than the page. The arrows walk the orders alone: Close is a Tab away,
   // and Escape does what it does.
   const rowsRef = useRef<HTMLElement>(null);
+  const isEnabled = disabledReason === undefined;
   const warning = pending ? lastUnitWarning(pending) : null;
   const alike = lookAlikes(options);
   const restoreFocus = useEffectEvent(onRestoreFocus);
@@ -948,11 +935,7 @@ function OrderDock({
       ref={ref}
       role="dialog"
       tabIndex={-1}
-      {...stylex.props(
-        styles.dock,
-        isFloating && styles.dockFloating,
-        attacker && armyGround.ground(attacker.factionCode),
-      )}
+      {...stylex.props(styles.dock, attacker && armyGround.ground(attacker.factionCode))}
     >
       {announcement}
       {/* Armed in place, the head names the order. A lone order leaves room
@@ -962,12 +945,10 @@ function OrderDock({
         <p {...stylex.props(styles.dockHead)}>{pending.name}</p>
       ) : attacker && options.length === 1 ? (
         <VStack xstyle={styles.dockHead}>
-          <Attacker badge={attacker} spriteScale={1} />
+          <Attacker badge={attacker} />
         </VStack>
       ) : null}
-      {!isEnabled && disabledReason ? (
-        <p {...stylex.props(styles.dockNotice)}>{disabledReason}</p>
-      ) : null}
+      {isEnabled ? null : <p {...stylex.props(styles.dockNotice)}>{disabledReason}</p>}
       {warning ? <p {...stylex.props(styles.dockNotice)}>{warning}</p> : null}
       <Stack as="span" ref={rowsRef} xstyle={styles.dockRows}>
         {unloading ? (
@@ -1017,11 +998,11 @@ function OrderDock({
           dockRows(options).map((row, rowIndex, rows) => {
             const keys = row.map((index) => (
               <OrderRow
-                attackerUnit={attacker?.unit}
+                attacker={attacker}
+                disabledReason={disabledReason}
                 index={index}
                 isChosen={index === aimedRow}
                 isCompact={row.length > 1}
-                isEnabled={isEnabled}
                 isOverClose={row.length === 1 && rowIndex < rows.length - 1}
                 // The order a drag released on a target chose, as the
                 // board's menu lights it.
@@ -1032,8 +1013,6 @@ function OrderDock({
                 onChoose={onChoose}
                 option={options[index]!}
                 ownerOf={ownerOf}
-                spriteScale={2}
-                title={disabledReason}
               />
             ));
             return row.length === 1 ? (
@@ -1088,23 +1067,36 @@ const styles = stylex.create({
     gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
     gap: spacingVars["--spacing-2"],
   }),
+  attackerName: {
+    flex: "0 1 auto",
+    minInlineSize: 0,
+    fontSize: awbrnVars.text15,
+    fontWeight: 750,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  orderName: {
+    flexGrow: 1,
+    minInlineSize: 0,
+  },
+  orderLoss: {
+    fontSize: awbrnVars.text13,
+    fontWeight: 650,
+    lineHeight: 1.15,
+  },
   orderBody: {
-    display: "grid",
-    gap: spacingVars["--spacing-1-5"],
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
     flexGrow: 1,
     minInlineSize: 0,
   },
   // A Fire card's figures stand beside its target while the target's longest
   // word still fits there, and under it once it would not.
   orderBodyWide: {
-    display: "flex",
     flexWrap: "wrap",
-    alignItems: "center",
     gap: spacingVars["--spacing-3"],
-  },
-  forecast: {
-    display: "flex",
-    minInlineSize: 0,
   },
   // Asks of its line no more than its longest word, so the figures wrap
   // under it only when that cannot fit beside them, and never break into it.
@@ -1157,24 +1149,8 @@ const styles = stylex.create({
     flexShrink: 0,
     whiteSpace: "nowrap",
   },
-  // The figures keep their width; the target beside them gives way.
-  forecastWide: {
-    flexShrink: 0,
-    marginInlineStart: "auto",
-    inlineSize: "auto",
-  },
   dockOrder: {
     minBlockSize: "56px",
-  },
-  // The height of the tile row and dock it stands in for elsewhere, so arming
-  // and aiming never move the command under the thumb. It stands over a
-  // phone's tab bar (`TabBar`), as the sheet it replaces did.
-  dockFloating: {
-    position: "fixed",
-    insetInline: 0,
-    insetBlockEnd: 0,
-    zIndex: pageLayout.overTabBarLayer,
-    minBlockSize: "calc(136px + env(safe-area-inset-bottom, 0px))",
   },
   dock: {
     animationName: {
@@ -1305,6 +1281,18 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
   },
 });
+
+/** The unit whose orders these are, at the head of its menu. */
+function Attacker({ badge }: { badge: UnitBadge }) {
+  return (
+    <HStack align="center" gap={2}>
+      <UnitSprite badge={badge} scale={1} />
+      <Text color="inherit" type="inherit" xstyle={styles.attackerName}>
+        {badge.name}
+      </Text>
+    </HStack>
+  );
+}
 
 /** The orders' name for assistive technology: whose orders they are. */
 function ordersLabel(attacker: UnitBadge | undefined): string {

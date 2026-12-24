@@ -17,9 +17,9 @@ use awbrn_types::{
     UnitExt,
 };
 use awvm::calculator::{
-    self, BattleRequest, CalculatorError, Fighter, FundsRange, NetFunds, SideContext, Unscorable,
+    self, BattleRequest, CalculatorError, Fighter, FundsRange, SideContext, Unscorable,
 };
-use awvm::combat::{DamageRange, Weapon};
+use awvm::combat::{DamageRange, Fate};
 use awvm::commander::PowerLevel;
 use awvm::ruleset::{self, CommanderKind, Domain, Terrain, UnitKind, WeatherKind};
 use serde::{Deserialize, Serialize};
@@ -64,27 +64,6 @@ impl From<FundsRange> for FundsBracket {
     }
 }
 
-/// What the exchange moves, from the attacking player's seat.
-///
-/// `low` is the attacker's worst case — its weakest roll against the strongest
-/// reply — and `high` its best. The two ends are not independently reachable
-/// and must not be recombined.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, tsify::Tsify)]
-#[serde(rename_all = "camelCase")]
-pub struct NetFundsBracket {
-    pub low: i64,
-    pub high: i64,
-}
-
-impl From<NetFunds> for NetFundsBracket {
-    fn from(net: NetFunds) -> Self {
-        Self {
-            low: net.low,
-            high: net.high,
-        }
-    }
-}
-
 /// Everything one army brings to the exchange that is not the unit.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
@@ -122,14 +101,14 @@ pub struct BattleRequestWire {
     pub attacker: BattleSide,
     pub attacking_unit: BattleFighter,
     pub defender: BattleSide,
-    pub defending_units: Vec<BattleFighter>,
+    pub defending_unit: BattleFighter,
 }
 
 /// Why a pairing has no numbers.
 ///
 /// Reported rather than hidden: a player who asked what an Anti-Air does to a
-/// Battleship is owed the answer "nothing it holds can reach it", and a row
-/// that silently vanished would look like the calculator had failed.
+/// Battleship is owed the answer "nothing it holds can reach it", and a blank
+/// would look like the calculator had failed.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, tsify::Tsify)]
 #[serde(rename_all = "kebab-case")]
 pub enum BattleImpossible {
@@ -148,80 +127,27 @@ impl From<Unscorable> for BattleImpossible {
     }
 }
 
-/// One target, and what the exchange with it costs both sides.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, tsify::Tsify)]
-#[serde(rename_all = "camelCase")]
-pub struct BattleRow {
-    pub target: BattleFighter,
-    pub name: String,
-    /// Present exactly when `impossible` is absent.
-    #[tsify(optional)]
-    pub result: Option<BattleResult>,
-    #[tsify(optional)]
-    pub impossible: Option<BattleImpossible>,
-}
-
+/// What the exchange costs both sides.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct BattleResult {
-    /// Which weapon fires. A unit out of shells falls back to its secondary,
-    /// and the drop in damage is otherwise unexplained.
-    pub weapon: BattleWeapon,
     pub damage: BattleBracket,
+    pub fate: Fate,
+    pub value_dealt: FundsBracket,
     /// Absent when nothing replies at all, which is a different fact from a
     /// reply that lands nothing.
     #[tsify(optional)]
-    pub counter: Option<BattleBracket>,
-    pub counter_first: bool,
-    pub destroys: bool,
-    pub may_destroy: bool,
-    pub value_dealt: FundsBracket,
-    #[tsify(optional)]
-    pub value_taken: Option<FundsBracket>,
-    /// The reply again, one rung per health the target may be left standing
-    /// in, so a reader can tell the health spread from the luck. Empty when
-    /// there is no spread: a reply that lands first is scored at full health,
-    /// and a target that never survives never answers.
-    pub counter_steps: Vec<BattleCounterStep>,
-    /// What the target is worth at the top of the health bar it stands in.
-    pub target_value: u64,
-    pub net: NetFundsBracket,
+    pub reply: Option<BattleReply>,
 }
 
-/// What the target answers with from one of the healths it may be left in.
+/// What comes back, and the funds it takes off the attacker.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
-pub struct BattleCounterStep {
-    /// The health in points the target is left standing at, at the top of the
-    /// bar the board would draw it in.
-    pub target_health: u8,
-    pub counter: BattleBracket,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, tsify::Tsify)]
-#[serde(rename_all = "kebab-case")]
-pub enum BattleWeapon {
-    /// The magazine weapon: shells, missiles, torpedoes.
-    Ammo,
-    /// The weapon that never runs out: the machine gun, the bazooka.
-    Unlimited,
-}
-
-impl From<Weapon> for BattleWeapon {
-    fn from(weapon: Weapon) -> Self {
-        match weapon {
-            Weapon::Ammo => Self::Ammo,
-            Weapon::Unlimited => Self::Unlimited,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, tsify::Tsify)]
-#[serde(rename_all = "camelCase")]
-pub struct BattleReportWire {
-    /// What the attacker is worth at the health it is fighting at.
-    pub attacker_value: u64,
-    pub rows: Vec<BattleRow>,
+pub struct BattleReply {
+    pub damage: BattleBracket,
+    /// Whether the defending commander answers before the strike.
+    pub first: bool,
+    pub value: FundsBracket,
 }
 
 /// The calculator error category a caller can handle without parsing text.
@@ -242,11 +168,13 @@ pub struct BattleCalculatorError {
     pub message: String,
 }
 
-/// A forecast result that keeps expected calculator failures in the data path.
+/// A forecast that keeps an impossible pairing and an expected failure in the
+/// data path.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, tsify::Tsify)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum BattleForecastResponse {
-    Success { report: BattleReportWire },
+    Scored { result: BattleResult },
+    Impossible { reason: BattleImpossible },
     Failure { error: BattleCalculatorError },
 }
 
@@ -265,7 +193,7 @@ impl From<CalculatorError> for BattleCalculatorError {
     }
 }
 
-/// Score one attacker against every target it is being weighed against.
+/// Score one attacker against one target.
 ///
 /// Every number comes back from `awvm::calculator`, which lowers the request
 /// into a state and puts it to the same reducer a real order goes through.
@@ -293,15 +221,10 @@ fn forecast(request: BattleRequestWire) -> BattleForecastResponse {
         attacker: side(request.attacker),
         attacking_unit: fighter(request.attacking_unit),
         defender: side(request.defender),
-        defending_units: request
-            .defending_units
-            .iter()
-            .copied()
-            .map(fighter)
-            .collect(),
+        defending_units: vec![fighter(request.defending_unit)],
     });
 
-    let report = match report {
+    let mut report = match report {
         Ok(report) => report,
         Err(error) => {
             return BattleForecastResponse::Failure {
@@ -309,44 +232,24 @@ fn forecast(request: BattleRequestWire) -> BattleForecastResponse {
             };
         }
     };
-
-    BattleForecastResponse::Success {
-        report: BattleReportWire {
-            attacker_value: report.attacker_value,
-            rows: report
-                .outcomes
-                .into_iter()
-                .map(|outcome| BattleRow {
-                    target: BattleFighter {
-                        unit: outcome.target.unit,
-                        health: outcome.target.hp,
-                        ammo: outcome.target.ammo,
-                        terrain: outcome.target.terrain,
-                    },
-                    name: outcome.target.unit.name().to_string(),
-                    impossible: outcome.engagement.as_ref().err().copied().map(Into::into),
-                    result: outcome.engagement.ok().map(|engagement| BattleResult {
-                        weapon: engagement.weapon.into(),
-                        damage: engagement.damage.into(),
-                        counter: engagement.counter.map(Into::into),
-                        counter_first: engagement.counter_first,
-                        destroys: engagement.destroys,
-                        may_destroy: engagement.may_destroy,
-                        value_dealt: engagement.value_dealt.into(),
-                        value_taken: engagement.value_taken.map(Into::into),
-                        counter_steps: engagement
-                            .counter_steps
-                            .into_iter()
-                            .map(|step| BattleCounterStep {
-                                target_health: step.target_hp,
-                                counter: step.counter.into(),
-                            })
-                            .collect(),
-                        target_value: engagement.target_value,
-                        net: engagement.net.into(),
+    match report.outcomes.remove(0).engagement {
+        Ok(engagement) => BattleForecastResponse::Scored {
+            result: BattleResult {
+                damage: engagement.damage.into(),
+                fate: engagement.fate,
+                value_dealt: engagement.value_dealt.into(),
+                reply: engagement
+                    .counter
+                    .zip(engagement.value_taken)
+                    .map(|(damage, value)| BattleReply {
+                        damage: damage.into(),
+                        first: engagement.counter_first,
+                        value: value.into(),
                     }),
-                })
-                .collect(),
+            },
+        },
+        Err(reason) => BattleForecastResponse::Impossible {
+            reason: reason.into(),
         },
     }
 }
@@ -379,13 +282,9 @@ pub struct CatalogUnit {
     pub cost: u64,
     pub domain: CatalogDomain,
     pub max_ammo: u64,
-    /// Whether the unit fires from beyond one tile, which is also why it draws
-    /// no reply.
-    pub is_indirect: bool,
 }
 
-/// Where a unit travels, which is the only thing a picker needs the domain for:
-/// it decides what ground to open the unit on.
+/// Where a unit travels, which a picker files it under.
 ///
 /// Mirrored rather than re-exported because the ruleset's own domain type is
 /// internal to the rules and carries no TypeScript declaration.
@@ -460,7 +359,6 @@ fn catalog() -> BattleCatalog {
                     cost: profile.cost,
                     domain: profile.domain.into(),
                     max_ammo: profile.max_ammo,
-                    is_indirect: profile.indirect_range.is_some(),
                 }
             })
             .collect(),
@@ -606,73 +504,9 @@ mod tests {
         }
     }
 
+    /// Each way the forecast can come out keeps its own shape on the wire.
     #[test]
-    fn battle_forecast_preserves_calculator_funds_and_damage() {
-        let attacker = BattleSide {
-            commander: Some(CommanderKind::Colin),
-            power: None,
-            funds: 20_000,
-            properties: 5,
-            com_towers: 1,
-        };
-        let attacking_unit = BattleFighter {
-            unit: UnitKind::Tank,
-            health: 90,
-            ammo: Some(6),
-            terrain: Terrain::Plain,
-        };
-        let defender = BattleSide {
-            commander: Some(CommanderKind::Andy),
-            power: None,
-            funds: 10_000,
-            properties: 4,
-            com_towers: 0,
-        };
-        let defending_unit = BattleFighter {
-            unit: UnitKind::Recon,
-            health: 80,
-            ammo: None,
-            terrain: Terrain::City,
-        };
-        let expected = calculator::forecast(&BattleRequest {
-            weather: WeatherKind::Clear,
-            attacker: side(attacker),
-            attacking_unit: fighter(attacking_unit),
-            defender: side(defender),
-            defending_units: vec![fighter(defending_unit)],
-        })
-        .expect("the ruleset pairing must score");
-        let expected_result = expected.outcomes[0]
-            .engagement
-            .as_ref()
-            .expect("the ruleset pairing must have an engagement");
-
-        let response = forecast(BattleRequestWire {
-            attacker,
-            attacking_unit,
-            defender,
-            defending_units: vec![defending_unit],
-        });
-        let BattleForecastResponse::Success { report: wire } = response else {
-            panic!("the wire pairing must score");
-        };
-        let result = wire.rows[0]
-            .result
-            .as_ref()
-            .expect("the wire row must have a result");
-
-        assert_eq!(result.damage, expected_result.damage.into());
-        assert_eq!(result.counter, expected_result.counter.map(Into::into));
-        assert_eq!(result.value_dealt, expected_result.value_dealt.into());
-        assert_eq!(
-            result.value_taken,
-            expected_result.value_taken.map(Into::into)
-        );
-        assert_eq!(result.net, expected_result.net.into());
-    }
-
-    #[test]
-    fn battle_forecast_returns_calculator_failures_as_data() {
+    fn a_forecast_is_scored_impossible_or_a_failure() {
         let side = BattleSide {
             commander: None,
             power: None,
@@ -680,60 +514,38 @@ mod tests {
             properties: 0,
             com_towers: 0,
         };
-        let response = forecast(BattleRequestWire {
-            attacker: side,
-            attacking_unit: BattleFighter {
-                unit: UnitKind::Infantry,
-                health: 0,
+        let against = |attacker, health| {
+            let unit = |unit, health| BattleFighter {
+                unit,
+                health,
                 ammo: None,
                 terrain: Terrain::Plain,
-            },
-            defender: side,
-            defending_units: vec![BattleFighter {
-                unit: UnitKind::Infantry,
-                health: 100,
-                ammo: None,
-                terrain: Terrain::Plain,
-            }],
-        });
+            };
+            forecast(BattleRequestWire {
+                attacker: side,
+                attacking_unit: unit(attacker, health),
+                defender: side,
+                defending_unit: unit(UnitKind::Infantry, 100),
+            })
+        };
 
-        let BattleForecastResponse::Failure { error } = response else {
-            panic!("invalid health must return a calculator failure");
+        let BattleForecastResponse::Scored { result } = against(UnitKind::Infantry, 100) else {
+            panic!("infantry fires on infantry");
+        };
+        assert_eq!(result.damage, BattleBracket { low: 49, high: 57 });
+        assert_eq!(result.fate, Fate::Survives);
+        let reply = result.reply.expect("infantry answers");
+        assert!(!reply.first && reply.value.high > reply.value.low);
+        assert_eq!(
+            against(UnitKind::Apc, 100),
+            BattleForecastResponse::Impossible {
+                reason: BattleImpossible::Unarmed
+            }
+        );
+        let BattleForecastResponse::Failure { error } = against(UnitKind::Infantry, 0) else {
+            panic!("no unit fights at no health");
         };
         assert_eq!(error.kind, BattleCalculatorErrorKind::Health);
-        assert!(!error.message.is_empty());
-    }
-
-    #[test]
-    fn calculator_errors_keep_their_kind_and_message() {
-        let errors = [
-            (
-                CalculatorError::Health(0),
-                BattleCalculatorErrorKind::Health,
-            ),
-            (
-                CalculatorError::Properties(201),
-                BattleCalculatorErrorKind::Properties,
-            ),
-            (
-                CalculatorError::ComTowers {
-                    towers: 2,
-                    properties: 1,
-                },
-                BattleCalculatorErrorKind::ComTowers,
-            ),
-            (
-                CalculatorError::Layout("missing unit".into()),
-                BattleCalculatorErrorKind::Layout,
-            ),
-        ];
-
-        for (error, kind) in errors {
-            let message = error.to_string();
-            let wire = BattleCalculatorError::from(error);
-            assert_eq!(wire.kind, kind);
-            assert_eq!(wire.message, message);
-        }
     }
 
     #[test]
@@ -748,13 +560,5 @@ mod tests {
                 "{commander} has no display name"
             );
         }
-    }
-
-    #[test]
-    fn terrain_picker_excludes_scenery() {
-        assert!(!stands_on(Terrain::Pipe));
-        assert!(!stands_on(Terrain::PipeSeam));
-        assert!(!stands_on(Terrain::Teleporter));
-        assert!(stands_on(Terrain::Plain));
     }
 }

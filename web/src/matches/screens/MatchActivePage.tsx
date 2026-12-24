@@ -1387,9 +1387,6 @@ function ActiveMatchScreen({
     </Stack>
   ) : null;
 
-  // Worked out by the menu from the tile's width as it is drawn, so the page
-  // does not draw again on every frame of a zoom.
-  const tileClearance = menuClearance;
   const ownerOfFaction = useCallback(
     (code: string) => {
       // A target carries the army its unit's seat sat in. A seat may draw its
@@ -1416,7 +1413,6 @@ function ActiveMatchScreen({
       armed={unitActions.armed ?? undefined}
       attacker={unitActions.attacker ?? undefined}
       disabledReason={buildBlockedReason}
-      isEnabled={buildBlockedReason === undefined}
       onChoose={chooseUnitAction}
       onDismiss={dismissUnitActions}
       onHighlight={highlightUnitAction}
@@ -1435,31 +1431,20 @@ function ActiveMatchScreen({
     production: NonNullable<typeof productionOptions>,
     presentation: "sheet" | "board",
     isOpen = true,
-  ) => {
-    const site = production.site!;
-    return (
-      <BuildMenu
-        key={`${site.x},${site.y}`}
-        anchor={production.anchor ?? null}
-        anchorClearance={tileClearance}
-        anchorTile={site}
-        disabledReason={buildBlockedReason}
-        factionCode={factionCode}
-        funds={viewerArmy?.entry.stats.funds ?? null}
-        isEnabled={buildBlockedReason === undefined}
-        isOpen={isOpen}
-        // A leaving sheet's site is gone from the engine; it takes no order.
-        onBuild={(unit) => {
-          if (isOpen) onBuildUnit(unit, site.x, site.y);
-        }}
-        onDismiss={dismissBuildMenu}
-        onRestoreFocus={focus}
-        options={production.options}
-        presentation={presentation}
-        site={site}
-      />
-    );
-  };
+  ) => (
+    <BuildMenu
+      key={`${production.site.x},${production.site.y}`}
+      disabledReason={buildBlockedReason}
+      factionCode={factionCode}
+      funds={viewerArmy?.entry.stats.funds ?? null}
+      isOpen={isOpen}
+      menu={production}
+      onBuild={(unit, site) => onBuildUnit(unit, site.x, site.y)}
+      onDismiss={dismissBuildMenu}
+      onRestoreFocus={focus}
+      presentation={presentation}
+    />
+  );
   const buildMenu = hasBuild && !isPhone ? renderBuildMenu(productionOptions, "board") : null;
   // The phone sheet stays while it leaves, so its exit plays.
   const calculatorSheet = useLeaving(isCalculatorOpen && isCalculatorCompact ? true : null);

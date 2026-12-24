@@ -12,10 +12,10 @@ use super::{
 };
 use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
-    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket,
+    AttackAim, AttackForecast, AttackPreview, AttackPreviewChanged, CargoBadge, DamageBracket,
     DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget, HealthLeft,
-    MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
-    UnitBadge, UnitOrder, UnloadCommandRequested,
+    MoveCommandRequested, PostMoveAction, Reply, UnitActionOption, UnitActionsChanged,
+    UnitActionsMenu, UnitBadge, UnitOrder, UnloadCommandRequested,
 };
 use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
 use awbrn_bevy::world::GameMap;
@@ -130,24 +130,20 @@ pub(crate) fn emit_attack_preview(
         PlayUiPhase::DestinationSelected => proposed.attack_intent.is_some(),
         PlayUiPhase::Idle | PlayUiPhase::AwaitingServer => false,
     };
-    let preview = selected
-        .0
-        .filter(|_| is_choosing)
-        .and_then(|selected| {
-            price_targets(
-                selected,
-                &proposed,
-                &targets,
-                field.0.as_ref(),
-                &unit_selection,
-            )
-        })
-        .unwrap_or_default();
+    let preview = selected.0.filter(|_| is_choosing).and_then(|selected| {
+        price_targets(
+            selected,
+            &proposed,
+            &targets,
+            field.0.as_ref(),
+            &unit_selection,
+        )
+    });
     if emitted.0 == preview {
         return;
     }
     emitted.0.clone_from(&preview);
-    sink.emit(preview);
+    sink.emit(AttackPreviewChanged { preview });
 }
 
 /// The exchange each target in reach would open, from the tile a press on it
@@ -158,7 +154,7 @@ fn price_targets(
     targets: &AttackTargets,
     field: Option<&awvm::query::MoveField>,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
-) -> Option<AttackPreviewChanged> {
+) -> Option<AttackPreview> {
     if targets.approaches.is_empty() {
         return None;
     }
@@ -180,6 +176,9 @@ fn price_targets(
             })
         })
         .collect();
+    if priced.is_empty() {
+        return None;
+    }
     priced.sort_unstable_by_key(|aim| {
         let is_tile = matches!(aim.forecast.target, ForecastTarget::Tile { .. });
         (is_tile, aim.target.y, aim.target.x)
@@ -189,8 +188,8 @@ fn price_targets(
             .iter()
             .position(|aim| Pos::from(aim.target) == target)
     });
-    Some(AttackPreviewChanged {
-        attacker: unit_badge(selected.entity, unit_selection),
+    Some(AttackPreview {
+        attacker: unit_badge(selected.entity, unit_selection)?,
         targets: priced,
         aimed,
         units: (session.state().units.iter())
@@ -665,23 +664,21 @@ fn describe_forecast(
     let target = forecast_target(position, unit_selection)?;
     let health_hidden = forecast.target_hp == awvm::combat::HpRange::ANY;
     let (low, high) = forecast.target_bars_left();
+    let bracket = |range: awvm::combat::DamageRange| DamageBracket {
+        low: range.low,
+        high: range.high,
+    };
     Some(AttackForecast {
         health_left: (!health_hidden && matches!(target, ForecastTarget::Unit { .. }))
             .then_some(HealthLeft { low, high }),
         target,
-        damage: DamageBracket {
-            low: forecast.attack.low,
-            high: forecast.attack.high,
-        },
-        counter: forecast.counter.map(|range| DamageBracket {
-            low: range.low,
-            high: range.high,
+        damage: bracket(forecast.attack),
+        fate: forecast.target_fate(),
+        reply: forecast.counter.map(|range| Reply {
+            damage: bracket(range),
+            first: forecast.counter_first,
+            attacker: forecast.attacker_fate(),
         }),
-        counter_first: forecast.counter_first,
-        destroys: forecast.destroys(),
-        may_destroy: forecast.may_destroy(),
-        counter_destroys: forecast.counter_destroys(),
-        counter_may_destroy: forecast.counter_may_destroy(),
         health_hidden,
     })
 }
@@ -1169,8 +1166,9 @@ mod tests {
         click_tile(&mut app, origin);
         {
             let told = previews.lock().unwrap();
-            let preview = told.last().expect("a unit in hand prices its targets");
-            assert_eq!(preview.aim(), None, "nothing is aimed at yet");
+            let told = told.last().expect("a unit in hand prices its targets");
+            assert_eq!(told.aim(), None, "nothing is aimed at yet");
+            let preview = told.preview.as_ref().unwrap();
             let targets: Vec<_> = preview.targets.iter().map(|aim| aim.target).collect();
             assert_eq!(targets, [Tile::from(target)])
         };
@@ -1199,9 +1197,68 @@ mod tests {
         let charge = aim.charge.expect("a unit charges both sides");
         assert!(charge.target.low > charge.attacker.low);
         assert_eq!(aim.target, target.into());
-        let told = previews.last().unwrap();
+        let told = previews.last().unwrap().preview.as_ref().unwrap();
         assert_eq!(told.units, [origin, target].map(Tile::from));
         assert_eq!(told.route.len(), 3);
+    }
+
+    /// What a commander hides of its units is not in the forecast either.
+    #[test]
+    fn a_hidden_targets_forecast_says_nothing_of_its_health() {
+        use awbrn_types::{GraphicalHp, Unit};
+        let mut app = friendly_board(5, 3);
+        let previews = capture::<AttackPreviewChanged>(&mut app);
+        let (origin, target) = (Pos::new(0, 1), Pos::new(1, 1));
+        spawn_unit(
+            &mut app,
+            origin,
+            Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let enemy = spawn_unit(
+            &mut app,
+            target,
+            Unit::Tank,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, origin);
+
+        let mut seen = serde_json::to_value(
+            &app.world()
+                .resource::<awbrn_bevy::replay::RecipientObservations>()
+                .all()[0],
+        )
+        .unwrap();
+        seen["players"][1]["commanders"][0]["id"] = "sonja".into();
+        let unit = seen["units"].as_array_mut().unwrap().iter_mut();
+        for unit in unit.filter(|unit| unit["owner"] == "1") {
+            unit["hp"] = "hidden".into();
+        }
+        let seen: awvm::semantic::Observation = serde_json::from_value(seen).unwrap();
+        let hp = seen.units.iter().find_map(|unit| match unit.hp {
+            hp @ awvm::semantic::ObservedUnitHp::Hidden(_) => Some(GraphicalHp::from(hp)),
+            _ => None,
+        });
+        app.world_mut()
+            .entity_mut(enemy)
+            .insert(hp.expect("a hidden health"));
+        app.world_mut()
+            .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+            .set(vec![seen]);
+        app.update();
+
+        let previews = previews.lock().unwrap();
+        let forecast = &previews.last().unwrap().preview.as_ref().unwrap().targets[0].forecast;
+        assert!(forecast.health_hidden);
+        assert_eq!(forecast.health_left, None);
+        assert!(matches!(
+            forecast.target,
+            ForecastTarget::Unit { health: None, .. }
+        ));
     }
 
     /// A power used with an aim held raises its forecast and lengthens the
@@ -1255,8 +1312,9 @@ mod tests {
         };
         let (was, is) = (before.aim().unwrap(), after.aim().unwrap());
         assert!(is.forecast.damage.low > was.forecast.damage.high);
-        assert_eq!(before.targets.len(), 1);
-        assert_eq!(after.targets.len(), 2, "a longer drive reaches the next");
+        let reach = |told: &AttackPreviewChanged| told.preview.as_ref().unwrap().targets.len();
+        assert_eq!(reach(before), 1);
+        assert_eq!(reach(after), 2, "a longer drive reaches the next");
     }
 
     /// The forecast names the tile it is aimed at, and moves with the aim

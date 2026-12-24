@@ -10,7 +10,6 @@ export const boardMenuLayout = stylex.defineConsts({
   actionForecastInlineSize: "192px",
   actionForecastFitInlineSize: "max-content",
   actionForecastMaxInlineSize: "min(296px, calc(100% - var(--spacing-4)))",
-  buildInlineSize: "232px",
   // On the board, as long as the window lets it be: a facility's whole list.
   buildListMaxBlockSize: "calc(100dvh - 48px)",
   // A menu on the board wears the width the docked menu had.
