@@ -27,7 +27,7 @@ import {
   lobbySignature,
   STARTING_POLL_INTERVAL_MS,
 } from "#/matches/lobby_poll.ts";
-import { lobbyStatus } from "#/matches/lobby_status.ts";
+import { invitePath, lobbyStatus } from "#/matches/lobby_status.ts";
 import { ordinal } from "#/matches/match_history.ts";
 import { banDraft, seatBans, seatsAlike, type BanDraft } from "#/matches/co_bans.ts";
 import { BanEditor, BanLines } from "#/matches/components/SeatBans.tsx";
@@ -221,8 +221,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const seat = seatSlot === null ? null : (participantsBySlot.get(seatSlot) ?? null);
   // The picker hides this seat's bans: All and its own.
   const bannedCoIds = useMemo(
-    () =>
-      seatSlot === null ? new Set(match.settings.bannedCoIds) : seatBans(match.settings, seatSlot),
+    () => seatBans(match.settings, seatSlot ?? 0),
     [match.settings, seatSlot],
   );
   const viewerTeam = seatSlot === null ? null : (teams[seatSlot] ?? null);
@@ -236,6 +235,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   // once the lists differ: an ordinary 1v1 lobby stays as it was.
   const canEditBans =
     isHost && lockedBanSlots.size < match.maxPlayers && (match.maxPlayers > 2 || !areBansAlike);
+  // The picker marks the bans; a viewer with no seat has no picker.
+  const hasCoRow = areBansAlike && (canEditBans || (seat === null && bannedCoIds.size > 0));
   // The lists as the editor opened, so a close saves only what this editor
   // changed, never an older copy of a seat edited elsewhere meanwhile.
   const [banEdit, setBanEdit] = useState<{ opened: BanDraft; draft: BanDraft } | null>(null);
@@ -331,8 +332,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     return getFactionById(factionId)?.code ?? "os";
   }
 
-  const sharePath =
-    match.isPrivate && match.joinSlug ? `/matches/${match.matchId}?join=${match.joinSlug}` : null;
+  const sharePath = invitePath(match);
   const shareUrl = sharePath === null ? null : `${origin}${sharePath}`;
   const isLobby = match.phase === "lobby";
   const isLocked = pendingAction !== null || seatChanges.intents.size > 0 || !isLobby;
@@ -490,7 +490,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
 
   // Two armies are the stage itself; a list is for a crowded table, or one player in both seats.
   const isSeatList = match.maxPlayers > 2 || match.settings.hotseatEnabled;
-  const hasBanLines = hasUnitRules || canEditBans || !areBansAlike;
+  const hasBanLines = hasUnitRules || hasCoRow || !areBansAlike;
+  const hasSeatsSheet = isSeatList || hasBanLines || shareUrl !== null;
   // The open seat stands on the stage, so its status is only heard there.
   const isStatusShown = isSeatList || openSlots.length === 0;
   const status =
@@ -515,6 +516,10 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     coKey: getCoById(participantsBySlot.get(slotIndex)?.coId ?? null)?.key ?? null,
     factionCode: factionCodeFor(slotIndex),
   });
+
+  const battlefield = (
+    <BattlefieldPicture mapId={match.mapId} marked={markedLabs} revision={match.mapRevision} />
+  );
 
   return (
     <VStack gap={0}>
@@ -662,7 +667,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           <VStack xstyle={setupStyles.side}>
             {/* On a phone the seats come before the pick: who is here, the link
               that brings a friend, and the bans and sides a pick answers to. */}
-            {isSeatList || hasBanLines || shareUrl ? (
+            {hasSeatsSheet ? (
               <VStack xstyle={styles.seats}>
                 <Sheet aria-label="Seats">
                   {isSeatList ? (
@@ -735,7 +740,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                       </SheetRows>
                     </>
                   ) : null}
-                  {hasUnitRules ? (
+                  {hasUnitRules || (hasCoRow && !canEditBans) ? (
                     <VStack xstyle={styles.bans}>
                       {!areBansAlike ? (
                         <VStack aria-label="Banned" role="group" xstyle={styles.bansGroup}>
@@ -751,10 +756,13 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                             </RuleWell>
                           ) : null}
                         </VStack>
-                      ) : canEditBans || unitBans.length > 0 ? (
+                      ) : hasCoRow || unitBans.length > 0 ? (
                         <RuleWell label="Banned">
-                          {canEditBans ? (
-                            <CoRow coIds={[...seatBans(match.settings, 0)]} edit={banEditKey} />
+                          {hasCoRow ? (
+                            <CoRow
+                              coIds={[...bannedCoIds]}
+                              edit={canEditBans ? banEditKey : undefined}
+                            />
                           ) : null}
                           {unitBans.length > 0 ? (
                             <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
@@ -797,44 +805,40 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
               </VStack>
             ) : null}
 
-            <VStack xstyle={setupStyles.after}>
-              <BattlefieldPicture
-                mapId={match.mapId}
-                marked={markedLabs}
-                revision={match.mapRevision}
-              />
-            </VStack>
+            {seat ? <VStack xstyle={setupStyles.after}>{battlefield}</VStack> : null}
           </VStack>
 
-          <VStack xstyle={setupStyles.picker}>
-            <Sheet
-              aria-label="Commander"
-              xstyle={faction ? armyGround.ground(faction.code) : undefined}
-            >
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                {seat ? <CoBrief coId={previewCoId ?? shownCoId} /> : null}
-                <TierPicker
-                  bannedCoIds={bannedCoIds}
-                  chosenCoId={shownCoId}
-                  factionCode={faction?.code ?? null}
-                  isDisabled={
-                    seat === null || seat.ready || pendingAction !== null || !isLobby || isCoSaving
-                  }
-                  mode="pick"
-                  onPick={(coId) => {
-                    if (seat) {
+          {seat ? (
+            <VStack xstyle={setupStyles.picker}>
+              <Sheet
+                aria-label="Commander"
+                xstyle={faction ? armyGround.ground(faction.code) : undefined}
+              >
+                <SheetBody xstyle={setupStyles.pickerBody}>
+                  <CoBrief coId={previewCoId ?? shownCoId} />
+                  <TierPicker
+                    bannedCoIds={bannedCoIds}
+                    chosenCoId={shownCoId}
+                    factionCode={faction?.code ?? null}
+                    isDisabled={seat.ready || pendingAction !== null || !isLobby || isCoSaving}
+                    mode="pick"
+                    onPick={(coId) =>
                       void submitAction(
                         { action: "updateParticipant", slotIndex: seat.slotIndex, coId, joinSlug },
                         "co",
-                      );
+                      )
                     }
-                  }}
-                  onPreview={seat ? setPreviewCoId : undefined}
-                  tierList={tierList}
-                />
-              </SheetBody>
-            </Sheet>
-          </VStack>
+                    onPreview={setPreviewCoId}
+                    tierList={tierList}
+                  />
+                </SheetBody>
+              </Sheet>
+            </VStack>
+          ) : (
+            <VStack xstyle={[setupStyles.after, !hasSeatsSheet && styles.alone]}>
+              {battlefield}
+            </VStack>
+          )}
         </VStack>
 
         {seat && isLobby ? (
@@ -1058,6 +1062,11 @@ function CopyLinkKey({ url }: { url: string }) {
 }
 
 const styles = stylex.create({
+  // With no seats beside it, the map has the whole row.
+  alone: {
+    gridColumn: "1 / -1",
+    gridRow: "1",
+  },
   // One column for every seat: a plain crest sits where a crest key draws its
   // own, inside the key's border and padding.
   crest: {
