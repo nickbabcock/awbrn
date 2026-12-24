@@ -45,7 +45,7 @@ export function Layout({ children }: { children: ReactNode }) {
   useArrivalFocus();
 
   return (
-    <VStack gap={0} xstyle={styles.root}>
+    <VStack gap={0} xstyle={[styles.root, isNewVersionOut && styles.rootNoticed]}>
       {routeShellMode ? <ShellMode mode={routeShellMode} /> : null}
       <AppShell
         contentPadding={0}
@@ -98,6 +98,10 @@ const styles = stylex.create({
       [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "0px",
     },
   },
+  // A screen as tall as the window takes this off its height.
+  rootNoticed: {
+    [shellVars.noticeSpace]: "64px",
+  },
   // The page grows to the window, so a short page still puts its foot at the
   // bottom of the screen, and the document is exactly the window tall.
   // AppShell's main is not a flex box, so the page cannot simply grow into
@@ -123,6 +127,8 @@ const styles = stylex.create({
   // inset, so a reader far down the page still sees it. It stands over the
   // page as the bar does; the two never overlap.
   newVersion: {
+    display: "grid",
+    blockSize: shellVars.noticeSpace,
     position: "sticky",
     insetBlockStart: `calc(${shellVars.topBarSpace} + env(safe-area-inset-top, 0px))`,
     zIndex: 1,

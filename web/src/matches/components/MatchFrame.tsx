@@ -16,6 +16,7 @@ import { IconEye, IconFullScreen, IconRefresh } from "#/ui/icons.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
+import { shellVars } from "#/ui/shell.stylex.ts";
 import { SIDEWAYS_QUERY, UPRIGHT_PHONE_QUERY } from "#/ui/layout.ts";
 import { useDockSettle, type DockSettle } from "#/matches/components/dock_settle.ts";
 import { useQuietTip } from "#/components/tip_quiet.ts";
@@ -281,7 +282,6 @@ export function NewVersionNotice() {
           variant="secondary"
         />
       }
-      description="Reload the page to keep playing."
       title="A new version is available"
     />
   );
@@ -403,9 +403,9 @@ const styles = stylex.create({
     // AppShell pads the page by both insets. A phone's dock pads the home
     // indicator itself, in its own color, so the screen hangs into that one.
     blockSize: {
-      default: `calc(100dvh - ${INSET_TOP} - ${INSET_BOTTOM})`,
-      [PHONE]: `calc(100dvh - ${INSET_TOP})`,
-      [SIDE]: `calc(100dvh - ${INSET_TOP})`,
+      default: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP} - ${INSET_BOTTOM})`,
+      [PHONE]: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP})`,
+      [SIDE]: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP})`,
     },
     marginBlockEnd: {
       default: 0,

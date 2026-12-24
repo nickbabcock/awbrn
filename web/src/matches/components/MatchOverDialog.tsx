@@ -117,6 +117,7 @@ export function MatchOverDialog({
           styles.say,
           winner !== null && side === "far" && styles.sayFar,
           !isDuel && styles.sayAll,
+          winner === null && styles.sayAlone,
         ]}
       >
         <h2
@@ -317,6 +318,12 @@ const styles = stylex.create({
   sayAll: {
     top: { default: "7%", [SIDE]: "4%" },
     maxBlockSize: { default: "calc(93% - 100px)", [PHONE]: "none", [SIDE]: "calc(96% - 90px)" },
+  },
+  // After a draw no commander stands beside the words, or holds a phone's keys
+  // at its foot.
+  sayAlone: {
+    left: "4%",
+    flexGrow: 1,
   },
   title: {
     margin: 0,

@@ -18,4 +18,6 @@ export const shellVars = stylex.defineVars({
   tabBarSpace: "64px",
   /** How tall the top bar stands: none, where it steps aside. */
   topBarSpace: "52px",
+  /** How tall the new version's notice stands over the page: none, while it is not said. */
+  noticeSpace: "0px",
 });

@@ -56,6 +56,7 @@ import { RouterButton } from "#/ui/astryx-links.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconAlert, IconBack, IconFork } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { shellVars } from "#/ui/shell.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import type { Brush, PaletteCell } from "#/wasm/awbrn_wasm.js";
 
@@ -568,7 +569,7 @@ const styles = stylex.create({
   page: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) 384px",
-    blockSize: "100dvh",
+    blockSize: `calc(100dvh - ${shellVars.noticeSpace})`,
     minBlockSize: "640px",
   },
   canvas: {
