@@ -535,6 +535,7 @@ export function PhoneReplayBar({
 const styles = stylex.create({
   foot: {
     display: "flex",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: spacingVars["--spacing-3"],
     minInlineSize: 0,

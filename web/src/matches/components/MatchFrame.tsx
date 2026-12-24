@@ -497,9 +497,10 @@ const styles = stylex.create({
   },
   foot: {
     gridArea: "foot",
-    display: { default: "block", [PHONE]: "none" },
+    display: { default: "grid", [PHONE]: "none" },
     minInlineSize: 0,
-    blockSize: `${FOOT_HEIGHT}px`,
+    // A tablet's narrow board leaves the scrubber a second row.
+    minBlockSize: `${FOOT_HEIGHT}px`,
   },
   ordersArea: {
     gridColumn: { default: "1 / -1", [SIDE]: "2 / -1" },
