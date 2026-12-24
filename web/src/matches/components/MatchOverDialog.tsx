@@ -24,6 +24,7 @@ import { teamFromId } from "#/matches/teams.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { useRatingChange } from "#/players/rating_changes.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
@@ -189,10 +190,11 @@ export function MatchOverDialog({
         </Stack>
       ) : null}
       <footer {...stylex.props(styles.keys)}>
+        <RouterButton label="Home" to="/" variant="primary" xstyle={[styles.key, styles.home]} />
         <Button
           label="Watch replay"
           onClick={onWatchReplay}
-          variant="primary"
+          variant="secondary"
           xstyle={styles.key}
         />
         <Button
@@ -380,7 +382,7 @@ const styles = stylex.create({
     insetInline: 0,
     insetBlockEnd: 0,
     display: "flex",
-    flexDirection: { default: "row", [PHONE]: "column" },
+    flexWrap: { default: "nowrap", [PHONE]: "wrap" },
     justifyContent: "center",
     gap: "12px",
     paddingBlockStart: "14px",
@@ -390,7 +392,13 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkStrong,
   },
   key: {
-    minInlineSize: "220px",
+    flexGrow: { default: 0, [PHONE]: 1 },
+    flexBasis: { default: "auto", [PHONE]: 0 },
+    minInlineSize: { default: "220px", [PHONE]: 0 },
     minBlockSize: "52px",
+  },
+  // On a phone, a row of its own over the other two.
+  home: {
+    flexBasis: { default: "auto", [PHONE]: "100%" },
   },
 });
