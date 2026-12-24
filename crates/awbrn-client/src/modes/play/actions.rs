@@ -1213,6 +1213,61 @@ mod tests {
         assert_eq!(told.route.len(), 3);
     }
 
+    /// A power used with an aim held raises its forecast and lengthens the
+    /// unit's reach, without dropping the aim.
+    #[test]
+    fn a_power_used_with_an_aim_held_moves_the_forecast_and_the_reach() {
+        let mut app = friendly_board(12, 3);
+        let previews = capture::<AttackPreviewChanged>(&mut app);
+        let (origin, near, far) = (Pos::new(0, 1), Pos::new(2, 2), Pos::new(8, 1));
+        for (at, unit, army) in [
+            (origin, awbrn_types::Unit::Tank, PlayerFaction::OrangeStar),
+            (near, awbrn_types::Unit::Tank, PlayerFaction::BlueMoon),
+            (far, awbrn_types::Unit::Tank, PlayerFaction::BlueMoon),
+        ] {
+            spawn_unit(&mut app, at, unit, army, true, Some(99));
+        }
+        let use_power = |app: &mut App, power: &str| {
+            let observations = app
+                .world()
+                .resource::<awbrn_bevy::replay::RecipientObservations>()
+                .all()
+                .iter()
+                .map(|seen| {
+                    let mut seen = serde_json::to_value(seen).unwrap();
+                    seen["players"][0]["commanders"][0]["id"] = "max".into();
+                    seen["players"][0]["power_state"] = match power {
+                        "none" => serde_json::json!({ "type": "none" }),
+                        power => serde_json::json!({ "type": power, "commander_slot": 0 }),
+                    };
+                    serde_json::from_value(seen).unwrap()
+                })
+                .collect();
+            app.world_mut()
+                .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+                .set(observations);
+            app.update();
+        };
+        click_tile(&mut app, origin);
+        use_power(&mut app, "none");
+        {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            proposed.attack_intent = Some(near);
+        };
+        app.update();
+        use_power(&mut app, "cop");
+
+        let previews = previews.lock().unwrap();
+        let [.., before, after] = previews.as_slice() else {
+            panic!("the power is told: {previews:?}");
+        };
+        let (was, is) = (before.aim().unwrap(), after.aim().unwrap());
+        assert!(is.forecast.damage.low > was.forecast.damage.high);
+        assert_eq!(before.targets.len(), 1);
+        assert_eq!(after.targets.len(), 2, "a longer drive reaches the next");
+    }
+
     /// The forecast names the tile it is aimed at, and moves with the aim
     /// even to a target that prices the same.
     #[test]

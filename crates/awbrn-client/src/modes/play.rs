@@ -772,6 +772,51 @@ fn select_unit(
     *selection.phase = PlayUiPhase::UnitSelected;
 }
 
+/// Read the unit in hand again when the board's rules or units have changed
+/// under it: a power, a fall in funds or another unit's attack moves both its
+/// reach and its forecasts. The route and aim stay while the unit still has them.
+pub(crate) fn refresh_selection(
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    offered: Res<OfferedActions>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    if !unit_selection
+        .observations
+        .as_ref()
+        .is_some_and(DetectChanges::is_changed)
+        || *selection.phase == PlayUiPhase::AwaitingServer
+    {
+        return;
+    }
+    let Some(selected) = selection.selected.0 else {
+        return;
+    };
+    let Some((session, index)) = unit_session(selected.entity, &unit_selection) else {
+        return;
+    };
+    let field = unit_move_field(&session, index);
+    let targets = unit_attack_targets(&session, index, field.as_ref());
+    let is_held = (selection.proposed_path.attack_intent)
+        .is_none_or(|target| targets.contains_key(&target))
+        && selection.pending_destination.0.as_ref().is_none_or(|to| {
+            to.destination == to.origin
+                || (field.as_ref()).is_some_and(|field| field.route_cost(&to.path).is_some())
+        });
+    *selection.move_range = (field.as_ref())
+        .map(|field| move_range(selected.entity, field, &session, index, &unit_selection))
+        .unwrap_or_default();
+    selection.move_field.0 = field;
+    selection.attack_targets.approaches = targets;
+    if !is_held {
+        return_to_unit_selected(&mut selection);
+    }
+    // The forecasts are priced again on these, and open orders that offer one.
+    selection.selected.set_changed();
+    if offered.0.iter().any(|option| option.forecast.is_some()) {
+        selection.pending_destination.set_changed();
+    }
+}
+
 fn confirm_selected_destination(
     destination: Pos,
     proposed_path: &[Pos],
@@ -1334,6 +1379,7 @@ impl Plugin for PlayPlugin {
                     // the drop aim. It reads the press on the view the frame
                     // before left, as the camera has not moved yet.
                     (
+                        refresh_selection,
                         handle_unit_action_highlighted,
                         handle_unit_action_dismissed.before(CameraSystems::Limits),
                     )
@@ -1880,39 +1926,6 @@ mod tests {
         sync_test_observation(&mut app);
         app.update();
         assert!(app.world().get::<CanUnload>(apc).is_none());
-    }
-
-    #[test]
-    fn destination_confirmation_uses_the_field_cached_at_selection() {
-        let mut app = play_test_app();
-        set_plain_map(&mut app, 7, 7);
-        app.world_mut()
-            .resource_mut::<FriendlyFactions>()
-            .0
-            .insert(PlayerFaction::OrangeStar);
-
-        let unit = spawn_unit(
-            &mut app,
-            Pos::new(3, 3),
-            awbrn_types::Unit::Tank,
-            PlayerFaction::OrangeStar,
-            true,
-            Some(2),
-        );
-
-        click_tile(&mut app, Pos::new(3, 3));
-        assert!(
-            app.world()
-                .resource::<MoveRange>()
-                .tiles
-                .contains_key(&Pos::new(5, 3))
-        );
-
-        app.world_mut().entity_mut(unit).insert(Fuel(1));
-        click_tile(&mut app, Pos::new(5, 3));
-
-        assert!(app.world().resource::<PendingMoveDestination>().0.is_some());
-        assert!(app.world().resource::<SelectedUnit>().0.is_some());
     }
 
     #[test]
