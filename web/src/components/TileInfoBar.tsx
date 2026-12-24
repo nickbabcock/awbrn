@@ -82,10 +82,16 @@ function Cargo({ units }: { units: HoveredCargoUnit[] }) {
   const remainder = units.length - shown.length;
 
   return (
-    <HStack align="center" gap={0}>
+    <HStack align="center" as="span" gap={0}>
       <VisuallyHidden>Carrying {units.map((unit) => unit.name).join(", ")}</VisuallyHidden>
       {shown.map((cargo, index) => (
-        <UnitSprite key={`${cargo.unit}-${index}`} unit={cargo} />
+        <Icon
+          aria-hidden="true"
+          icon={SpriteImage}
+          key={`${cargo.unit}-${index}`}
+          style={unitSpriteStyle(cargo.unit, cargo.factionCode) ?? undefined}
+          xstyle={styles.sprite}
+        />
       ))}
       {remainder === 0 ? null : (
         <Text aria-hidden="true" hasTabularNumbers type="label" xstyle={styles.readout}>
@@ -93,18 +99,6 @@ function Cargo({ units }: { units: HoveredCargoUnit[] }) {
         </Text>
       )}
     </HStack>
-  );
-}
-
-function UnitSprite({ unit }: { unit: HoveredUnit | HoveredCargoUnit }) {
-  return (
-    <Icon
-      aria-label={`${unit.name} (${unit.factionCode.toUpperCase()})`}
-      icon={SpriteImage}
-      role="img"
-      style={unitSpriteStyle(unit.unit, unit.factionCode) ?? undefined}
-      xstyle={styles.sprite}
-    />
   );
 }
 
@@ -470,8 +464,8 @@ function Coordinates({ tile }: { tile: HoveredTile }) {
 
 /**
  * What the board does not show of the tile under the cursor: its shelter, what
- * is left of a capture, and the unit's ammo and fuel. Its room
- * is held while the cursor is on nothing, so what stands around it stays put.
+ * is left of a capture, and the unit's cargo, ammo and fuel. Its room is held
+ * while the cursor is on nothing, so what stands around it stays put.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
@@ -490,7 +484,10 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
           )}
           {stock === null || unit === undefined ? null : (
             <>
-              <b {...stylex.props(docked.windowName)}>{unit.name}</b>
+              <HStack align="center" as="span" gap={2} xstyle={docked.windowUnit}>
+                <b {...stylex.props(docked.windowName)}>{unit.name}</b>
+                <Cargo units={unit.loadedUnits} />
+              </HStack>
               <span>{stock}</span>
             </>
           )}
@@ -549,6 +546,7 @@ export function TileLine({ onOpen }: { onOpen: () => void }) {
           <Text color="inherit" type="inherit" xstyle={docked.name}>
             {tile.unit.name}
           </Text>
+          <Cargo units={tile.unit.loadedUnits} />
           {low === null ? null : <span>{low}</span>}
         </HStack>
       )}
@@ -663,6 +661,10 @@ const docked = stylex.create({
     fontWeight: 550,
     lineHeight: 1.35,
     userSelect: "none",
+  },
+  // Cargo stands a little over a line of the window, which keeps its height.
+  windowUnit: {
+    marginBlock: "-1px",
   },
   windowName: {
     fontWeight: 800,
