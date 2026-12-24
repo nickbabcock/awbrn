@@ -29,7 +29,7 @@ export function ProfileOngoing({ matches }: { matches: readonly ProfileOngoingMa
           <Bout
             action={
               <RouterButton
-                label={match.isOwedPairing ? "Confirm" : match.isOwed ? "Play turn" : "Open"}
+                label={match.isOwedPairing ? "Pick commander" : match.isOwed ? "Play turn" : "Open"}
                 params={{ matchId: match.matchId }}
                 to="/matches/$matchId"
                 variant={isPrimary ? "primary" : "secondary"}
