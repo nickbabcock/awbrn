@@ -3,7 +3,7 @@ import { borderVars, spacingVars, typeScaleVars } from "@astryxdesign/core/theme
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AwaitingCount } from "#/ui/CountBadge.tsx";
+import { AwaitingCount } from "#/ui/AwaitingCount.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellVars } from "#/ui/shell.stylex.ts";
 import { sectionForPath, sectionsFor } from "#/ui/site_sections.ts";

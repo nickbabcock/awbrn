@@ -9,13 +9,11 @@ import { Figure, type FigureTone } from "#/ui/Figure.tsx";
  * Pass `label` ("3 minutes 42 seconds left") so the figure reads as a time.
  */
 export function TimeLeft({
-  isOnInk = false,
   label,
   size = "row",
   tone = "default",
   value,
 }: {
-  isOnInk?: boolean;
   label?: string;
   size?: "row" | "tile" | "stage";
   tone?: "default" | "urgent" | "theirs";
@@ -30,23 +28,17 @@ export function TimeLeft({
       role={label ? "timer" : undefined}
       xstyle={styles.root}
     >
-      <Figure size="lg" tone={(isOnInk ? inkTones : paperTones)[tone]} xstyle={sizes[size]}>
+      <Figure size="lg" tone={tones[tone]} xstyle={sizes[size]}>
         {value}
       </Figure>
     </HStack>
   );
 }
 
-const paperTones: Record<"default" | "urgent" | "theirs", FigureTone> = {
+const tones: Record<"default" | "urgent" | "theirs", FigureTone> = {
   default: "primary",
   urgent: "warn",
   theirs: "secondary",
-};
-
-const inkTones: Record<"default" | "urgent" | "theirs", FigureTone> = {
-  default: "on-ink-strong",
-  urgent: "warn-on-ink",
-  theirs: "on-ink-secondary",
 };
 
 const styles = stylex.create({

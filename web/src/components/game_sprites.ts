@@ -101,10 +101,6 @@ export function terrainTileStyle(index: number, scale = 1): CSSProperties {
   };
 }
 
-export function getUiAtlasSprite(name: string): AtlasSprite | null {
-  return UI_SPRITES.get(name) ?? null;
-}
-
 /**
  * A sprite from the interface atlas, drawn at a whole-number multiple.
  *
@@ -112,7 +108,7 @@ export function getUiAtlasSprite(name: string): AtlasSprite | null {
  * the art stays crisp instead of being resampled.
  */
 export function uiAtlasSpriteStyle(name: string, scale = 1): CSSProperties | null {
-  const sprite = getUiAtlasSprite(name);
+  const sprite = UI_SPRITES.get(name);
   if (!sprite) {
     return null;
   }

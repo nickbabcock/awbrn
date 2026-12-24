@@ -40,7 +40,7 @@ export const listMatchesFn = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const result = await listMatches(data);
     if (!result.ok) throw resultError(result.error);
-    return { ...result.value, loadedAt: new Date().toISOString() };
+    return result.value;
   });
 
 export const listMyMatchesFn = createServerFn({ method: "GET" })

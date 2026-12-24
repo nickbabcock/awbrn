@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
 import { CoArt } from "#/components/CoArt.tsx";
-import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
+import { MapCrop } from "#/maps/components/MapCrop.tsx";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import {
   formatReportResult,
@@ -124,19 +124,9 @@ function ratingMove(seat: MatchHistoryEntry["seats"][number] | undefined) {
 
 function MapStrip({ entry }: { entry: MatchHistoryEntry }) {
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(entry.mapId, entry.mapRevision));
-  if (!map) return <Stack as="span" xstyle={styles.map} />;
-  const picture = mapScreenshotSize("full", map.width, map.height);
   return (
     <Stack aria-hidden="true" as="span" xstyle={styles.map}>
-      <img
-        alt=""
-        decoding="async"
-        height={picture.height}
-        loading="lazy"
-        src={map.screenshot.full}
-        width={picture.width}
-        {...stylex.props(styles.picture, styles.at(picture.width / 2, picture.height / 2))}
-      />
+      {map ? <MapCrop map={map} /> : null}
     </Stack>
   );
 }
@@ -176,15 +166,6 @@ const styles = stylex.create({
     overflow: "hidden",
     backgroundColor: awbrnVars.ink700,
   },
-  picture: {
-    position: "absolute",
-    maxInlineSize: "none",
-    imageRendering: "pixelated",
-  },
-  at: (halfWidth: number, halfHeight: number) => ({
-    left: `calc(round(50%, 1px) - ${halfWidth}px)`,
-    top: `calc(round(50%, 1px) - ${halfHeight}px)`,
-  }),
   words: {
     flexGrow: 1,
     justifyContent: "center",

@@ -46,6 +46,7 @@ export const Route = createFileRoute("/ranked")({
     await prefetchMatchRows(
       context.queryClient,
       mine.matches.filter((match) => ids.has(match.matchId)),
+      overview,
     );
   },
   head: () => pageHead("Ranked"),

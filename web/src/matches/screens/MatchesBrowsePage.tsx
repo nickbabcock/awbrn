@@ -58,10 +58,7 @@ export function MatchesBrowsePage() {
       )}
 
       {browseQuery.isFetchNextPageError ? (
-        <ProblemBanner
-          action={<Button clickAction={handleLoadMore} label="Retry" size="sm" />}
-          title="More lobbies failed to load"
-        />
+        <ProblemBanner onRetry={handleLoadMore} title="More lobbies failed to load" />
       ) : null}
 
       {lobbies.length > 0 && browseQuery.hasNextPage ? (

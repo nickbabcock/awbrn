@@ -89,7 +89,6 @@ export function SetupStage({
   back,
   facts,
   far,
-  headingId,
   keys,
   line,
   mapId,
@@ -101,7 +100,6 @@ export function SetupStage({
   /** Under the stage, clear of its art: they may take two lines. */
   facts?: ReactNode;
   far?: FrontArmy;
-  headingId?: string;
   keys?: ReactNode;
   /** Beside the keys: a clock, or what the match waits for. */
   line?: ReactNode;
@@ -126,7 +124,6 @@ export function SetupStage({
           ) : undefined
         }
         far={far}
-        headingId={headingId}
         isCallFitted={!line}
         // A line alone is said nowhere else on a phone; the keys bring their dock.
         isCallHiddenOnPhone={Boolean(keys)}

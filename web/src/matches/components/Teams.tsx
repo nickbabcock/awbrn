@@ -44,7 +44,7 @@ export function TeamTag({
         styles.tag,
         size === 18 && styles.tagSmall,
         onInk ? styles.tagOnInk : styles.tagQuiet,
-        isMine && (onInk ? styles.tagMineOnInk : styles.tagMine),
+        isMine && styles.tagMine,
         isNew && styles.tagNew,
       ]}
     >
@@ -186,11 +186,6 @@ const styles = stylex.create({
     borderColor: awbrnVars.ink700,
     backgroundColor: awbrnVars.ink700,
     color: awbrnVars.textOnInkStrong,
-  },
-  tagMineOnInk: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
   },
   tagNew: {
     borderStyle: "dashed",

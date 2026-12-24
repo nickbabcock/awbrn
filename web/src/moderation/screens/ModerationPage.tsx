@@ -324,17 +324,7 @@ function LinkedPlayer({
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void linked.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The search didn't run"
-      />
+      <ProblemBanner onRetry={() => linked.refetch()} title="The search didn't run" />
     );
   }
   if (linked.isPending) return <SkeletonSheet rows={1} />;
@@ -369,19 +359,7 @@ function PlayerResults({
   const listRef = useRefocusPicked(lastPicked, picked, results.data);
 
   if (results.isError) {
-    return (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void results.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The search didn't run"
-      />
-    );
+    return <ProblemBanner onRetry={() => results.refetch()} title="The search didn't run" />;
   }
   if (results.isPending) return <SkeletonSheet rows={3} />;
   const players = results.data.players;
@@ -468,17 +446,7 @@ function MatchPlayers({
         <EmptySheet headingLevel={3} title="No match has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void match.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The match didn't load"
-      />
+      <ProblemBanner onRetry={() => match.refetch()} title="The match didn't load" />
     );
   }
   if (match.isPending) return <SkeletonSheet rows={2} />;
@@ -567,17 +535,7 @@ function PlayerPanel({ userId }: { userId: string }) {
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void detailQuery.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The player didn't load"
-      />
+      <ProblemBanner onRetry={() => detailQuery.refetch()} title="The player didn't load" />
     );
   }
 
@@ -992,17 +950,7 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
       {record.isError ? (
         <SheetRow>
           <section {...stylex.props(styles.pad)}>
-            <ProblemBanner
-              action={
-                <Button
-                  label="Try again"
-                  onClick={() => void record.refetch()}
-                  size="sm"
-                  variant="secondary"
-                />
-              }
-              title="The record didn't load"
-            />
+            <ProblemBanner onRetry={() => record.refetch()} title="The record didn't load" />
           </section>
         </SheetRow>
       ) : record.isPending ? (
@@ -1143,10 +1091,7 @@ function LogBody({
   if (isFailed) {
     return (
       <SheetBody>
-        <ProblemBanner
-          action={<Button label="Try again" onClick={onRetry} size="sm" variant="secondary" />}
-          title="The log didn't load"
-        />
+        <ProblemBanner onRetry={onRetry} title="The log didn't load" />
       </SheetBody>
     );
   }

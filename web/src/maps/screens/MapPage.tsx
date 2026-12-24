@@ -1,5 +1,4 @@
 import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -19,10 +18,8 @@ import { mapQueryOptions } from "#/maps/maps.queries.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
-import { Button } from "#/ui/Button.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
-import { IconRefresh } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { visibility } from "#/ui/visibility.stylex.ts";
@@ -47,19 +44,7 @@ export function MapPage({ mapId }: { mapId: string }) {
         {mapQuery.isPending ? <DetailSkeleton /> : null}
 
         {mapQuery.isError ? (
-          <ProblemBanner
-            action={
-              <Button
-                clickAction={async () => {
-                  await mapQuery.refetch();
-                }}
-                icon={<Icon icon={IconRefresh} />}
-                label="Retry"
-                size="sm"
-              />
-            }
-            title="Map failed to load"
-          />
+          <ProblemBanner onRetry={() => mapQuery.refetch()} title="Map failed to load" />
         ) : null}
 
         {map === null ? <EmptySheet headingLevel={2} title="No such map" /> : null}
@@ -181,15 +166,13 @@ function MapBoard({ map }: { map: MapCatalogEntry }) {
       as="section"
       xstyle={[styles.board, styles.boardWidth(boardWidth(map, "100%"))]}
     >
-      <Stack xstyle={styles.boardPicture}>
-        <MapPicture
-          alt={`The battlefield of ${map.name}`}
-          maxScale={2}
-          sourceHeight={picture.height}
-          sourceWidth={picture.width}
-          src={map.screenshot.full}
-        />
-      </Stack>
+      <MapPicture
+        alt={`The battlefield of ${map.name}`}
+        maxScale={2}
+        sourceHeight={picture.height}
+        sourceWidth={picture.width}
+        src={map.screenshot.full}
+      />
     </Stack>
   );
 }
@@ -324,8 +307,5 @@ const styles = stylex.create({
   boardLoading: {
     alignSelf: "stretch",
     minBlockSize: "480px",
-  },
-  boardPicture: {
-    inlineSize: "100%",
   },
 });

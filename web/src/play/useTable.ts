@@ -57,8 +57,12 @@ export function useTable(
       ? {
           ...seated,
           coKey:
-            getCoById(openingCoId(mine.matches, new Set(match.settings.bannedCoIds), match.matchId))
-              ?.key ?? null,
+            getCoById(
+              openingCoId(mine.matches, {
+                bannedCoIds: new Set(match.settings.bannedCoIds),
+                exceptMatchId: match.matchId,
+              }),
+            )?.key ?? null,
         }
       : seated;
   if (!isRead || !detail) return { near, far: null, others: [] };

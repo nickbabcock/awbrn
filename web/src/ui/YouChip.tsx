@@ -3,10 +3,10 @@ import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 
-/** YOU, ink on white: the viewer's own row in the standings, and their own profile. */
-export function YouChip({ xstyle }: { xstyle?: stylex.StyleXStyles }) {
+/** YOU, ink on white: the viewer's own row, seat or profile. */
+export function YouChip() {
   return (
-    <HStack as="span" xstyle={[styles.you, xstyle]}>
+    <HStack as="span" xstyle={styles.you}>
       YOU
     </HStack>
   );

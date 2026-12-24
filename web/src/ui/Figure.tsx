@@ -11,7 +11,7 @@ export function Figure({
   xstyle,
 }: {
   children: ReactNode;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "lg";
   tone?: FigureTone;
   xstyle?: stylex.StyleXStyles;
 }) {
@@ -20,16 +20,7 @@ export function Figure({
   );
 }
 
-export type FigureTone =
-  | "inherit"
-  | "primary"
-  | "secondary"
-  | "ok"
-  | "warn"
-  | "danger"
-  | "on-ink-strong"
-  | "on-ink-secondary"
-  | "warn-on-ink";
+export type FigureTone = "inherit" | "primary" | "secondary" | "warn";
 
 export const figureStyles = stylex.create({
   figure: {
@@ -44,7 +35,6 @@ export const figureStyles = stylex.create({
 
 const sizes = stylex.create({
   sm: { fontSize: awbrnVars.text12_5, fontWeight: 500 },
-  md: { fontSize: awbrnVars.text15, fontStretch: "75%", fontWeight: 650 },
   lg: {
     fontSize: "26px",
     fontStretch: "62%",
@@ -59,10 +49,5 @@ const tones = stylex.create({
   inherit: {},
   primary: { color: colorVars["--color-text-primary"] },
   secondary: { color: colorVars["--color-text-secondary"] },
-  ok: { color: awbrnVars.ok },
   warn: { color: awbrnVars.warn },
-  danger: { color: awbrnVars.danger },
-  "on-ink-strong": { color: awbrnVars.textOnInkStrong },
-  "on-ink-secondary": { color: awbrnVars.textOnInkSecondary },
-  "warn-on-ink": { color: awbrnVars.warn },
 });

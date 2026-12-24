@@ -12,9 +12,8 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
-import { coRoster, getCoById } from "#/co_roster.ts";
+import { getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
-import { CoFace } from "#/components/CoFace.tsx";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { defaultFactionIdForSlot, factions, getFactionById } from "#/factions.ts";
 import { seatArmies } from "#/matches/seat_armies.ts";
@@ -65,7 +64,6 @@ import { splitTeams } from "#/matches/teams.ts";
 import { labTiles, NO_UNIT_RULES, unitRulesForMap, type UnitRules } from "#/matches/unit_rules.ts";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
-import { Facts } from "#/play/Facts.tsx";
 import { setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -75,6 +73,7 @@ import { quietKey } from "#/ui/quietKey.ts";
 import { useOpeningCo } from "#/play/opening_co.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { figureStyles } from "#/ui/Figure.tsx";
 import { IconBack, IconCheck, IconFog, IconLock, IconNext, IconOpenSeat } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
@@ -90,9 +89,6 @@ const NO_MAP_FILTERS: Required<MapCatalogFilter> = { playerCounts: [], ranks: []
 
 /** A match that takes no CO away. */
 const NO_BANS: BanDraft = { all: [], seats: [] };
-
-/** How many banned faces the Banned well shows before it counts the rest. */
-const BANNED_FACES_SHOWN = 8;
 
 export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const navigate = useNavigate();
@@ -242,14 +238,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   }
 
   async function handleCreateLobby(): Promise<void> {
-    if (!session) {
-      setCreateError("Sign in to create a match.");
-      return;
-    }
-    if (!selectedMap) {
-      setCreateError("Choose a map first.");
-      return;
-    }
+    if (!session || !selectedMap) return;
     if (!Number.isSafeInteger(startingFunds) || startingFunds < 0) {
       setCreateError("Starting funds must be a whole number, zero or above.");
       return;
@@ -264,14 +253,6 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
     }
     if (nameProblem) {
       setCreateError(`The match name needs a fix: ${nameProblem.toLowerCase()}.`);
-      return;
-    }
-    if (bans.all.length >= coRoster.length) {
-      setCreateError("Leave at least one CO for the players to choose.");
-      return;
-    }
-    if (aiSeats.size >= selectedMap.playerCount) {
-      setCreateError("Leave a seat open for yourself.");
       return;
     }
     const clockError = validateClock(clock);
@@ -343,6 +324,8 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const seatCount = selectedMap?.playerCount ?? 0;
   const draft = banDraft({ bannedCoIds: bans.all, seatBannedCoIds: bans.seats }, seatCount);
   const lists = { bannedCoIds: draft.all, seatBannedCoIds: draft.seats };
+  // What every seat is banned from, where the seats are alike.
+  const sharedBans = [...seatBans(lists, 0)];
   const shownFactionCodes = shownArmies.map((factionId) => getFactionById(factionId)?.code ?? "os");
   const tierList = coTierListFor({ fogEnabled, playerCount: selectedMap?.playerCount ?? 2 });
   const hostFactionCode = shownFactionCodes[hostSlot] ?? "os";
@@ -373,7 +356,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   ) : null;
   const catalogError = catalogQuery.isError ? (
     <ProblemBanner
-      action={<Button label="Retry" onClick={() => void catalogQuery.refetch()} size="sm" />}
+      onRetry={() => catalogQuery.refetch()}
       title="The map catalog could not be read"
     />
   ) : null;
@@ -388,11 +371,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   ) : null;
 
   // Who the host will open on in the lobby.
-  const openingCo = useOpeningCo(
-    useMemo(() => new Set(bans.all), [bans.all]),
-    "",
-    { isEnabled: isSignedIn },
-  );
+  const openingCo = useOpeningCo({ bannedCoIds: new Set(bans.all), isEnabled: isSignedIn });
 
   const createKey = (isDock: boolean) =>
     isSignedIn ? (
@@ -622,16 +601,18 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                       </RuleWell>
                     ) : null}
                   </VStack>
-                ) : units.unitBans.length > 0 ? (
+                ) : sharedBans.length + units.unitBans.length > 0 ? (
                   <RuleWell label="Banned">
                     <CoRow
-                      coIds={[...seatBans(lists, 0)]}
+                      coIds={sharedBans}
                       edit={<Button label="Edit" onClick={() => openBans("cos")} size="sm" />}
                     />
-                    <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
+                    {units.unitBans.length > 0 ? (
+                      <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
+                    ) : null}
                   </RuleWell>
                 ) : (
-                  <BannedWell bannedCoIds={seatBans(lists, 0)} onEdit={() => openBans("cos")} />
+                  <Button label="Ban commanders" onClick={() => openBans("cos")} />
                 )}
                 {units.labUnits.length > 0 ? (
                   <RuleWell label="Lab units">
@@ -840,40 +821,12 @@ function MapKeyBody({ map }: { map: MapCatalogEntry }) {
       <MatchThumb map={map} size={64} />
       <VStack as="span" xstyle={styles.mapKeyText}>
         <b {...stylex.props(styles.mapKeyName)}>{map.name}</b>
-        <Facts>{mapFacts(map)}</Facts>
+        <Text color="secondary" type="inherit" xstyle={[figureStyles.figure, styles.mapKeyFacts]}>
+          {mapFacts(map)}
+        </Text>
       </VStack>
       {map.rank ? <MapRankMedal rank={map.rank} size="sm" /> : null}
     </>
-  );
-}
-
-function BannedWell({
-  bannedCoIds,
-  onEdit,
-}: {
-  bannedCoIds: ReadonlySet<number>;
-  onEdit: () => void;
-}) {
-  const banned = [...bannedCoIds].map((coId) => getCoById(coId)).filter((co) => co !== null);
-  const shown = banned.slice(0, BANNED_FACES_SHOWN);
-  if (banned.length === 0) return <Button label="Ban commanders" onClick={onEdit} />;
-  return (
-    <VStack aria-label="Banned" role="group" xstyle={styles.field}>
-      <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
-        Banned
-      </Text>
-      <HStack xstyle={styles.banned}>
-        <HStack as="span" xstyle={styles.bannedFaces}>
-          {shown.map((co) => (
-            <CoFace coKey={co.key} key={co.key} xstyle={styles.bannedFace} />
-          ))}
-          {banned.length > shown.length ? (
-            <Text color="secondary">+{banned.length - shown.length}</Text>
-          ) : null}
-        </HStack>
-        <Button label="Edit" onClick={onEdit} size="sm" />
-      </HStack>
-    </VStack>
   );
 }
 
@@ -1134,26 +1087,6 @@ const styles = stylex.create({
     fontSize: awbrnVars.text14,
     fontWeight: 650,
   },
-  banned: {
-    alignItems: "center",
-    gap: "12px",
-    minBlockSize: "56px",
-    paddingBlock: "8px",
-    paddingInline: "10px",
-    backgroundColor: awbrnVars.paper,
-  },
-  bannedFaces: {
-    display: "inline-flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "4px",
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  bannedFace: {
-    filter: "grayscale(1)",
-    opacity: 0.8,
-  },
   switches: {
     display: "grid",
   },
@@ -1185,6 +1118,15 @@ const styles = stylex.create({
     fontWeight: 700,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  mapKeyFacts: {
+    display: "block",
+    fontSize: awbrnVars.text11_5,
+    fontWeight: 500,
+    lineHeight: 1.35,
+    letterSpacing: "0.02em",
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
   },
   pickerBody: {
     display: "grid",

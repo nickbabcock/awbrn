@@ -526,7 +526,6 @@ function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
   const picture = map === null ? null : mapScreenshotSize("small", map.width, map.height);
   return (
     <Stack xstyle={styles.phone}>
-      <ShellMode mode="tool" />
       <Stack gap={5} xstyle={styles.phoneSheet}>
         {map === null || picture === null ? null : (
           <Stack xstyle={[styles.phoneWell, styles.phoneWellWidth(picture.width * 2)]}>

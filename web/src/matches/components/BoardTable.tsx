@@ -11,11 +11,7 @@ import {
 } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import {
-  boardCanvasMarker,
-  matchLayout,
-  matchType,
-} from "#/matches/components/matchLayout.stylex.ts";
+import { boardCanvasMarker, matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import { useHasBoardView } from "#/matches/components/BoardControls.tsx";
@@ -270,7 +266,7 @@ const styles = stylex.create({
     justifyContent: "center",
     gap: awbrnVars.spacing2_5,
     color: awbrnVars.textOnInkSecondary,
-    fontSize: matchType.small,
+    fontSize: awbrnVars.text14,
     fontWeight: 600,
     pointerEvents: "none",
   },

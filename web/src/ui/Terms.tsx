@@ -15,11 +15,11 @@ import { IconFog } from "#/ui/icons.tsx";
 export function Terms({
   clock,
   funds,
-  hasFog = false,
+  hasFog,
 }: {
   clock: string;
-  funds?: number | null;
-  hasFog?: boolean;
+  funds: number | null;
+  hasFog: boolean;
 }) {
   return (
     <Stack as="span" direction="horizontal" xstyle={[figureStyles.figure, styles.terms]}>

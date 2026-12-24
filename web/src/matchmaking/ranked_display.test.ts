@@ -5,13 +5,11 @@ import {
   formatRating,
   isListedOnLadder,
   isProvisional,
-  isRankedPoolOpen,
   leadingOwedPairingId,
   ladderScore,
   readTimeDeviation,
   unlistedMatchIds,
 } from "./ranked_display.ts";
-import { formatCompactDuration } from "#/utils/time.ts";
 
 const now = Date.parse("2026-08-28T18:00:00.000Z");
 const nowDate = new Date(now);
@@ -53,24 +51,6 @@ describe("rating display", () => {
     expect(isProvisional(150)).toBe(false);
     expect(formatRating(1500.4, true)).toBe("1500?");
     expect(formatRating(1512.6, false)).toBe("1513");
-  });
-});
-
-describe("pool availability", () => {
-  it("opens only the async pool for now", () => {
-    expect(isRankedPoolOpen("async")).toBe(true);
-    expect(isRankedPoolOpen("fog_async")).toBe(false);
-    expect(isRankedPoolOpen("live")).toBe(false);
-  });
-});
-
-describe("formatCompactDuration", () => {
-  it("keeps two units at most", () => {
-    expect(formatCompactDuration(45_000)).toBe("45s");
-    expect(formatCompactDuration(28 * 60_000)).toBe("28m");
-    expect(formatCompactDuration(14 * 3_600_000 + 2 * 60_000)).toBe("14h 02m");
-    expect(formatCompactDuration(3 * 86_400_000 + 4 * 3_600_000)).toBe("3d 4h");
-    expect(formatCompactDuration(-5)).toBe("0s");
   });
 });
 

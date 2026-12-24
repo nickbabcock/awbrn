@@ -6,7 +6,7 @@ import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { AccountMenu } from "#/layouts/AccountMenu.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
-import { AwaitingCount } from "#/ui/CountBadge.tsx";
+import { AwaitingCount } from "#/ui/AwaitingCount.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellVars } from "#/ui/shell.stylex.ts";
 import { sectionForPath, sectionsFor } from "#/ui/site_sections.ts";
@@ -75,10 +75,7 @@ const styles = stylex.create({
       [pageLayout.belowRailMedia]: "12px",
     },
     inlineSize: "100%",
-    blockSize: {
-      default: pageLayout.topBarHeight,
-      [pageLayout.phoneMedia]: pageLayout.topBarHeightPhone,
-    },
+    blockSize: pageLayout.topBarHeight,
     paddingInline: {
       default: "24px",
       [pageLayout.phoneMedia]: pageLayout.gutterPhone,

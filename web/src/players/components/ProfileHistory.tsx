@@ -4,7 +4,6 @@ import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { useId, useState } from "react";
 import { bandList, FinishedBand } from "#/play/FinishedBand.tsx";
-import { headingLooks } from "#/play/headings.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -37,7 +36,7 @@ export function ProfileHistory({ userId }: { userId: string }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
+        <Heading accessibilityLevel={2} id={headingId} level={3}>
           History
         </Heading>
       </SheetHead>
@@ -52,10 +51,7 @@ export function ProfileHistory({ userId }: { userId: string }) {
         ))}
       </ul>
       {history.isFetchNextPageError ? (
-        <ProblemBanner
-          action={<Button clickAction={showMore} label="Retry" size="sm" />}
-          title="More finished battles failed to load"
-        />
+        <ProblemBanner onRetry={showMore} title="More finished battles failed to load" />
       ) : null}
       {hasMore || hasMoreOnPhone ? (
         <HStack xstyle={[styles.more, !hasMore && styles.phoneOnly]}>

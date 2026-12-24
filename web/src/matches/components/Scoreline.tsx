@@ -2,7 +2,7 @@ import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { PortraitSprite } from "#/components/CoFace.tsx";
-import { DEFAULT_CO_PORTRAIT_KEY, getCoPortrait } from "#/components/co_portraits.ts";
+import { getCoPortrait } from "#/components/co_portraits.ts";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import {
   ArmyFace,
@@ -169,11 +169,11 @@ function Half({
           entry.eliminated && styles.out,
         ]}
       >
-        {portrait?.key === DEFAULT_CO_PORTRAIT_KEY ? (
-          <FactionLogo factionCode={code} isLabelHidden size={42} />
-        ) : portrait ? (
+        {portrait ? (
           <PortraitSprite portrait={portrait} scale={2} xstyle={styles.face} />
-        ) : null}
+        ) : (
+          <FactionLogo factionCode={code} isLabelHidden size={42} />
+        )}
       </Stack>
       <Stack as="span" xstyle={[styles.text, isFar && styles.textFar]}>
         {power === null ? (

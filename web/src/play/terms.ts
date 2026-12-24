@@ -23,7 +23,7 @@ export function clockTerms(clock: MatchClock): string {
  * accessible label rather than a word in the figure's place.
  */
 export function timeLeftFigure(remainingMs: number): string {
-  return formatClockDuration(Math.max(0, remainingMs));
+  return formatClockDuration(remainingMs);
 }
 
 /** What a screen reader hears for a time-left figure. */

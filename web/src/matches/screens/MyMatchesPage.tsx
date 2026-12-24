@@ -1,26 +1,22 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { useMemo } from "react";
-import { useAppSession } from "#/auth/useAppSession.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { bandList } from "#/play/FinishedBand.tsx";
 import { boutGrid, MatchBout } from "#/play/Bout.tsx";
 import { orderMatchRows } from "#/play/match_rows.ts";
 import { ROW_PREFETCH } from "#/play/prefetch_rows.ts";
-import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
+import { useRankedMatches } from "#/play/useRankedMatches.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
+import { useListNow } from "#/utils/usePageNow.ts";
 
 /** The matches that wait on the viewer first; the rest stand back. */
 export function MyMatchesPage() {
   const { data } = useSuspenseQuery(myMatchesQueryOptions());
-  const session = useAppSession();
-  const { confirmDeadlines, rankedMaps } = useRankedMatches(session !== null);
-  const rows = useMemo(
-    () => orderMatchRows(data.matches, confirmDeadlines, rankedMaps),
-    [confirmDeadlines, data.matches, rankedMaps],
-  );
+  const ranked = useRankedMatches();
+  const rows = useMemo(() => orderMatchRows(data.matches, ranked), [data.matches, ranked]);
   // The turn deadlines are read against a clock that is running, not against
   // the moment the page loaded.
   const now = useListNow(rows.map((row) => row.deadlineAt));

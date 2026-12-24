@@ -14,8 +14,8 @@ import { Link } from "@tanstack/react-router";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
+import { MapCrop } from "#/maps/components/MapCrop.tsx";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
-import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -65,20 +65,10 @@ export function MapSelectPlate({
 }
 
 function MapCardFace({ map }: { map: MapCatalogEntry }) {
-  const source = mapScreenshotSize("full", map.width, map.height);
   return (
     <>
       <Stack as="span" direction="horizontal" xstyle={styles.well}>
-        {/* The minimap draws at a whole scale, which no Astryx image takes. */}
-        <img
-          alt=""
-          decoding="async"
-          height={source.height}
-          loading="lazy"
-          src={map.screenshot.full}
-          width={source.width}
-          {...stylex.props(styles.minimap, styles.at(source.width / 2, source.height / 2))}
-        />
+        <MapCrop map={map} />
       </Stack>
       <Stack as="span" xstyle={[styles.body, map.rank && styles.bodyRanked]}>
         {map.rank ? <MapRankMedal rank={map.rank} size="xs" xstyle={styles.pennant} /> : null}
@@ -157,15 +147,6 @@ const styles = stylex.create({
     overflow: "hidden",
     backgroundColor: awbrnVars.ink800,
   },
-  minimap: {
-    position: "absolute",
-    maxInlineSize: "none",
-    imageRendering: "pixelated",
-  },
-  at: (halfWidth: number, halfHeight: number) => ({
-    left: `calc(round(50%, 1px) - ${halfWidth}px)`,
-    top: `calc(round(50%, 1px) - ${halfHeight}px)`,
-  }),
   pennant: {
     gridColumn: "1",
     gridRow: "1 / span 2",

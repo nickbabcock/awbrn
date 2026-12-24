@@ -5,7 +5,6 @@
  */
 
 import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -25,9 +24,7 @@ import {
 import { moderationLogQueryOptions } from "#/moderation/moderation.queries.ts";
 import type { ModerationLogEntry } from "#/moderation/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { IconRefresh } from "#/ui/icons.tsx";
 import { LocalDay } from "#/ui/LocalDay.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetBody, SheetHead } from "#/ui/Sheet.tsx";
@@ -80,16 +77,7 @@ export function MapJudgmentRecord({ actor, map }: { actor: Actor | null; map: Ma
       {isFailed ? (
         <SheetBody>
           <ProblemBanner
-            action={
-              <Button
-                clickAction={async () => {
-                  await Promise.all(queries.map((query) => query.refetch()));
-                }}
-                icon={<Icon icon={IconRefresh} />}
-                label="Retry"
-                size="sm"
-              />
-            }
+            onRetry={() => Promise.all(queries.map((query) => query.refetch()))}
             title="Record failed to load"
           />
         </SheetBody>

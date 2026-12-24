@@ -20,8 +20,8 @@ import { useAppSession } from "#/auth/useAppSession.ts";
 import { getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
 import { getFactionById } from "#/factions.ts";
-import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import type { MatchSnapshot, RankedConfirmationRequest } from "#/matches/schemas.ts";
 import { projectSeatChanges } from "#/matches/seat_changes.ts";
@@ -70,11 +70,15 @@ export function RankedPendingPage({
     refetchOnWindowFocus: true,
   });
 
-  const mapQuery = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
-  const mapEntryQuery = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
-  const mapName = mapQuery.data?.metadata.name ?? mapEntryQuery.data?.name ?? `Map ${match.mapId}`;
+  const mapName = usePairingMapName(match);
 
   const currentUserId = session?.user.id ?? null;
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
+      queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
+      invalidateMatchLists(queryClient),
+    ]);
   const seatChanges = useSeatChanges(
     JSON.stringify([matchId, joinSlug, currentUserId]),
     async (_slotIndex, patch) => {
@@ -89,13 +93,7 @@ export function RankedPendingPage({
       );
       if (saved?.coId !== patch.coId) throw new Error("The server did not confirm your choice.");
     },
-    () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
-        queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-      ]),
+    refresh,
   );
   useEffect(() => {
     seatChanges.changes.reconcile(match, currentUserId);
@@ -122,7 +120,11 @@ export function RankedPendingPage({
   // another face replaces it. Looking at a pairing never writes to it.
   const needsOpeningCo =
     seat !== undefined && seat.coId === null && !seat.ready && match.phase === "pending";
-  const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
+  const openingCo = useOpeningCo({
+    bannedCoIds,
+    exceptMatchId: matchId,
+    isEnabled: needsOpeningCo,
+  });
   const shownCoId = seat?.coId ?? (needsOpeningCo ? (openingCo ?? null) : null);
 
   // One press can send two requests: the opening commander, then Confirm.
@@ -137,13 +139,7 @@ export function RankedPendingPage({
     },
     onSuccess: async (_result, actions) => {
       setError(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
-        queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-        queryClient.invalidateQueries({ queryKey: playerKeys.all }),
-      ]);
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: playerKeys.all })]);
       if (actions.some((action) => action.action === "refuse")) {
         await navigate({ to: "/ranked" });
       }
@@ -233,13 +229,7 @@ export function RankedPendingPage({
         line={
           // Once confirmed, the banner has the clock.
           deadlineAt && !isReady ? (
-            <Countdown
-              deadlineAt={deadlineAt}
-              isOnInk
-              onExpire={recheck}
-              size="stage"
-              tone="default"
-            />
+            <Countdown deadlineAt={deadlineAt} onExpire={recheck} size="stage" tone="default" />
           ) : null
         }
         mapId={match.mapId}
@@ -361,14 +351,17 @@ export function RankedPendingPage({
   );
 }
 
+function usePairingMapName({ mapId, mapRevision }: MatchSnapshot): string {
+  const { data: map } = useQuery(mapCatalogEntryQueryOptions(mapId, mapRevision));
+  return map?.name ?? `Map ${mapId}`;
+}
+
 /**
  * A pairing whose window has closed, run out or declined. Confirm and
  * Decline go with it, and the page is a banner with the way back to Ranked.
  */
 export function ClosedPairing({ match }: { match: MatchSnapshot }) {
-  const mapQuery = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
-  const mapEntryQuery = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
-  const mapName = mapQuery.data?.metadata.name ?? mapEntryQuery.data?.name ?? `Map ${match.mapId}`;
+  const mapName = usePairingMapName(match);
   return (
     <Page>
       <Heading level={1}>{mapName}</Heading>

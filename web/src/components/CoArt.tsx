@@ -1,6 +1,9 @@
 import * as stylex from "@stylexjs/stylex";
 import { getCoFullArt } from "./co_full_art.ts";
 
+/** The pictures are drawn at this whole scale, which `standingHeight` measures at too. */
+const SCALE = 2;
+
 /**
  * A commander's full-body picture at a whole scale, its head's top at `x`, `y` in the nearest
  * positioned box, which crops it. Decorative: whoever draws it says the name.
@@ -9,7 +12,6 @@ export function CoArt({
   coKey,
   facing,
   isOut = false,
-  scale = 2,
   x = "52%",
   y = 12,
 }: {
@@ -17,7 +19,6 @@ export function CoArt({
   facing: "left" | "right";
   /** An army out of the match: its commander loses their color. */
   isOut?: boolean;
-  scale?: number;
   x?: string;
   y?: number;
 }) {
@@ -30,14 +31,14 @@ export function CoArt({
     <img
       alt=""
       draggable={false}
-      height={art.height * scale}
+      height={art.height * SCALE}
       // Another commander's picture must not show this one's until it loads.
       key={art.url}
       src={art.url}
-      width={art.width * scale}
+      width={art.width * SCALE}
       {...stylex.props(
         styles.art,
-        styles.at(`calc(${x} - ${headX * scale}px)`, `${y - art.head.y * scale}px`),
+        styles.at(`calc(${x} - ${headX * SCALE}px)`, `${y - art.head.y * SCALE}px`),
         facing === "right" && styles.flipped,
         isOut && styles.out,
       )}

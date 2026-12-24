@@ -9,12 +9,12 @@ import { CoFace } from "#/components/CoFace.tsx";
 import { getCoFullArt } from "#/components/co_full_art.ts";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
+import { MapCrop } from "#/maps/components/MapCrop.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import type { MyMatchSummary } from "#/matches/schemas.ts";
 import { armyWords, type FrontArmy } from "#/play/FrontLine.tsx";
-import { MatchTitle } from "#/play/MatchTitle.tsx";
-import { matchKeyLabel, type MatchRowData } from "#/play/match_rows.ts";
+import { matchKeyLabel, rowTitle, type MatchRowData } from "#/play/match_rows.ts";
 import { isClockLow, timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
 import { useTable } from "#/play/useTable.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -40,14 +40,8 @@ export function MatchBout({
   const { match } = row;
   const table = useTable(match);
   const isPairing = match.phase === "pending";
-  const title = (
-    <MatchTitle
-      isRanked={row.isRanked}
-      isRankedSaid={isPairing}
-      mapName={row.mapName}
-      match={match}
-    />
-  );
+  // A pairing already says it is ranked.
+  const title = isPairing ? (row.mapName ?? match.name) : rowTitle(row);
   const name = table.far?.name || (isPairing ? "Ranked pairing" : title);
   return (
     <Bout
@@ -132,7 +126,6 @@ export function Bout({
   isAboveFold = false,
   isTheirs = false,
   isArmyNamed = true,
-  level = 2,
   map: source,
   name,
   note,
@@ -147,7 +140,6 @@ export function Bout({
   isTheirs?: boolean;
   /** False where the army is only a picture and stands for nobody. */
   isArmyNamed?: boolean;
-  level?: 2 | 3;
   map: MapCatalogEntry | Pick<MyMatchSummary, "mapId" | "mapRevision"> | null;
   name: ReactNode;
   note?: ReactNode;
@@ -161,9 +153,6 @@ export function Bout({
   });
   const map = held ?? data;
   const code = army?.factionCode ?? null;
-  const picture = map ? mapScreenshotSize("full", map.width, map.height) : null;
-  // Wide enough for a tile two to a row.
-  const scale = picture ? Math.max(2, Math.ceil(620 / picture.width)) : 2;
   return (
     <article
       {...stylex.props(
@@ -172,19 +161,16 @@ export function Bout({
       )}
     >
       <Stack aria-hidden="true" as="span" xstyle={styles.picture}>
-        {map && picture ? (
-          <img
-            alt=""
-            decoding="async"
-            height={picture.height * scale}
-            loading={isAboveFold ? "eager" : "lazy"}
-            src={map.screenshot.full}
-            width={picture.width * scale}
-            {...stylex.props(
-              styles.map,
-              styles.mapAt((picture.width * scale) / 2, (picture.height * scale) / 2),
-              isTheirs && styles.mapQuiet,
+        {map ? (
+          <MapCrop
+            isEager={isAboveFold}
+            map={map}
+            // Wide enough for a tile two to a row.
+            scale={Math.max(
+              2,
+              Math.ceil(620 / mapScreenshotSize("full", map.width, map.height).width),
             )}
+            xstyle={isTheirs && styles.mapQuiet}
           />
         ) : null}
         {army ? (
@@ -213,7 +199,7 @@ export function Bout({
       <VStack gap={0} xstyle={styles.text}>
         <VStack gap={0} xstyle={styles.words}>
           <HStack as="span" align="center" gap={2} justify="between">
-            <Heading level={level} xstyle={styles.name}>
+            <Heading level={2} xstyle={styles.name}>
               {name}
               {army && isArmyNamed ? <VisuallyHidden>{armyWords(army)}</VisuallyHidden> : null}
             </Heading>
@@ -277,15 +263,6 @@ const styles = stylex.create({
     blockSize: "148px",
     overflow: "hidden",
   },
-  map: {
-    position: "absolute",
-    maxInlineSize: "none",
-    imageRendering: "pixelated",
-  },
-  mapAt: (halfWidth: number, halfHeight: number) => ({
-    left: `calc(round(50%, 1px) - ${halfWidth}px)`,
-    top: `calc(round(50%, 1px) - ${halfHeight}px)`,
-  }),
   mapQuiet: {
     filter: "grayscale(0.65) brightness(0.62)",
   },

@@ -91,7 +91,7 @@ const styles = stylex.create({
     },
     paddingBlockEnd: {
       default: "72px",
-      [pageLayout.phoneMedia]: "40px",
+      [pageLayout.phoneMedia]: pageLayout.pageFootPhone,
     },
   },
   // The standard measure holds its gutters; the narrow one sets them outside.

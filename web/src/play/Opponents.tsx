@@ -14,29 +14,20 @@ export function SeatFace({
   coId,
   factionCode,
   isDecorative = false,
-  isYours = false,
+  isFullColor = false,
   label,
-  xstyle,
 }: {
   coId: number | null;
   factionCode: string | null;
   isDecorative?: boolean;
-  /** The viewer's own seat, whose commander comes later: the crest on the army's full color. */
-  isYours?: boolean;
+  /** The crest on the army's full color, not its soft one. */
+  isFullColor?: boolean;
   /** Names a seat with no commander; a chosen commander names itself. */
   label?: string;
-  xstyle?: stylex.StyleXStyles;
 }) {
   const co = getCoById(coId);
   if (co) {
-    return (
-      <CoFace
-        coKey={co.key}
-        factionCode={factionCode}
-        isDecorative={isDecorative}
-        xstyle={xstyle}
-      />
-    );
+    return <CoFace coKey={co.key} factionCode={factionCode} isDecorative={isDecorative} />;
   }
   const name = label ?? "No commander yet";
   return (
@@ -48,8 +39,7 @@ export function SeatFace({
       xstyle={[
         styles.crest,
         factionCode !== null &&
-          styles.crestGround(factionColorVar(factionCode, isYours ? "accent" : "soft")),
-        xstyle,
+          styles.crestGround(factionColorVar(factionCode, isFullColor ? "accent" : "soft")),
       ]}
     >
       {factionCode ? <FactionLogo factionCode={factionCode} isLabelHidden size={14} /> : null}

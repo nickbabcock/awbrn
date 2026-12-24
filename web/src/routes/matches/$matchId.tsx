@@ -59,9 +59,12 @@ export const Route = createFileRoute("/matches/$matchId")({
         context.queryClient
           .ensureQueryData(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision))
           .catch(() => undefined),
-        context.queryClient
-          .ensureQueryData(mapRevisionQueryOptions(match.mapId, match.mapRevision))
-          .catch(() => undefined),
+        // Only a lobby reads the terrain: its armies, and its Labs.
+        match.phase === "lobby"
+          ? context.queryClient
+              .ensureQueryData(mapRevisionQueryOptions(match.mapId, match.mapRevision))
+              .catch(() => undefined)
+          : null,
       ]);
     }
   },

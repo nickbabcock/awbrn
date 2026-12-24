@@ -5,7 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
-import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
+import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -389,7 +389,7 @@ const styles = stylex.create({
     borderInlineStyle: "solid",
     borderInlineWidth: borderVars["--border-width"],
     color: awbrnVars.textOnInkStrong,
-    fontSize: matchType.figure,
+    fontSize: awbrnVars.text12_5,
     fontWeight: 600,
     letterSpacing: "-0.02em",
   },

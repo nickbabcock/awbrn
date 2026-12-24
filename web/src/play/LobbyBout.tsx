@@ -109,7 +109,7 @@ function LobbySeats({
                 coId={coIdOf(seat)}
                 factionCode={getFactionById(seat.factionId)?.code ?? null}
                 isDecorative
-                isYours
+                isFullColor
                 key={slotIndex}
               />
             ) : (

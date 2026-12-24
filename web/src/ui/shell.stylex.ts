@@ -16,6 +16,6 @@ export const shellVars = stylex.defineVars({
    * home indicator's inset under it is AppShell's own padding on main.
    */
   tabBarSpace: "64px",
-  /** How tall the top bar stands on a phone: none, where it steps aside. */
-  topBarPhoneSpace: "52px",
+  /** How tall the top bar stands: none, where it steps aside. */
+  topBarSpace: "52px",
 });

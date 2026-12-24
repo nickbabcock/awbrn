@@ -1,14 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { cpuCardState } from "#/home/cpu_match.ts";
 import { defaultFactionIdForSlot, getFactionById } from "#/factions.ts";
 import { mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
-import { defaultMatchClock, type AiProfileId } from "#/matches/schemas.ts";
+import {
+  defaultMatchClock,
+  type AiProfileId,
+  type MatchMutationRequest,
+} from "#/matches/schemas.ts";
 
 /** Funds a quick match starts with, as New match offers them. */
 const QUICK_MATCH_FUNDS = 1000;
@@ -69,7 +72,7 @@ export function useCpuMatch({
       });
       matchId = created.matchId;
       const joinSlug = created.joinSlug;
-      const seat = (action: Parameters<typeof mutateMatchFn>[0]["data"]["action"]) =>
+      const seat = (action: MatchMutationRequest) =>
         mutateMatchFn({ data: { matchId: created.matchId, action } });
       await seat({ action: "join", slotIndex: PLAYER_SLOT, factionId, joinSlug });
       await seat({ action: "updateParticipant", slotIndex: PLAYER_SLOT, coId, joinSlug });
@@ -91,18 +94,14 @@ export function useCpuMatch({
     }
   }
 
-  const { isKeyDisabled, problem } = cpuCardState({
-    hasStartFailed,
-    isStarting,
-    mapStatus: revisionQuery.status,
-  });
   return {
     /** The armies the two seats fly on this map. */
     playerFaction: getFactionById(seatFaction(document, PLAYER_SLOT))?.code ?? null,
     cpuFaction: getFactionById(seatFaction(document, CPU_SLOT))?.code ?? null,
-    isKeyDisabled,
+    // Once the terrain fails the key stays pressable, and fetches it again.
+    isKeyDisabled: isStarting || revisionQuery.isPending,
     isStarting,
-    problem,
+    problem: hasStartFailed ? ("start" as const) : revisionQuery.isError ? ("map" as const) : null,
     retryMap: async () => {
       await revisionQuery.refetch();
     },

@@ -45,7 +45,6 @@ import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { ClosedPairing } from "#/matchmaking/screens/RankedPendingPage.tsx";
 import { Others } from "#/play/Bout.tsx";
 import { CoBrief } from "#/play/CoBrief.tsx";
-import { headingLooks } from "#/play/headings.ts";
 import { useOpeningCo } from "#/play/opening_co.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { SeatFace } from "#/play/Opponents.tsx";
@@ -67,6 +66,7 @@ import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { Terms } from "#/ui/Terms.tsx";
+import { YouChip } from "#/ui/YouChip.tsx";
 
 export function MatchLobbyPage({
   matchId,
@@ -247,7 +247,11 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   // saves it first, and a tap on another face replaces it.
   const needsOpeningCo =
     seat !== null && seat.coId === null && !seat.ready && confirmedMatch.phase === "lobby";
-  const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
+  const openingCo = useOpeningCo({
+    bannedCoIds,
+    exceptMatchId: matchId,
+    isEnabled: needsOpeningCo,
+  });
   const shownCoId = seat?.coId ?? (needsOpeningCo ? (openingCo ?? null) : null);
 
   const matchMutation = useMutation({
@@ -674,7 +678,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                     <>
                       <SheetHead>
                         <HStack xstyle={styles.seatsTitle}>
-                          <Heading level={2} xstyle={headingLooks.title}>
+                          <Heading accessibilityLevel={2} level={3}>
                             Seats
                           </Heading>
                           {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
@@ -740,7 +744,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                       </SheetRows>
                     </>
                   ) : null}
-                  {hasUnitRules || (hasCoRow && !canEditBans) ? (
+                  {hasBanLines ? (
                     <VStack xstyle={styles.bans}>
                       {!areBansAlike ? (
                         <VStack aria-label="Banned" role="group" xstyle={styles.bansGroup}>
@@ -779,11 +783,6 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                           />
                         </RuleWell>
                       ) : null}
-                    </VStack>
-                  ) : canEditBans || !areBansAlike ? (
-                    <VStack aria-label="Banned" role="group" xstyle={styles.bans}>
-                      {bansHead}
-                      {seatLines}
                     </VStack>
                   ) : null}
                   {shareUrl ? (
@@ -976,11 +975,7 @@ function SeatLine({
       ) : (
         <b {...stylex.props(styles.name)}>{participant.userName}</b>
       )}
-      {isMine ? (
-        <HStack as="span" xstyle={styles.you}>
-          YOU
-        </HStack>
-      ) : null}
+      {isMine ? <YouChip /> : null}
     </HStack>
   ) : (
     <HStack as="span" xstyle={styles.who}>
@@ -1181,17 +1176,6 @@ const styles = stylex.create({
   },
   open: {
     color: colorVars["--color-text-secondary"],
-  },
-  you: {
-    display: "inline-flex",
-    alignItems: "center",
-    blockSize: "18px",
-    paddingInline: "6px",
-    backgroundColor: awbrnVars.markWash,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 750,
-    letterSpacing: "0.14em",
   },
   state: {
     display: "inline-flex",

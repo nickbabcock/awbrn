@@ -31,7 +31,6 @@ export function ModalSheet({
   footer,
   hasCloseKey = true,
   head,
-  headStart,
   isFootStacked = false,
   isOpen,
   onOpenChange,
@@ -45,7 +44,6 @@ export function ModalSheet({
   hasCloseKey?: boolean;
   /** Drawn in place of the heading, as tabs are; `title` stays the sheet's name. */
   head?: ReactNode;
-  headStart?: ReactNode;
   /** The foot's keys one over the other, the first of them last, across the foot. */
   isFootStacked?: boolean;
   isOpen: boolean;
@@ -71,7 +69,6 @@ export function ModalSheet({
       >
         {head ?? (
           <HStack align="center" gap={2} xstyle={styles.headTitle}>
-            {headStart}
             <Heading
               accessibilityLevel={2}
               color="inherit"
@@ -149,53 +146,30 @@ export function ModalSheet({
   );
 }
 
-/** One row of a menu. `children` holds anything under the label. */
+/** One row of a menu. */
 export function MenuRow({
-  children,
   icon,
-  isChosen = false,
   isDisabled = false,
   label,
   onClick,
 }: {
-  children?: ReactNode;
-  /** A drawn icon or a sprite in place of the caret (the chosen caret then hides). */
-  icon?: ReactNode;
-  isChosen?: boolean;
+  icon: ReactNode;
   isDisabled?: boolean;
-  label: ReactNode;
+  label: string;
   onClick?: () => void;
 }) {
   return (
     <button
-      aria-current={isChosen ? "true" : undefined}
       disabled={isDisabled}
       onClick={onClick}
       type="button"
-      {...stylex.props(styles.row, isChosen && styles.rowChosen, isDisabled && styles.rowOff)}
+      {...stylex.props(styles.row, isDisabled && styles.rowOff)}
     >
-      {icon ? (
-        <Stack aria-hidden="true" as="span" xstyle={styles.rowIcon}>
-          {icon}
-        </Stack>
-      ) : (
-        <Stack aria-hidden="true" as="span" xstyle={[styles.caret, isChosen && styles.caretOn]}>
-          <CaretGlyph />
-        </Stack>
-      )}
-      <VStack as="span" gap={1.5} xstyle={styles.rowBody}>
-        <Text type="inherit">{label}</Text>
-        {children}
-      </VStack>
+      <Stack aria-hidden="true" as="span" xstyle={styles.rowIcon}>
+        {icon}
+      </Stack>
+      <Text type="inherit">{label}</Text>
     </button>
-  );
-}
-
-function CaretGlyph() {
-  return (
-    <svg fill="currentColor" height="16" viewBox="0 0 16 16" width="16">
-      <path d="M5 3l6 5-6 5z" />
-    </svg>
   );
 }
 
@@ -292,29 +266,14 @@ const styles = stylex.create({
     },
     transitionTimingFunction: awbrnVars.easeStep,
   },
-  rowChosen: {
-    backgroundColor: awbrnVars.markWash,
-  },
   rowOff: {
     backgroundColor: awbrnVars.sheet,
     color: awbrnVars.textTertiary,
     cursor: "not-allowed",
   },
-  caret: {
-    display: "inline-grid",
-    placeItems: "center",
-    color: awbrnVars.mark,
-    opacity: 0,
-  },
-  caretOn: {
-    opacity: 1,
-  },
   rowIcon: {
     display: "inline-grid",
     placeItems: "center",
     color: colorVars["--color-text-secondary"],
-  },
-  rowBody: {
-    minInlineSize: 0,
   },
 });

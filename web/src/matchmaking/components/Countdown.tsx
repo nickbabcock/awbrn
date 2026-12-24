@@ -7,21 +7,18 @@
  * each second.
  */
 
-import { useEffect, useRef } from "react";
-import { clockTickMs } from "#/matches/match_clock.ts";
+import { useEffect, useEffectEvent } from "react";
 import { timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
-import { usePageNow } from "#/utils/usePageNow.ts";
+import { useListNow } from "#/utils/usePageNow.ts";
 
 export function Countdown({
   deadlineAt,
-  isOnInk = false,
   onExpire,
   size = "row",
   tone = "default",
 }: {
   deadlineAt: string;
-  isOnInk?: boolean;
   /** Called once when the deadline passes, so the page can ask what became of it. */
   onExpire?: () => void;
   size?: "row" | "stage";
@@ -29,28 +26,18 @@ export function Countdown({
   tone?: "default" | "urgent" | "theirs";
 }) {
   const deadlineMs = Date.parse(deadlineAt);
-  const [now, refresh] = usePageNow();
+  const now = useListNow([deadlineMs]);
   const remaining = deadlineMs - now;
 
-  const onExpireRef = useRef(onExpire);
-  useEffect(() => {
-    onExpireRef.current = onExpire;
-  });
+  const expire = useEffectEvent(() => onExpire?.());
   const isExpired = remaining <= 0;
   useEffect(() => {
-    if (isExpired) onExpireRef.current?.();
+    if (isExpired) expire();
   }, [isExpired]);
-
-  useEffect(() => {
-    if (remaining <= 0) return;
-    const timer = setTimeout(refresh, clockTickMs(remaining));
-    return () => clearTimeout(timer);
-  }, [refresh, remaining]);
 
   return (
     <TimeLeft
-      isOnInk={isOnInk}
-      label={remaining <= 0 ? "Window closed" : timeLeftLabel(remaining)}
+      label={isExpired ? "Window closed" : timeLeftLabel(remaining)}
       size={size}
       tone={tone}
       value={timeLeftFigure(remaining)}

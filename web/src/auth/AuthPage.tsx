@@ -1,14 +1,11 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { duelMaps } from "#/home/home_maps.ts";
-import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { useDuelMaps } from "#/home/ranked_maps.ts";
 import { FrontLine } from "#/play/FrontLine.tsx";
-import { playerKeys } from "#/players/players.keys.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -63,9 +60,6 @@ export function AuthPage({
         return;
       }
 
-      queryClient.removeQueries({ queryKey: matchKeys.mine() });
-      queryClient.removeQueries({ queryKey: matchKeys.completed() });
-      queryClient.removeQueries({ queryKey: playerKeys.all });
       forgetViewerQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: authKeys.all });
       // Drop loads cached while signed out, but do not reload this page: its
@@ -82,7 +76,7 @@ export function AuthPage({
     }
   }
 
-  const { data } = useInfiniteQuery(rankedMapsQueryOptions());
+  const [map = null] = useDuelMaps();
   const action = isRegister ? "Create account" : "Sign in";
 
   return (
@@ -166,7 +160,7 @@ export function AuthPage({
       }
       far={{ coKey: "olaf", factionCode: "bm" }}
       isTall={isRegister}
-      map={duelMaps(data?.pages.flatMap((page) => page.maps) ?? [])[0] ?? null}
+      map={map}
       near={{ coKey: "andy", factionCode: "os" }}
       title={action}
     />

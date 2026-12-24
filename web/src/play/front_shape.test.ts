@@ -2,15 +2,6 @@ import { describe, expect, it } from "vitest";
 import { fitHeadline, frontMapScale, frontShape } from "./front_shape.ts";
 
 describe("frontShape", () => {
-  it("steps in from the army's own edge, a tile at a time", () => {
-    expect(frontShape([2, 1], "near", { tile: 10 })).toBe(
-      "polygon(0px 0px, calc(var(--spare, 0px) + 20px) 0px, calc(var(--spare, 0px) + 20px) 10px, calc(var(--spare, 0px) + 10px) 10px, calc(var(--spare, 0px) + 10px) 20px, 0px 20px)",
-    );
-    expect(frontShape([1], "far", { tile: 10 })).toBe(
-      "polygon(100% 0px, calc(100% - calc(var(--spare, 0px) + 10px)) 0px, calc(100% - calc(var(--spare, 0px) + 10px)) 10px, 100% 10px)",
-    );
-  });
-
   it("leaves a row it does not hold empty, whatever the window's width", () => {
     expect(frontShape([0], "near", { tile: 10 })).toBe(
       "polygon(0px 0px, 0px 0px, 0px 10px, 0px 10px)",

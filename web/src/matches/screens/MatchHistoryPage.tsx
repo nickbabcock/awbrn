@@ -33,10 +33,7 @@ export function MatchHistoryPage() {
       )}
 
       {historyQuery.isFetchNextPageError ? (
-        <ProblemBanner
-          action={<Button clickAction={handleLoadMore} label="Retry" size="sm" />}
-          title="More finished battles failed to load"
-        />
+        <ProblemBanner onRetry={handleLoadMore} title="More finished battles failed to load" />
       ) : null}
 
       {matches.length > 0 && historyQuery.hasNextPage ? (

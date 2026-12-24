@@ -87,10 +87,9 @@ const styles = stylex.create({
     [shellVars.footerDisplay]: {
       default: "flex",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-      [stylex.when.descendant('[data-shell-mode="tool"]', shellMarker)]: "none",
     },
-    [shellVars.topBarPhoneSpace]: {
-      default: pageLayout.topBarHeightPhone,
+    [shellVars.topBarSpace]: {
+      default: pageLayout.topBarHeight,
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
     },
     [shellVars.tabBarSpace]: {
@@ -108,10 +107,7 @@ const styles = stylex.create({
     boxSizing: "border-box",
     inlineSize: "100%",
     minInlineSize: 0,
-    minBlockSize: {
-      default: `calc(100dvh - ${pageLayout.topBarHeight} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
-      [pageLayout.phoneMedia]: `calc(100dvh - ${pageLayout.topBarHeightPhone} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
-    },
+    minBlockSize: `calc(100dvh - ${shellVars.topBarSpace} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
     // The fixed tab bar covers the bottom of the page on a phone; the page
     // leaves it that much room, inside its own height.
     paddingBlockEnd: {
@@ -128,10 +124,7 @@ const styles = stylex.create({
   // page as the bar does; the two never overlap.
   newVersion: {
     position: "sticky",
-    insetBlockStart: {
-      default: `calc(${pageLayout.topBarHeight} + env(safe-area-inset-top, 0px))`,
-      [pageLayout.phoneMedia]: `calc(${shellVars.topBarPhoneSpace} + env(safe-area-inset-top, 0px))`,
-    },
+    insetBlockStart: `calc(${shellVars.topBarSpace} + env(safe-area-inset-top, 0px))`,
     zIndex: 1,
   },
 });

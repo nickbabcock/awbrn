@@ -13,18 +13,11 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { duelMaps } from "#/home/home_maps.ts";
-import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
+import { useDuelMaps } from "#/home/ranked_maps.ts";
 import { startRankedSeekFn, stopRankedSeekFn } from "#/matchmaking/matchmaking.functions.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import {
@@ -42,13 +35,13 @@ import {
 } from "#/matchmaking/ranked_display.ts";
 import type { RankedPoolSnapshot } from "#/matchmaking/ranked_overview.server.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
+import { formatClockDuration } from "#/matches/match_clock.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import type { RankedPool } from "#/matches/schemas.ts";
 import { boutGrid, MatchBout } from "#/play/Bout.tsx";
 import { FrontLine } from "#/play/FrontLine.tsx";
-import { headingLooks } from "#/play/headings.ts";
 import { orderMatchRows } from "#/play/match_rows.ts";
-import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
+import { useRankedMatches } from "#/play/useRankedMatches.ts";
 import { useRecentArmy } from "#/play/useRecentArmy.ts";
 import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
@@ -63,8 +56,8 @@ import { quietKey } from "#/ui/quietKey.ts";
 import { rowLinkStyles } from "#/ui/rowLink.ts";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
-import { formatCompactDuration } from "#/utils/time.ts";
 import { usePageNow } from "#/utils/usePageNow.ts";
+import { useListNow } from "#/utils/usePageNow.ts";
 
 /** How long a stepper press rests before the new capacity is saved. */
 const CAPACITY_SAVE_DELAY_MS = 700;
@@ -123,8 +116,7 @@ function PoolFront({
   snapshot: RankedPoolSnapshot;
 }) {
   const army = useRecentArmy();
-  const { data: catalog } = useInfiniteQuery(rankedMapsQueryOptions());
-  const map = duelMaps(catalog?.pages.flatMap((page) => page.maps) ?? [])[0] ?? null;
+  const [map = null] = useDuelMaps();
   const queryClient = useQueryClient();
   const isSeeking = snapshot.seek !== null;
   const saved = snapshot.seek?.maxActiveMatches ?? null;
@@ -164,17 +156,13 @@ function PoolFront({
 
   // A stepper press changes the standing arrangement, so it saves itself. The
   // delay lets a player walk the number from 1 to 5 with one write at the end.
-  const saveCapacityRef = useRef(seekMutation.mutate);
-  saveCapacityRef.current = seekMutation.mutate;
+  const saveCapacity = useEffectEvent(() => seekMutation.mutate({ maxActiveMatches: capacity }));
   const isSavingCapacity = seekMutation.isPending;
   const isStopping = stopMutation.isPending;
   useEffect(() => {
     // A save that lands after a stop would start the seek again.
     if (saved === null || saved === capacity || isSavingCapacity || isStopping) return;
-    const timer = setTimeout(
-      () => saveCapacityRef.current({ maxActiveMatches: capacity }),
-      CAPACITY_SAVE_DELAY_MS,
-    );
+    const timer = setTimeout(() => saveCapacity(), CAPACITY_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [capacity, saved, isSavingCapacity, isStopping]);
 
@@ -256,7 +244,7 @@ function PoolFront({
       over={
         <span {...stylex.props(styles.season)}>
           {season
-            ? `Season ${season.number}, ${formatCompactDuration(Date.parse(season.endsAt) - now)} left`
+            ? `Season ${season.number}, ${formatClockDuration(Date.parse(season.endsAt) - now)} left`
             : "No season running"}
         </span>
       }
@@ -273,15 +261,14 @@ function clamp(value: number): number {
 function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
   const queryClient = useQueryClient();
   const { data: mine } = useQuery(myMatchesQueryOptions());
-  const { confirmDeadlines, rankedMaps } = useRankedMatches(true);
+  const ranked = useRankedMatches();
   const rows = useMemo(() => {
     const ids = new Set([...snapshot.inPlay, ...snapshot.pending].map((game) => game.matchId));
     return orderMatchRows(
       (mine?.matches ?? []).filter((match) => ids.has(match.matchId)),
-      confirmDeadlines,
-      rankedMaps,
+      ranked,
     );
-  }, [confirmDeadlines, mine, rankedMaps, snapshot]);
+  }, [mine, ranked, snapshot]);
   const now = useListNow(rows.map((row) => row.deadlineAt));
   const leadingOwedId = leadingOwedPairingId(snapshot.pending);
 
@@ -321,7 +308,7 @@ function Standings({ pool }: { pool: RankedPool }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
+        <Heading accessibilityLevel={2} id={headingId} level={3}>
           Standings
         </Heading>
       </SheetHead>

@@ -1,12 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
 import { Bout, boutGrid } from "#/play/Bout.tsx";
 import { isClockLow, timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
-import { useListNow } from "#/play/useRankedMatches.ts";
 import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
 import type { ProfileOngoingMatch } from "../schemas.ts";
+import { useListNow } from "#/utils/usePageNow.ts";
 
 /** The player's games in progress. Only a leading pairing's key is filled. */
 export function ProfileOngoing({ matches }: { matches: readonly ProfileOngoingMatch[] }) {

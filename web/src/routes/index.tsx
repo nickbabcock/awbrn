@@ -6,7 +6,7 @@ import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import { matchesBrowseQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { rankedOverviewQueryOptions } from "#/matchmaking/matchmaking.queries.ts";
-import { leadingMatches, prefetchLobbyRows, prefetchMatchRows } from "#/play/prefetch_rows.ts";
+import { HOME_LOBBY_COUNT, prefetchLobbyRows, prefetchMatchRows } from "#/play/prefetch_rows.ts";
 
 export const Route = createFileRoute("/")({
   // The queue is the first thing the screen draws, so it arrives with the
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/")({
   loader: async ({ context }) => {
     const { queryClient } = context;
     const session = await queryClient.ensureQueryData(sessionQueryOptions());
-    const [browse, mine, maps] = await Promise.all([
+    const [browse, mine, maps, ranked] = await Promise.all([
       queryClient.ensureInfiniteQueryData(matchesBrowseQueryOptions()),
       session ? queryClient.ensureQueryData(myMatchesQueryOptions()) : null,
       // The catalog only decorates home, so a failed read leaves it bare
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/")({
       // from the ranked overview, so it arrives with the queue it labels.
       session
         ? queryClient.ensureQueryData(rankedOverviewQueryOptions()).catch(() => undefined)
-        : null,
+        : undefined,
     ]);
     // The map a match against the CPU is offered on: its seats give the armies.
     const [duel] = duelMaps(maps?.pages.flatMap((page) => page.maps) ?? []);
@@ -39,8 +39,8 @@ export const Route = createFileRoute("/")({
             .ensureQueryData(mapRevisionQueryOptions(duel.mapId, duel.revision))
             .catch(() => undefined)
         : null,
-      mine !== null ? prefetchMatchRows(queryClient, leadingMatches(mine.matches)) : null,
-      prefetchLobbyRows(queryClient, lobbies, session?.user.id ?? null),
+      mine !== null ? prefetchMatchRows(queryClient, mine.matches, ranked) : null,
+      prefetchLobbyRows(queryClient, lobbies.slice(0, HOME_LOBBY_COUNT), session?.user.id ?? null),
     ]);
   },
   component: HomePage,

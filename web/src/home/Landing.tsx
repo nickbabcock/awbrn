@@ -7,7 +7,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { useInfiniteQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { useMemo } from "react";
-import { byRank, duelMaps } from "#/home/home_maps.ts";
+import { duelMaps } from "#/home/home_maps.ts";
 import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
@@ -27,7 +27,7 @@ export function Landing() {
   const { data: browse } = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
   const maps = useMemo(() => {
     const catalog = data?.pages.flatMap((page) => page.maps) ?? [];
-    return [...new Set([...duelMaps(catalog), ...byRank(catalog)])];
+    return [...new Set([...duelMaps(catalog), ...catalog])];
   }, [data]);
   const lobbies = browse.pages.flatMap((page) => page.matches).slice(0, LOBBY_COUNT);
   const pictured = (index: number) => maps[index % maps.length] ?? null;

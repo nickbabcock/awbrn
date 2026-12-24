@@ -7,7 +7,6 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { OPEN_RANKED_POOLS } from "#/matchmaking/ranked_display.ts";
 import { fitHeadline } from "#/play/front_shape.ts";
-import { headingLooks } from "#/play/headings.ts";
 import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet } from "#/ui/EmptySheet.tsx";
@@ -148,7 +147,7 @@ function RankedSheet({ profile }: { profile: PlayerProfile }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
+        <Heading accessibilityLevel={2} id={headingId} level={3}>
           Ranked
         </Heading>
       </SheetHead>

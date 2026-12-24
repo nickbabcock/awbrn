@@ -6,7 +6,7 @@ import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { CoArt } from "#/components/CoArt.tsx";
 import { PortraitSprite } from "#/components/CoFace.tsx";
-import { DEFAULT_CO_PORTRAIT_KEY, getCoPortrait } from "#/components/co_portraits.ts";
+import { getCoPortrait } from "#/components/co_portraits.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getCoAbilities } from "#/co_abilities.ts";
@@ -14,7 +14,6 @@ import type { MatchArmy } from "#/matches/match_armies.ts";
 import { teamFromId, teamLetter } from "#/matches/teams.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import type { ArmyFall } from "#/matches/components/army_falls.ts";
-import { matchType } from "#/matches/components/matchLayout.stylex.ts";
 import {
   canActivatePower,
   readPowerMeter,
@@ -220,12 +219,11 @@ export function ArmyFace({
         xstyle,
       ]}
     >
-      {portrait?.key === DEFAULT_CO_PORTRAIT_KEY ? (
-        // The "no CO" portrait is a red X, which reads as an army that is out.
-        <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28} />
-      ) : portrait ? (
+      {portrait ? (
         <PortraitSprite portrait={portrait} scale={1} />
-      ) : null}
+      ) : (
+        <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28} />
+      )}
     </HStack>
   );
 }
@@ -492,7 +490,7 @@ const sheetStyles = stylex.create({
     lineHeight: 1.1,
   },
   state: {
-    fontSize: matchType.small,
+    fontSize: awbrnVars.text14,
     fontWeight: 700,
   },
   stats: {
@@ -504,7 +502,7 @@ const sheetStyles = stylex.create({
   },
   statLabel: {
     color: awbrnVars.textOnInkSecondary,
-    fontSize: matchType.label,
+    fontSize: awbrnVars.text12,
     fontWeight: 650,
   },
   statValue: {
@@ -549,7 +547,7 @@ const sheetStyles = stylex.create({
     lineHeight: 1.15,
   },
   powerEffect: {
-    fontSize: matchType.detail,
+    fontSize: awbrnVars.text13_5,
     fontWeight: 600,
     lineHeight: 1.35,
   },

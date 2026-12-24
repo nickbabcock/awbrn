@@ -30,9 +30,6 @@ export function TaskDock({
   );
 }
 
-/** The page's bottom padding on a phone (`Page` in `#/ui/Page.tsx`). */
-const PAGE_FOOT_PHONE = "40px";
-
 const styles = stylex.create({
   dock: {
     display: {
@@ -46,7 +43,7 @@ const styles = stylex.create({
     marginInline: `calc(${pageLayout.gutterPhone} * -1)`,
     // At the end of the page the dock meets the footer: it takes the paper
     // page's phone foot rather than leaving a band of empty paper between them.
-    marginBlockEnd: `calc(${PAGE_FOOT_PHONE} * -1)`,
+    marginBlockEnd: `calc(${pageLayout.pageFootPhone} * -1)`,
     paddingBlockStart: spacingVars["--spacing-3"],
     paddingInline: pageLayout.gutterPhone,
     paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,

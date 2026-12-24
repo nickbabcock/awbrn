@@ -2,22 +2,16 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import {
-  useInfiniteQuery,
-  useQuery,
-  useSuspenseInfiniteQuery,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { useQuery, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useMemo, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { getCoById } from "#/co_roster.ts";
 import { CoArt } from "#/components/CoArt.tsx";
-import { CpuProblem, useChallenge } from "#/home/Challenge.tsx";
-import { duelMaps } from "#/home/home_maps.ts";
+import { Challenge, CpuProblem } from "#/home/Challenge.tsx";
 import { Landing } from "#/home/Landing.tsx";
-import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
+import { useDuelMaps } from "#/home/ranked_maps.ts";
 import { useCpuMatch } from "#/home/useCpuMatch.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
@@ -27,11 +21,11 @@ import type { MatchBrowseSummary } from "#/matches/schemas.ts";
 import { MatchBout, MatchClock, Others, Seats } from "#/play/Bout.tsx";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
-import { MatchTitle } from "#/play/MatchTitle.tsx";
-import { matchKeyLabel, orderMatchRows, type MatchRowData } from "#/play/match_rows.ts";
+import { matchKeyLabel, orderMatchRows, rowTitle, type MatchRowData } from "#/play/match_rows.ts";
 import { openingCoId, FIRST_CO_ID } from "#/play/opening_co.ts";
+import { HOME_LOBBY_COUNT } from "#/play/prefetch_rows.ts";
 import { clockTerms } from "#/play/terms.ts";
-import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
+import { useRankedMatches } from "#/play/useRankedMatches.ts";
 import { HIDDEN_ARMY, useTable } from "#/play/useTable.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -40,15 +34,12 @@ import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconNext } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
+import { useListNow } from "#/utils/usePageNow.ts";
 
-/** How many lobbies stand beside the player's matches. */
-const LOBBY_COUNT = 2;
 /** How many tiles home shows; My games has them all. */
 const TILE_COUNT = 8;
 /** The side stands fourth: the end of the first row on a desktop. */
 const SIDE_AT = 3;
-
-const NO_BANS: ReadonlySet<number> = new Set<number>();
 
 export function HomePage() {
   return useAppSession() ? <PlayerHome /> : <Landing />;
@@ -58,29 +49,22 @@ export function HomePage() {
 function PlayerHome() {
   const { data } = useSuspenseQuery(myMatchesQueryOptions());
   const { data: browse } = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
-  const { data: catalog } = useInfiniteQuery(rankedMapsQueryOptions());
-  const { confirmDeadlines, rankedMaps } = useRankedMatches(true);
-  const maps = useMemo(
-    () => duelMaps(catalog?.pages.flatMap((page) => page.maps) ?? []),
-    [catalog],
-  );
-  const rows = useMemo(
-    () => orderMatchRows(data.matches, confirmDeadlines, rankedMaps),
-    [confirmDeadlines, data.matches, rankedMaps],
-  );
+  const maps = useDuelMaps();
+  const ranked = useRankedMatches();
+  const rows = useMemo(() => orderMatchRows(data.matches, ranked), [data.matches, ranked]);
   // A lobby the player already sits in is one of their matches.
   const lobbies = useMemo(() => {
     const mine = new Set(data.matches.map((match) => match.matchId));
     return browse.pages
       .flatMap((page) => page.matches)
       .filter((lobby) => !mine.has(lobby.matchId))
-      .slice(0, LOBBY_COUNT);
+      .slice(0, HOME_LOBBY_COUNT);
   }, [browse, data.matches]);
   const now = useListNow(rows.map((row) => row.deadlineAt));
 
   const lead = rows[0]?.isOwed ? rows[0] : null;
   if (lead) {
-    const coId = openingCoId(data.matches, NO_BANS, "") ?? FIRST_CO_ID;
+    const coId = openingCoId(data.matches) ?? FIRST_CO_ID;
     return (
       <VStack gap={0}>
         <LeadMatch now={now} row={lead} />
@@ -99,7 +83,19 @@ function PlayerHome() {
     );
   }
   return maps.length > 0 ? (
-    <IdleHome lobbies={lobbies} maps={maps} now={now} rows={rows} />
+    <VStack gap={0}>
+      <Challenge
+        maps={maps}
+        side={(army) => (
+          <VStack gap={0} xstyle={styles.side}>
+            <RankedCard army={army} />
+            <Lobbies lobbies={lobbies} />
+          </VStack>
+        )}
+      />
+      {rows.length > 0 ? <Under now={now} rows={rows} side={null} /> : null}
+      <More />
+    </VStack>
   ) : (
     <VStack gap={0}>
       <VisuallyHidden>
@@ -132,7 +128,7 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
         <HStack xstyle={styles.call}>
           <MatchClock now={now} row={row} size="stage" />
           <Heading level={2} xstyle={styles.callTitle}>
-            <MatchTitle isRanked={row.isRanked} mapName={row.mapName} match={match} />
+            {rowTitle(row)}
           </Heading>
           <RouterButton
             data-go=""
@@ -162,34 +158,6 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
             : "Get ready"
       }
     />
-  );
-}
-
-function IdleHome({
-  lobbies,
-  maps,
-  now,
-  rows,
-}: {
-  lobbies: MatchBrowseSummary[];
-  maps: MapCatalogEntry[];
-  now: number;
-  rows: MatchRowData[];
-}) {
-  const challenge = useChallenge(maps);
-  return (
-    <VStack gap={0}>
-      {challenge.stage}
-      <Stack xstyle={styles.idle}>
-        {challenge.roster}
-        <VStack gap={0} xstyle={styles.side}>
-          <RankedCard army={challenge.army} />
-          <Lobbies lobbies={lobbies} />
-        </VStack>
-      </Stack>
-      {rows.length > 0 ? <Under now={now} rows={rows} side={null} /> : null}
-      <More />
-    </VStack>
   );
 }
 
@@ -374,15 +342,6 @@ const styles = stylex.create({
     alignSelf: "center",
     justifySelf: "center",
     marginBlock: "24px",
-  },
-  idle: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr) 366px",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
-    gap: "3px",
-    paddingBlockEnd: "3px",
   },
   side: {
     display: "flex",

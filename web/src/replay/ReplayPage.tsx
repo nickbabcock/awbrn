@@ -3,7 +3,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
@@ -12,8 +12,7 @@ import { StandbyBoard } from "#/components/StandbyBoard.tsx";
 import { useEngineFailure, useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
-import { duelMaps } from "#/home/home_maps.ts";
-import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
+import { useDuelMaps } from "#/home/ranked_maps.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { useBoardMap } from "#/matches/components/BoardControls.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
@@ -236,8 +235,7 @@ export function ReplayPage() {
     [playerNames, playerRoster, runner],
   );
 
-  const { data: ranked } = useInfiniteQuery(rankedMapsQueryOptions());
-  const maps = duelMaps(ranked?.pages.flatMap((page) => page.maps) ?? []);
+  const maps = useDuelMaps();
 
   const fileInput = (
     <input

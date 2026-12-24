@@ -1,11 +1,7 @@
 import { Stack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
-import {
-  type CoPortraitEntry,
-  DEFAULT_CO_PORTRAIT_KEY,
-  resolveCoPortrait,
-} from "#/components/co_portraits.ts";
+import { type CoPortraitEntry, getCoPortrait } from "#/components/co_portraits.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 
@@ -19,7 +15,6 @@ export function CoFace({
   isBanned = false,
   isDecorative = false,
   isOpenSeat = false,
-  label,
   size = "sm",
   xstyle,
 }: {
@@ -28,15 +23,12 @@ export function CoFace({
   isBanned?: boolean;
   isDecorative?: boolean;
   isOpenSeat?: boolean;
-  label?: string;
   size?: "sm" | "md";
   xstyle?: stylex.StyleXStyles;
 }) {
   const scale = size === "sm" ? 1 : 2;
-  const portrait = isOpenSeat ? null : resolveCoPortrait(null, coKey);
-  const isHidden = portrait?.key === DEFAULT_CO_PORTRAIT_KEY;
-  const name =
-    label ?? (isOpenSeat ? "Open seat" : isHidden ? "No commander" : portrait?.displayName);
+  const portrait = getCoPortrait(coKey);
+  const name = isOpenSeat ? "Open seat" : (portrait?.displayName ?? "No commander");
   return (
     // A bare box: Astryx's Stack takes no title.
     <span
@@ -53,18 +45,18 @@ export function CoFace({
         xstyle,
       )}
     >
-      {portrait === null ? (
+      {isOpenSeat ? (
         factionCode ? (
           <Stack as="span" xstyle={styles.empty}>
             <FactionLogo factionCode={factionCode} isLabelHidden size={14 * scale} />
           </Stack>
         ) : null
-      ) : isHidden ? (
+      ) : portrait ? (
+        <PortraitSprite portrait={portrait} scale={scale} />
+      ) : (
         <Stack as="span" xstyle={styles.unknown(20 * scale)}>
           ?
         </Stack>
-      ) : (
-        <PortraitSprite portrait={portrait} scale={scale} />
       )}
     </span>
   );
@@ -75,19 +67,14 @@ export function PortraitSprite({
   portrait,
   scale,
   xstyle,
-  ...aria
 }: {
-  "aria-label"?: string;
   portrait: CoPortraitEntry;
-  role?: "img";
   scale: number;
-  title?: string;
   xstyle?: stylex.StyleXStyles;
 }) {
   return (
     // A pixel-sprite crop of the portrait sheet: a bare box no component draws.
     <span
-      {...aria}
       {...stylex.props(
         styles.sprite,
         styles.spriteAt(

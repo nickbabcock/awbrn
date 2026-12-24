@@ -55,7 +55,6 @@ const REACH = {
 export function FrontLine({
   call,
   far,
-  headingId,
   isCallFitted = false,
   isCallHiddenOnPhone = false,
   isShort = false,
@@ -67,7 +66,6 @@ export function FrontLine({
 }: {
   call?: ReactNode;
   far?: FrontArmy;
-  headingId?: string;
   /** Only keys: the plate is as wide as they are. */
   isCallFitted?: boolean;
   /** A phone keeps these keys under the thumb instead. */
@@ -95,7 +93,6 @@ export function FrontLine({
         <Commander army={near} isShort={isShort} side="near" />
         <VStack gap={0} xstyle={[styles.say, styles.ink(near.factionCode)]}>
           <Heading
-            id={headingId}
             level={1}
             tabIndex={-1}
             xstyle={[

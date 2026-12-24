@@ -1,14 +1,30 @@
 import { myMatchPhaseRank, needsViewerAction } from "#/matches/my_matches.ts";
 import type { MyMatchSummary } from "#/matches/schemas.ts";
+import type { RankedOverview } from "#/matchmaking/ranked_overview.server.ts";
+
+/** What the ranked overview knows of the viewer's matches that the list of them does not. */
+export interface RankedMatchFacts {
+  /** The window each pending pairing has to be confirmed in, by match. */
+  confirmDeadlines: ReadonlyMap<string, number>;
+  /** The name of the map each ranked match, pending or in play, is titled by. */
+  rankedMaps: ReadonlyMap<string, string>;
+}
+
+export function rankedMatchFacts(ranked: RankedOverview | undefined): RankedMatchFacts {
+  const pending = ranked?.pools.flatMap((pool) => pool.pending) ?? [];
+  const inPlay = ranked?.pools.flatMap((pool) => pool.inPlay) ?? [];
+  return {
+    confirmDeadlines: new Map(pending.map((game) => [game.matchId, Date.parse(game.deadlineAt)])),
+    rankedMaps: new Map([...pending, ...inPlay].map((game) => [game.matchId, game.mapName])),
+  };
+}
 
 /** One of the viewer's matches, with what its row needs to say. */
 export interface MatchRowData {
   match: MyMatchSummary;
   /** The match waits on the viewer. */
   isOwed: boolean;
-  /** Ranked matches are titled by their map. */
-  isRanked: boolean;
-  /** The map a ranked match is titled by, as the ranked pools name it. */
+  /** The map a ranked match is titled by; null for any other match. */
   mapName: string | null;
   /**
    * When the clock that matters runs out: the open turn (whoever holds it),
@@ -23,8 +39,7 @@ export interface MatchRowData {
  */
 export function orderMatchRows(
   matches: readonly MyMatchSummary[],
-  confirmDeadlines: ReadonlyMap<string, number>,
-  rankedMaps: ReadonlyMap<string, string>,
+  { confirmDeadlines, rankedMaps }: RankedMatchFacts,
 ): MatchRowData[] {
   return matches
     .map((match): MatchRowData => {
@@ -36,7 +51,7 @@ export function orderMatchRows(
             ? (confirmDeadlines.get(match.matchId) ?? null)
             : null;
       const mapName = rankedMaps.get(match.matchId) ?? null;
-      return { match, isOwed, isRanked: mapName !== null, mapName, deadlineAt };
+      return { match, isOwed, mapName, deadlineAt };
     })
     .sort((left, right) => {
       if (left.isOwed !== right.isOwed) return left.isOwed ? -1 : 1;
@@ -47,6 +62,11 @@ export function orderMatchRows(
       if (right.deadlineAt !== null) return 1;
       return myMatchPhaseRank(left.match.phase) - myMatchPhaseRank(right.match.phase);
     });
+}
+
+/** A ranked match is titled by its map; any other by the name its host gave it. */
+export function rowTitle({ mapName, match }: Pick<MatchRowData, "mapName" | "match">): string {
+  return mapName === null ? match.name : `Ranked, ${mapName}`;
 }
 
 /** The one key a match row carries. */

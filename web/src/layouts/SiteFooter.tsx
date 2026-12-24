@@ -22,20 +22,8 @@ const styles = stylex.create({
   },
   footer: {
     display: shellVars.footerDisplay,
-    flexDirection: {
-      default: "row",
-      [pageLayout.phoneMedia]: "column",
-    },
-    alignItems: {
-      default: "center",
-      [pageLayout.phoneMedia]: "flex-start",
-    },
-    justifyContent: "flex-end",
-    flexWrap: "wrap",
-    gap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "8px",
-    },
+    alignItems: "center",
+    justifyContent: { default: "flex-end", [pageLayout.phoneMedia]: "flex-start" },
     paddingBlock: {
       default: "20px 28px",
       [pageLayout.phoneMedia]: "16px 20px",

@@ -18,8 +18,9 @@ export const pageLayout = stylex.defineConsts({
   safeInsetLeft: "env(safe-area-inset-left, 0px)",
   safeInsetRight: "env(safe-area-inset-right, 0px)",
   topBarHeight: "52px",
-  topBarHeightPhone: "52px",
   tabBarHeight: "64px",
+  /** The room under a page on a phone, which a task dock takes back. */
+  pageFootPhone: "40px",
   /** The phone's tab bar stands over the page (`TabBar`). */
   tabBarLayer: 40,
   /** Where a page sets its rail beside its main column. */

@@ -19,7 +19,7 @@ import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconArrowDown, IconArrowUp } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { aiProfileDisplays, DEFAULT_AI_PROFILE_ID } from "../ai_profiles.ts";
+import { aiProfileDisplays } from "../ai_profiles.ts";
 import type { AiProfileId } from "../schemas.ts";
 import { moveSeat } from "../teams.ts";
 import { TeamKey } from "./Teams.tsx";
@@ -108,7 +108,7 @@ export function SeatRoster({
                   <SeatFace
                     coId={null}
                     factionCode={factionCode}
-                    isYours
+                    isFullColor
                     label="Your commander is picked in the lobby"
                   />
                 </HStack>
@@ -171,9 +171,6 @@ export function SeatRoster({
 
 /** A roster with nobody seated, which is what a new match starts as. */
 export const NO_AI_SEATS: ReadonlyMap<number, AiProfileId> = new Map();
-
-/** The opponent a seat takes the first time a host hands one over. */
-export { DEFAULT_AI_PROFILE_ID };
 
 const styles = stylex.create({
   list: {

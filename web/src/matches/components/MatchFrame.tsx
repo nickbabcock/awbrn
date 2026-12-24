@@ -8,7 +8,6 @@ import { useEffect, useState, type CSSProperties, type ReactNode, type RefObject
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
-import { matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { arrivalFocusProps } from "#/ui/arrivalFocus.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -487,7 +486,7 @@ const styles = stylex.create({
     minInlineSize: 0,
   },
   connection: {
-    fontSize: matchType.figure,
+    fontSize: awbrnVars.text12_5,
     fontWeight: 700,
     whiteSpace: "nowrap",
   },
@@ -501,7 +500,7 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.ink950,
     boxShadow: `inset 3px 0 0 ${awbrnVars.danger}`,
     color: awbrnVars.textOnInkSecondary,
-    fontSize: matchType.note,
+    fontSize: awbrnVars.text13,
     lineHeight: 1.35,
   },
   noticeInfo: {
@@ -516,7 +515,7 @@ const styles = stylex.create({
   },
   noticeTitle: {
     color: awbrnVars.textOnInkStrong,
-    fontSize: matchType.small,
+    fontSize: awbrnVars.text14,
     fontWeight: 700,
   },
   dockRow: {
@@ -549,7 +548,7 @@ const styles = stylex.create({
     minInlineSize: 0,
     minBlockSize: { default: "56px", [SIDE]: "44px" },
     paddingInline: spacingVars["--spacing-1"],
-    fontSize: matchType.body,
+    fontSize: awbrnVars.text15,
     fontWeight: 800,
     lineHeight: 1.2,
   },

@@ -21,13 +21,3 @@ export const matchLayout = stylex.defineConsts({
  * no room for a ring of its own.
  */
 export const boardCanvasMarker = stylex.defineMarker();
-
-/** The match screen's type sizes. */
-export const matchType = stylex.defineConsts({
-  label: "12px",
-  figure: "12.5px",
-  note: "13px",
-  detail: "13.5px",
-  small: "14px",
-  body: "15px",
-});
