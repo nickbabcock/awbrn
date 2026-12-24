@@ -29,7 +29,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import type { ChargeGain, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import type { ChargeRange, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 /** Which side of the board an army stands on. Its commander faces the board. */
 export type FlankSide = "near" | "far";
@@ -63,7 +63,7 @@ export function ArmyFlank({
   children?: ReactNode;
   foot?: ReactNode;
   /** The power charge an aimed attack gives this army. */
-  gain?: ChargeGain;
+  gain?: ChargeRange;
   head: ReactNode;
   /** Other armies are listed under this one: its commander gives them room. */
   isCrowded?: boolean;
@@ -280,7 +280,7 @@ function PowerBlock({
   power,
 }: {
   entry: PlayerRosterEntry;
-  gain?: ChargeGain;
+  gain?: ChargeRange;
   power?: PowerArming;
 }) {
   if (readPowerMeter(entry) === null) {

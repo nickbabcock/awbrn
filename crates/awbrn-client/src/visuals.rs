@@ -11,6 +11,9 @@ use awbrn_content::UiFrame;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+/// The page's darkest ink (`awbrnTheme.ts`), which the board sits on and is outlined in.
+pub(crate) const INK_950: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
+
 /// Resource to store loaded UI atlas for reuse
 #[derive(Debug, Resource)]
 pub struct UiAtlasResource {

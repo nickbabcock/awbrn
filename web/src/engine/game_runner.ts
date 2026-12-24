@@ -1265,12 +1265,9 @@ export class GameRunner {
     return this.post((game) => game.restoreView());
   }
 
-  /**
-   * Move the view to `tile` at the same scale, sliding there unless `ease` is
-   * false. Under `prefers-reduced-motion` the engine always jumps.
-   */
-  centerOn(tile: Tile, ease = true): Promise<void> {
-    return this.post((game) => game.centerOn(tile, ease));
+  /** Slide the view to `tile` at the same scale, or jump under `prefers-reduced-motion`. */
+  centerOn(tile: Tile): Promise<void> {
+    return this.post((game) => game.centerOn(tile));
   }
 
   /**

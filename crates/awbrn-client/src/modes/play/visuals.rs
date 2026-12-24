@@ -127,36 +127,10 @@ pub(crate) fn sync_buildable_site_highlight(
         return;
     };
 
-    spawn_tile_glass(
-        &mut commands,
-        BuildableSiteHighlight,
-        position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map),
-        TileGlass {
-            fill: BUILD_SITE_GLASS_COLOR,
-            light_edge: BUILD_SITE_GLASS_LIGHT_EDGE,
-            dark_edge: BUILD_SITE_GLASS_DARK_EDGE,
-        },
-    );
-}
-
-/// The colors and frame of one tile of glass.
-#[derive(Debug, Clone, Copy)]
-struct TileGlass {
-    fill: Color,
-    light_edge: Color,
-    dark_edge: Color,
-}
-
-/// One tile of glass framed on its own, lit from the top left.
-fn spawn_tile_glass(
-    commands: &mut Commands,
-    marker: impl Component + Copy,
-    center: Vec3,
-    glass: TileGlass,
-) {
+    let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map);
     commands.spawn((
-        marker,
-        Sprite::from_color(glass.fill, Vec2::splat(TILE_SIZE)),
+        BuildableSiteHighlight,
+        Sprite::from_color(BUILD_SITE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
         Transform::from_translation(center),
     ));
     let half = (TILE_SIZE - GLASS_EDGE_WIDTH) * 0.5;
@@ -166,23 +140,27 @@ fn spawn_tile_glass(
         (
             horizontal,
             Vec3::new(0.0, half, LIGHT_EDGE_Z),
-            glass.light_edge,
+            BUILD_SITE_GLASS_LIGHT_EDGE,
         ),
         (
             vertical,
             Vec3::new(-half, 0.0, LIGHT_EDGE_Z),
-            glass.light_edge,
+            BUILD_SITE_GLASS_LIGHT_EDGE,
         ),
         (
             horizontal,
             Vec3::new(0.0, -half, DARK_EDGE_Z),
-            glass.dark_edge,
+            BUILD_SITE_GLASS_DARK_EDGE,
         ),
-        (vertical, Vec3::new(half, 0.0, DARK_EDGE_Z), glass.dark_edge),
+        (
+            vertical,
+            Vec3::new(half, 0.0, DARK_EDGE_Z),
+            BUILD_SITE_GLASS_DARK_EDGE,
+        ),
     ];
     for (edge_size, offset, color) in edges {
         commands.spawn((
-            marker,
+            BuildableSiteHighlight,
             Sprite::from_color(color, edge_size),
             Transform::from_translation(center + offset),
         ));
@@ -314,32 +292,24 @@ pub(crate) fn sync_move_range_highlights(
     game_map: Res<GameMap>,
     reach: ShownReach,
     highlights: Query<Entity, With<MoveRangeHighlight>>,
-    mut drawn: Local<(HashSet<Pos>, HashSet<Pos>, HashSet<Pos>)>,
 ) {
     if !reach.is_changed() {
         return;
     }
-    // The shade goes with the board, so a reloaded board draws it again.
     let (tiles, lit) = reach.tiles();
     let passed: HashSet<Pos> = if reach.drop.tiles.is_empty() {
         reach.move_range.pass_through.keys().copied().collect()
     } else {
         HashSet::new()
     };
-    let shown = (tiles, lit, passed);
-    if *drawn == shown && highlights.is_empty() == shown.0.is_empty() {
-        return;
-    }
     for entity in &highlights {
         commands.entity(entity).try_despawn();
     }
-    let (tiles, lit, passed) = &shown;
-    spawn_reach(&mut commands, MoveRangeHighlight, tiles, lit, &game_map);
+    spawn_reach(&mut commands, MoveRangeHighlight, &tiles, &lit, &game_map);
     for tile in passed {
-        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
+        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map);
         spawn_hatching(&mut commands, center);
     }
-    *drawn = shown;
 }
 
 /// Shade the board but for `tiles` and `lit`, and outline `tiles`.

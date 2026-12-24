@@ -27,6 +27,7 @@ use crate::features::input::{
     DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, PointerSet, ReturnToTouchFloor,
 };
 use crate::features::whole_map::WholeMap;
+use crate::visuals::INK_950;
 use crate::visuals::board_frame::frame_line;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
@@ -87,8 +88,6 @@ pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 /// The largest scale, in logical pixels per map pixel. The resting maximum is
 /// the largest whole number of device pixels per map pixel within it.
 const MAX_CAMERA_SCALE: f32 = 4.0;
-/// What the canvas shows where there is no map: the ink the board sits on.
-const BOARD_CLEAR_COLOR: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
 const MIN_CAMERA_SCALE: f32 = 0.2;
 const TOUCH_WHEEL_PIXEL_ZOOM_RATE: f32 = 0.0015;
 const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
@@ -3799,7 +3798,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<Prescale>()
             .init_resource::<BoardCover>()
             .init_resource::<KeepClearOfCover>()
-            .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
+            .insert_resource(ClearColor(INK_950))
             .add_message::<FocusBoardOn>()
             .add_message::<FrameBoardOn>()
             .add_message::<CameraCommand>()

@@ -17,7 +17,6 @@ use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
 use awbrn_types::UnitExt;
-use awvm::ruleset::FireMode;
 use awvm::semantic::PlayerId;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -271,23 +270,12 @@ fn collect_fields(
         return;
     };
     let kind = unit.0;
-    let (minimum, mut maximum) = (kind.attack_range_min(), kind.attack_range_max());
     // A commander, or its power, may carry an indirect's shot further.
-    if minimum > 1
-        && let Some(unit) = state.units.get(unit_id)
-    {
-        let domain = awvm::ruleset::profile(unit.kind).domain;
-        maximum = awvm::commander::effective_attack_range(
-            state,
-            unit,
-            maximum.into(),
-            domain,
-            FireMode::Indirect,
-        )
-        .try_into()
-        .unwrap_or(u32::MAX);
-    }
-    let range = (maximum > 0).then_some((minimum, maximum));
+    let range = state
+        .units
+        .get(unit_id)
+        .and_then(|unit| awvm::commander::attack_range(state, unit))
+        .map(|range| (*range.start() as u32, *range.end() as u32));
 
     if let Some((minimum, maximum)) = range {
         let fires_in_place =
@@ -1221,6 +1209,27 @@ mod tests {
         // not by a step.
         assert!(fields.fire.contains(&Pos::new(5, 1)));
         assert!(!fields.movement.contains(&Pos::new(5, 1)));
+    }
+
+    #[test]
+    fn an_unarmed_unit_has_no_attack_range() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        let at = Pos::new(5, 5);
+        spawn_unit(
+            &mut app,
+            at,
+            awbrn_types::Unit::Apc,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, at);
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.readout.expect("numbers").range, None);
+        assert!(fields.fire.is_empty());
     }
 
     /// A commander's longer range is in the band drawn and in the readout, as

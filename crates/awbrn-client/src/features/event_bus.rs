@@ -619,27 +619,7 @@ pub struct AttackAim {
     pub target: Tile,
     /// The power charge the exchange gives both sides. A tile charges nobody.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub charge: Option<ExchangeCharge>,
-}
-
-/// The power charge an exchange gives both sides, in the unit the players'
-/// own charge is told in.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct ExchangeCharge {
-    pub attacker: ChargeGain,
-    pub target: ChargeGain,
-}
-
-/// The charge one side gains: no less than `low` and no more than `high`,
-/// whatever the rolls and whatever health is out of view.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct ChargeGain {
-    pub low: u64,
-    pub high: u64,
+    pub charge: Option<awvm::combat::ChargeForecast>,
 }
 
 /// A unit as the menu draws and names it.

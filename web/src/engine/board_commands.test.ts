@@ -70,7 +70,7 @@ describe("the board's commands", () => {
     ["fitBoard", []],
     ["restoreView", []],
     ["openView", [2]],
-    ["centerOn", [{ x: 1, y: 2 }, false]],
+    ["centerOn", [{ x: 1, y: 2 }]],
     ["editorCommand", [{} as never, 1]],
   ])("settle %s once a frame has taken it and the page has heard it", async (name, args) => {
     const { ack, commands, drawFrame } = board();

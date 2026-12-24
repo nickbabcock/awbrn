@@ -191,8 +191,8 @@ export function boardCommands(
       app.open_view(scale);
       await taken();
     },
-    centerOn: async (tile: Tile, ease: boolean) => {
-      app.center_on(tile.x, tile.y, ease);
+    centerOn: async (tile: Tile) => {
+      app.center_on(tile.x, tile.y);
       await taken();
     },
     // Refused unless the board the page numbered `ticket` is the editor

@@ -137,7 +137,7 @@ export interface GameInstance {
   fitBoard: () => Promise<void>;
   restoreView: () => Promise<void>;
   openView: (scale: number) => Promise<void>;
-  centerOn: (tile: Tile, ease: boolean) => Promise<void>;
+  centerOn: (tile: Tile) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;

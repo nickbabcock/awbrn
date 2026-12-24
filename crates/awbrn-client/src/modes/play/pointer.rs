@@ -713,8 +713,7 @@ pub(super) fn handle_tap(
             if fires {
                 answers.confirmation.0 = Some(tapped);
             }
-            let proposed_path = selection.proposed_path.path.clone();
-            confirm_selected_destination(approach, &proposed_path, unit_selection, selection);
+            confirm_selected_destination(approach, unit_selection, selection);
             return;
         }
 
@@ -737,8 +736,7 @@ pub(super) fn handle_tap(
 
             // A tile to go to answers in place of a target aimed at before.
             selection.proposed_path.attack_intent = None;
-            let proposed_path = selection.proposed_path.path.clone();
-            confirm_selected_destination(destination, &proposed_path, unit_selection, selection);
+            confirm_selected_destination(destination, unit_selection, selection);
             return;
         }
 
@@ -851,8 +849,7 @@ pub(crate) fn answer_named_target(
     if fires {
         confirmation.0 = Some(target);
     }
-    let path = selection.proposed_path.path.clone();
-    confirm_selected_destination(approach, &path, &unit_selection, &mut selection);
+    confirm_selected_destination(approach, &unit_selection, &mut selection);
 }
 
 /// Follow the pointer while a unit is being dragged, holding the route at the
@@ -951,8 +948,7 @@ fn finish_drag(
         return;
     }
 
-    let proposed_path = selection.proposed_path.path.clone();
-    confirm_selected_destination(destination, &proposed_path, unit_selection, selection);
+    confirm_selected_destination(destination, unit_selection, selection);
 }
 
 pub(crate) fn update_proposed_move_path(

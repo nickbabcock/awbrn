@@ -30,6 +30,7 @@ use crate::core::{DrawLayer, SpriteUpdate, run_sprite_update};
 use crate::features::input::{
     InspectTile, PointerGesture, PointerGestureKind, PointerSet, ReturnToTouchFloor, TapPastMap,
 };
+use crate::visuals::INK_950;
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 
@@ -92,7 +93,7 @@ impl OutlinePart {
 
     fn color(self) -> Color {
         match self {
-            Self::Casing => CASING_COLOR,
+            Self::Casing => INK_950,
             Self::Line => LINE_COLOR,
         }
     }
@@ -105,7 +106,6 @@ const OUTLINE_Z: f32 = DrawLayer::STRIKE_MARK as f32 - 0.5;
 /// How far over its casing the light line sits.
 const LINE_OVER_CASING_Z: f32 = 0.0005;
 
-const CASING_COLOR: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
 const LINE_COLOR: Color = Color::WHITE;
 
 /// How far off a grid line an edge may be and still be taken as on it.

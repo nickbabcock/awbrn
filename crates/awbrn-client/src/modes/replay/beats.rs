@@ -460,7 +460,6 @@ pub(crate) struct CaptureTick {
     pub(crate) tile: Pos,
     pub(crate) before: u8,
     pub(crate) after: u8,
-    pub(crate) flipped: bool,
     /// The ground its captor takes with it.
     pub(crate) taken: Option<Taken>,
 }
@@ -782,32 +781,28 @@ impl ScriptBuilder {
     /// The ground a property on `center` takes from `at` on: ring by ring
     /// around it, or, from an HQ, a front that crosses the whole board.
     fn take(&mut self, center: Pos, taken: Taken, at: Duration) {
-        match taken {
-            Taken::Around(by) => {
-                for ring in 0..=TAKE_REACH {
+        let (by, reach) = match taken {
+            Taken::Around(by) => (by, TAKE_REACH),
+            Taken::Board { by, reach } => (by, reach),
+        };
+        for ring in 0..=reach {
+            let (after, lasts) = match taken {
+                Taken::Around(_) => {
                     let after = TAKE_STEP * u32::from(ring);
-                    let lasts = COUNT_AFTER.saturating_sub(after);
-                    let cue = Cue::Take {
-                        center,
-                        ring,
-                        by,
-                        lasts,
-                    };
-                    self.cue(at + after, cue, lasts);
+                    (after, COUNT_AFTER.saturating_sub(after))
                 }
-            }
-            Taken::Board { by, reach } => {
-                for ring in 0..=reach {
-                    let cue = Cue::Take {
-                        center,
-                        ring,
-                        by,
-                        lasts: HQ_COVER,
-                    };
-                    let after = HQ_CROSSING * u32::from(ring) / u32::from(reach.max(1));
-                    self.cue(at + after, cue, HQ_COVER);
-                }
-            }
+                Taken::Board { .. } => (
+                    HQ_CROSSING * u32::from(ring) / u32::from(reach.max(1)),
+                    HQ_COVER,
+                ),
+            };
+            let cue = Cue::Take {
+                center,
+                ring,
+                by,
+                lasts,
+            };
+            self.cue(at + after, cue, lasts);
         }
     }
 
@@ -1326,23 +1321,10 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         apply_deferred_transitions(&transitions, world);
         // Still marks stand as long as the step does at the archive's speed.
         let mark = mark_length(world);
-        for TimedCue { cue, .. } in script.cues {
-            let cue = match cue {
-                Cue::Count { at, value, .. } => Cue::Count {
-                    at,
-                    value,
-                    lasts: mark,
-                },
-                Cue::Take {
-                    center, ring, by, ..
-                } => Cue::Take {
-                    center,
-                    ring,
-                    by,
-                    lasts: mark,
-                },
-                cue => cue,
-            };
+        for TimedCue { mut cue, .. } in script.cues {
+            if let Cue::Count { lasts, .. } | Cue::Take { lasts, .. } = &mut cue {
+                *lasts = mark;
+            }
             spawn_cue(world, None, cue, Duration::ZERO, now, 1);
         }
         // At 4× an archive goes on under them.
@@ -2530,14 +2512,13 @@ impl<'a> ActionView<'a> {
             // middle of a capture, which has taken nothing yet.
             let flipped = *reason == ObservedReason::Kind(EventKind::TileOwnerChanged)
                 && after == CaptureProgress::REQUIRED;
-            let taken = if flipped {
-                self.taken(*position, tile)
-            } else {
-                None
-            };
+            let taken = flipped.then(|| self.taken(*position, tile)).flatten();
+            let after = if flipped { 0 } else { after };
             if let Some(capture) = captures.iter_mut().find(|c| c.tile == *position) {
-                capture.flipped |= flipped;
-                capture.after = after;
+                // Taken, it stays taken whatever its points start over at.
+                if capture.after > 0 {
+                    capture.after = after;
+                }
                 capture.taken = capture.taken.or(taken);
                 continue;
             }
@@ -2557,18 +2538,13 @@ impl<'a> ActionView<'a> {
                 tile: *position,
                 before,
                 after,
-                flipped,
                 taken,
             });
         }
         captures
             .into_iter()
             .filter(|capture| self.seen(capture.tile))
-            .filter(|capture| capture.flipped || capture.after < capture.before)
-            .map(|capture| CaptureTick {
-                after: if capture.flipped { 0 } else { capture.after },
-                ..capture
-            })
+            .filter(|capture| capture.after < capture.before)
             .collect()
     }
 
@@ -2730,6 +2706,17 @@ mod tests {
     use crate::features::camera::{
         SKIM_SETTLE, follow_after_skimming, follow_target, skim_settled,
     };
+
+    /// The page holds a power's ground, and tells a handed turn, by its own numbers.
+    #[test]
+    fn a_moment_lasts_as_long_as_the_page_says() {
+        let front = include_str!("../../../../../web/src/matches/components/moving_front.ts");
+        let falls_back = POWER_LEAD.as_secs_f64() / MOMENT.as_secs_f64();
+        assert!(front.contains(&format!("{{ at: {falls_back:.2}, front }}")));
+        let page = include_str!("../../../../../web/src/matches/screens/MatchActivePage.tsx");
+        let lasts = [MOMENT_STILL, MOMENT].map(|length| length.as_millis());
+        assert!(page.contains(&format!("isStill ? {} : {}", lasts[0], lasts[1])));
+    }
 
     /// A moment told once a walk is over is read for its full length from
     /// then, though the step that set the walk out was noted before it.
@@ -3750,7 +3737,6 @@ mod tests {
                     tile: Pos::new(2, 0),
                     before: CaptureProgress::REQUIRED,
                     after: 0,
-                    flipped: true,
                     taken: None,
                 }]
             );
@@ -4200,7 +4186,6 @@ mod tests {
             tile: DEFENDER,
             before: 10,
             after: 0,
-            flipped: true,
             taken: Some(taken),
         }
     }
@@ -4708,7 +4693,6 @@ mod tests {
                 tile: DEFENDER,
                 before: 10,
                 after: 6,
-                flipped: false,
                 taken: None,
             }],
             ..BeatFacts::default()

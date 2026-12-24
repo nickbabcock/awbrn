@@ -1,6 +1,7 @@
 //! Pure AWBW weapon selection and exact-HP combat arithmetic.
 
 use crate::ruleset::{self, UnitKind};
+use serde::{Deserialize, Serialize};
 
 /// Which of a unit's weapons fired. The vocabulary is the ruleset's, so the
 /// name this serializes under cannot drift from the table it was selected from.
@@ -57,14 +58,16 @@ pub struct DamageRange {
 
 /// The power charge one side gains from an exchange, from the least it can be to
 /// the most, before its meter's maximum.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct ChargeRange {
     pub low: u64,
     pub high: u64,
 }
 
 /// The power charge an exchange gives both sides.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct ChargeForecast {
     pub attacker: ChargeRange,
     pub target: ChargeRange,

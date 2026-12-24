@@ -12,10 +12,10 @@ use super::{
 };
 use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
-    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, ChargeGain, DamageBracket,
-    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ExchangeCharge, ForecastTarget,
-    HealthLeft, MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged,
-    UnitActionsMenu, UnitBadge, UnitOrder, UnloadCommandRequested,
+    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket,
+    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget, HealthLeft,
+    MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
+    UnitBadge, UnitOrder, UnloadCommandRequested,
 };
 use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
 use awbrn_bevy::world::GameMap;
@@ -173,19 +173,10 @@ fn price_targets(
             let from = dimensions.cell_index(from)?;
             let cell = dimensions.cell_index(*target)?;
             let forecast = legal.forecast_as_known(index, from, cell)?;
-            let gain = |range: awvm::combat::ChargeRange| ChargeGain {
-                low: range.low,
-                high: range.high,
-            };
             Some(AttackAim {
                 forecast: describe_forecast(forecast, *target, unit_selection)?,
                 target: (*target).into(),
-                charge: legal
-                    .charge_as_known(index, from, cell)
-                    .map(|charge| ExchangeCharge {
-                        attacker: gain(charge.attacker),
-                        target: gain(charge.target),
-                    }),
+                charge: legal.charge_as_known(index, from, cell),
             })
         })
         .collect();

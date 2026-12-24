@@ -571,29 +571,12 @@ fn validate_tile_attack(
         }));
     }
 
-    let profile = ruleset::profile(attacker.kind);
-    let fire_mode = profile.fire_mode;
-    if fire_mode == FireMode::None {
+    let Some(range) = commander::attack_range(state, attacker) else {
         return Err(violation(Violation::ActionNotSupported {
             action: Action::Attack,
         }));
-    }
-    let distance = origin.distance(position);
-    if let Some(range) = profile.indirect_range {
-        let minimum = range.minimum;
-        let maximum = commander::effective_attack_range(
-            state,
-            attacker,
-            range.maximum,
-            profile.domain,
-            FireMode::Indirect,
-        );
-        if distance < minimum || distance > maximum {
-            return Err(violation(Violation::TargetOutOfRange {
-                target: Some(position.into()),
-            }));
-        }
-    } else if distance != 1 {
+    };
+    if !range.contains(&origin.distance(position)) {
         return Err(violation(Violation::TargetOutOfRange {
             target: Some(position.into()),
         }));
@@ -1001,27 +984,12 @@ impl<'a> Engagement<'a> {
         if !concealed_target_compatible {
             return Err(invalid());
         }
-        let profile = ruleset::profile(attacker.kind);
-        if profile.fire_mode == FireMode::None {
+        let Some(range) = commander::attack_range(state, attacker) else {
             return Err(violation(Violation::ActionNotSupported {
                 action: Action::Attack,
             }));
-        }
-        let distance = origin.distance(defender_position);
-        if let Some(range) = profile.indirect_range {
-            let maximum = commander::effective_attack_range(
-                state,
-                attacker,
-                range.maximum,
-                profile.domain,
-                FireMode::Indirect,
-            );
-            if distance < range.minimum || distance > maximum {
-                return Err(violation(Violation::TargetOutOfRange {
-                    target: Some(target_id.into()),
-                }));
-            }
-        } else if distance != 1 {
+        };
+        if !range.contains(&origin.distance(defender_position)) {
             return Err(violation(Violation::TargetOutOfRange {
                 target: Some(target_id.into()),
             }));
@@ -1039,7 +1007,7 @@ impl<'a> Engagement<'a> {
             defender,
             attacker_index,
             defender_index,
-            counter_armed: distance == 1
+            counter_armed: origin.distance(defender_position) == 1
                 && ruleset::profile(defender.unit.kind).fire_mode == FireMode::Direct
                 && combat::select_weapon(
                     defender.unit.kind,

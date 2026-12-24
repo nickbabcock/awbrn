@@ -819,7 +819,6 @@ pub(crate) fn refresh_selection(
 
 fn confirm_selected_destination(
     destination: Pos,
-    proposed_path: &[Pos],
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
     selection: &mut PlaySelectionState<'_>,
 ) {
@@ -882,12 +881,13 @@ fn confirm_selected_destination(
         refuse_destination(destination, selection);
         return;
     }
+    let proposed_path = &selection.proposed_path.path;
     let path = if proposed_path.first() == Some(&selected_unit.origin)
         && proposed_path.last() == Some(&destination)
     {
         field
             .route_cost(proposed_path)
-            .map(|_| proposed_path.to_vec())
+            .map(|_| proposed_path.clone())
     } else {
         None
     }

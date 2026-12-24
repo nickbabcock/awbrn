@@ -1255,14 +1255,12 @@ describe("GameRunner camera", () => {
     await runner.fitBoard();
     await runner.restoreView();
     await runner.centerOn({ x: 7, y: 9 });
-    await runner.centerOn({ x: 1, y: 2 }, false);
 
     expect(game.zoomStep).toHaveBeenNthCalledWith(1, 1, undefined);
     expect(game.zoomStep).toHaveBeenNthCalledWith(2, -1, { x: 40, y: 12 });
     expect(game.fitBoard).toHaveBeenCalledOnce();
     expect(game.restoreView).toHaveBeenCalledOnce();
-    expect(game.centerOn).toHaveBeenNthCalledWith(1, { x: 7, y: 9 }, true);
-    expect(game.centerOn).toHaveBeenNthCalledWith(2, { x: 1, y: 2 }, false);
+    expect(game.centerOn).toHaveBeenCalledExactlyOnceWith({ x: 7, y: 9 });
     runner.dispose();
   });
 

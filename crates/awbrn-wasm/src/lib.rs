@@ -683,12 +683,12 @@ impl BevyApp {
             .write_message(CameraCommand::RestoreView);
     }
 
-    /// Move the view to a tile at the same scale, sliding there when `ease`.
+    /// Move the view to a tile at the same scale, sliding there.
     #[wasm_bindgen]
-    pub fn center_on(&mut self, tile_x: u8, tile_y: u8, ease: bool) {
+    pub fn center_on(&mut self, tile_x: u8, tile_y: u8) {
         self.app.world_mut().write_message(CameraCommand::CenterOn {
             tile: Pos::new(tile_x, tile_y),
-            ease,
+            ease: true,
         });
     }
 
