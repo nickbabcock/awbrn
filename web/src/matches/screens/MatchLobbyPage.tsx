@@ -570,14 +570,19 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
               }
             : armyAt(nearSlot)
         }
-        over={
+        facts={
           <>
             {mapName !== match.name ? <span>{mapName}</span> : null}
             {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
-            {nearPlayer?.userId ? (
-              <PlayerLink userId={nearPlayer.userId}>{nearPlayer.userName}</PlayerLink>
-            ) : nearPlayer ? (
-              <span>{nearPlayer.userName}</span>
+            {nearPlayer ? (
+              <HStack align="center" as="span" gap={1.5}>
+                <FactionLogo factionCode={factionCodeFor(nearSlot)} isLabelHidden size={14} />
+                {nearPlayer.userId ? (
+                  <PlayerLink userId={nearPlayer.userId}>{nearPlayer.userName}</PlayerLink>
+                ) : (
+                  <span>{nearPlayer.userName}</span>
+                )}
+              </HStack>
             ) : null}
             {seat ? (
               <span>

@@ -87,17 +87,19 @@ export const setupStyles = stylex.create({
  */
 export function SetupStage({
   back,
+  facts,
   far,
   headingId,
   keys,
   line,
   mapId,
   near,
-  over,
   revision,
   title,
 }: {
   back: ReactNode;
+  /** Under the stage, clear of its art: they may take two lines. */
+  facts?: ReactNode;
   far?: FrontArmy;
   headingId?: string;
   keys?: ReactNode;
@@ -105,7 +107,6 @@ export function SetupStage({
   line?: ReactNode;
   mapId: string;
   near: FrontArmy;
-  over?: ReactNode;
   revision: number;
   title: string;
 }) {
@@ -132,13 +133,11 @@ export function SetupStage({
         isShort
         map={map ?? null}
         near={near}
-        over={
-          <HStack align="center" as="span" wrap="wrap" xstyle={styles.over}>
-            {over}
-          </HStack>
-        }
         title={title}
       />
+      <HStack align="center" wrap="wrap" xstyle={styles.facts}>
+        {facts}
+      </HStack>
     </header>
   );
 }
@@ -237,10 +236,13 @@ const styles = stylex.create({
     fontSize: awbrnVars.text17,
     fontWeight: 800,
   },
-  over: {
+  facts: {
     columnGap: "14px",
-    maxInlineSize: { default: "420px", [pageLayout.phoneMedia]: "360px" },
-    marginBlockStart: "8px",
+    paddingBlockStart: "12px",
+    paddingInline: {
+      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
+    },
     fontSize: { default: awbrnVars.text16, [pageLayout.phoneMedia]: awbrnVars.text14 },
     fontWeight: 700,
     lineHeight: 1.3,

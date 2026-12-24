@@ -36,8 +36,8 @@ export function frontMapScale(width: number, height: number): number {
 
 /**
  * The size a headline is set at so its longest line fits `room` pixels, in the
- * wide heavy face (about 0.72em a letter).
+ * wide heavy face (about 0.72em a letter), but no smaller than `least`.
  */
-export function fitHeadline(text: string, room: number, largest: number): number {
-  return Math.max(16, Math.min(largest, Math.floor(room / (Math.max(1, text.length) * 0.72))));
+export function fitHeadline(text: string, room: number, largest: number, least = 16): number {
+  return Math.max(least, Math.min(largest, Math.floor(room / (Math.max(1, text.length) * 0.72))));
 }

@@ -247,7 +247,7 @@ export function RankedPendingPage({
           factionCode: faction?.code ?? null,
           isAwaited: needsOpeningCo && openingCo === undefined,
         }}
-        over={
+        facts={
           <>
             <span>{seat.slotIndex === 0 ? "You move first" : "You move second"}</span>
             {match.settings.fogEnabled ? <span>Fog</span> : null}

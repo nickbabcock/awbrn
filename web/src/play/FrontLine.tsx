@@ -96,7 +96,7 @@ export function FrontLine({
             xstyle={[
               styles.title,
               styles.titleSize(
-                fitHeadline(title, 640, isShort ? 64 : 92),
+                fitHeadline(title, 640, isShort ? 64 : 92, 24),
                 fitHeadline(title, 395, 56),
                 fitHeadline(title, 352, 50),
               ),
@@ -230,7 +230,13 @@ function Commander({
       ]}
     >
       {getCoFullArt(army.coKey) ? (
-        <CoArt coKey={army.coKey} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
+        <CoArt
+          coKey={army.coKey}
+          facing={side === "near" ? "right" : "left"}
+          x="0px"
+          // Von Bolt's chair reaches over his head, and would stand in the title.
+          y={isShort && army.coKey === "von-bolt" ? 48 : 0}
+        />
       ) : army.isAwaited ? null : (
         <b {...stylex.props(styles.unknown)}>?</b>
       )}
@@ -338,7 +344,7 @@ const styles = stylex.create({
       [pageLayout.sidewaysMedia]: "74px",
     },
   },
-  // Clear of the line under the title.
+  // Clear of the title.
   standNearShort: {
     top: {
       default: "128px",
@@ -375,13 +381,21 @@ const styles = stylex.create({
     letterSpacing: "-0.035em",
     lineHeight: 1,
     outlineColor: "currentColor",
-    whiteSpace: "nowrap",
+    // One line where it fits. A lobby may be named in 80 letters, which wrap.
+    maxInlineSize: {
+      default: "660px",
+      [pageLayout.tabletMedia]: "410px",
+      [pageLayout.uprightPhoneMedia]: "calc(100vw - 20px)",
+      [pageLayout.sidewaysPhoneMedia]: "410px",
+    },
+    overflowWrap: "anywhere",
   },
   titleSize: (desk: number, tablet: number, phone: number) => ({
     fontSize: {
       default: `${desk}px`,
       [pageLayout.tabletMedia]: `${tablet}px`,
-      [pageLayout.uprightPhoneMedia]: `${phone}px`,
+      // Sized for a phone 390px wide, and smaller on a narrower one.
+      [pageLayout.uprightPhoneMedia]: `clamp(16px, ${(phone / 3.9).toFixed(2)}vw, ${phone}px)`,
       [pageLayout.sidewaysPhoneMedia]: `${tablet}px`,
     },
   }),
