@@ -1498,7 +1498,7 @@ function ActiveMatchScreen({
   const viewerGain = aim?.charge?.attacker;
   /** What the aimed attack gives an army: the one that fires, or the target's. */
   const gainOf = (view: ArmyView | null) => {
-    if (view === null || aim?.charge === undefined) return undefined;
+    if (view === null || isReviewing || aim?.charge === undefined) return undefined;
     if (view.isViewer) return viewerGain;
     const target = aim.forecast.target;
     return target.type === "unit" && target.factionCode === view.army.entry.actualFactionCode
@@ -1542,7 +1542,7 @@ function ActiveMatchScreen({
   };
   const white = whiteKey({
     isPowerChosen: armedPower !== null,
-    isAiming: aim !== null,
+    isAiming: aim !== null && !isReviewing,
     isOver,
     idleUnits: idle.length,
     freeSites,
@@ -1851,7 +1851,9 @@ function ActiveMatchScreen({
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
                 {/* A phone says it all over its dock. */}
-                {isPhone ? null : <BoardForecast entry={viewerEntry} ownerOf={ownerOfFaction} />}
+                {isPhone || isReviewing ? null : (
+                  <BoardForecast entry={viewerEntry} ownerOf={ownerOfFaction} />
+                )}
               </>
             }
             tableRef={tableRef}
