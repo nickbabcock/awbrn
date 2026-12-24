@@ -919,6 +919,13 @@ pub(crate) fn handle_unit_action_dismissed(
         Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
             selection.drop.disarm();
         }
+        // Nor is a press on an enemy in reach of the chosen tile: letting go
+        // of the tile here would fire from the cheapest one instead.
+        Dismissal::PressOutside
+            if (cursor.tile())
+                .and_then(|tile| selection.attack_targets.approaches.get(&tile))
+                .zip(selection.pending_destination.0.as_ref())
+                .is_some_and(|(from, pending)| from.contains(&pending.destination)) => {}
         // The press that dismissed them is answered by the board.
         Dismissal::PressOutside => return_to_unit_selected(&mut selection),
         Dismissal::Back | Dismissal::Close => {
@@ -1132,6 +1139,64 @@ mod tests {
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::AwaitingServer
         );
+    }
+
+    /// A press on an enemy with orders open fires from the tile they are for,
+    /// when it can, and from the cheapest otherwise. The page dismisses the
+    /// orders before the board hears the click.
+    #[test]
+    fn a_click_on_a_target_keeps_the_chosen_tile() {
+        let target = Pos::new(3, 1);
+        for (chosen, fires_from) in [
+            (Pos::new(3, 0), Pos::new(3, 0)),
+            (Pos::new(1, 0), Pos::new(2, 1)),
+        ] {
+            let mut app = friendly_board(5, 3);
+            app.insert_resource(Time::<()>::default());
+            app.insert_resource(EventSink::<UnitActionsChanged>::new(|_| {}));
+            let commands = capture::<MoveCommandRequested>(&mut app);
+            for (at, unit, faction) in [
+                (
+                    Pos::new(0, 1),
+                    awbrn_types::Unit::Tank,
+                    PlayerFaction::OrangeStar,
+                ),
+                (target, awbrn_types::Unit::Infantry, PlayerFaction::BlueMoon),
+            ] {
+                spawn_unit(&mut app, at, unit, faction, true, Some(99));
+            }
+            click_tile(&mut app, Pos::new(0, 1));
+            click_tile(&mut app, chosen);
+
+            let press_target = |app: &mut App| {
+                app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
+                app.world_mut()
+                    .write_message(UnitActionDismissed(Dismissal::PressOutside));
+                app.update();
+                click_tile(app, target);
+                app.update();
+            };
+            press_target(&mut app);
+            press_target(&mut app);
+            assert!(
+                commands.lock().unwrap().is_empty(),
+                "a double-click is one click"
+            );
+
+            for millis in [300, 16] {
+                (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
+            }
+            press_target(&mut app);
+            let commands = commands.lock().unwrap();
+            let command = commands.last().expect("the next click fires");
+            assert_eq!(command.path.last(), Some(&fires_from.into()));
+            assert_eq!(
+                command.action,
+                PostMoveAction::Attack {
+                    target: target.into()
+                }
+            );
+        }
     }
 
     /// The forecast is what the crosshair is worth, and it arrives with it.
