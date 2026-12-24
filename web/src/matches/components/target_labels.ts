@@ -1,4 +1,9 @@
-import type { BoardTileBox } from "#/matches/components/tile_placement.ts";
+/** A tile on the board, in surface pixels: its top-left corner and its side. */
+interface BoardTileBox {
+  left: number;
+  top: number;
+  size: number;
+}
 
 /** Something on the board to be placed, or kept clear, in surface pixels. */
 export interface LabelBox {
@@ -11,7 +16,8 @@ export interface LabelBox {
 /** The label's light edge, which stands outside its box. */
 const EDGE = 2;
 
-/** What it costs to cover a pixel of a unit or another label, and of the route. */
+/** What it costs to cover a pixel: of a label, whose figure is lost, a unit, and the route. */
+const LABEL_COST = 100;
 const UNIT_COST = 4;
 const ROUTE_COST = 1;
 
@@ -50,7 +56,8 @@ export function placeLabels(
       const covered = (others: readonly (LabelBox | null)[]) =>
         others.reduce((sum, other) => sum + (other ? overlap(box, other) : 0), 0);
       const cost =
-        UNIT_COST * (covered(kept) + covered(placed.with(index, null))) +
+        LABEL_COST * covered(placed.with(index, null)) +
+        UNIT_COST * covered(kept) +
         ROUTE_COST * covered(drawn);
       if (cost < least) {
         placed[index] = box;

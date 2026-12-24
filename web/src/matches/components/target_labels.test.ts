@@ -32,6 +32,40 @@ describe("placeLabels", () => {
     }
   });
 
+  it("covers a unit before another label, where a crowd leaves room for neither", () => {
+    const crowd = [
+      [9, 5],
+      [8, 4],
+      [9, 4],
+      [8, 5],
+      [10, 5],
+      [8, 6],
+      [9, 6],
+      [8, 7],
+    ] as const;
+    const friends = [
+      [6, 4],
+      [4, 5],
+      [5, 5],
+      [6, 5],
+      [6, 6],
+      [9, 3],
+    ] as const;
+    const targets = crowd.map(([x, y]) => tile(x, y));
+    const sizes = crowd.map((_, index) => (index === 0 ? PLATE : { width: 74, height: 28 }));
+    const surface = { width: 772, height: 900 };
+    const labels = placeLabels(
+      targets,
+      sizes,
+      0,
+      surface,
+      friends.map(([x, y]) => tile(x, y)),
+    );
+    for (const [index, label] of labels.entries()) {
+      for (const other of labels.slice(index + 1)) expect(isApart(label!, other!)).toBe(true);
+    }
+  });
+
   it("keeps the plate on the board and off the route, at every corner", () => {
     for (const [x, y] of [
       [0, 0],
