@@ -8,6 +8,7 @@
  * it was given, so do not report a query that carries one of those.
  */
 export type FailureEvent =
+  | "match.ai_turn_eased"
   | "match.ai_turn_failed"
   | "match.alarm_failed"
   | "match.clock_failed"

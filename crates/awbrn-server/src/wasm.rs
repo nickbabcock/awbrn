@@ -640,6 +640,21 @@ impl WasmMatch {
     /// returned: the seat is told and decides again.
     #[wasm_bindgen(js_name = runAiTurn)]
     pub fn run_ai_turn(&mut self, player_slot: u8) -> Result<Ts<WasmAiTurnResponse>, JsError> {
+        self.play_turn(player_slot, None)
+    }
+
+    /// `runAiTurn` with the easiest profile, for a turn the seat's own profile
+    /// could not finish in one wake. The seat keeps its profile.
+    #[wasm_bindgen(js_name = runEasyAiTurn)]
+    pub fn run_easy_ai_turn(&mut self, player_slot: u8) -> Result<Ts<WasmAiTurnResponse>, JsError> {
+        self.play_turn(player_slot, Some(awbrn_ai::profile_for_tier(AiTier::Easy)))
+    }
+
+    fn play_turn(
+        &mut self,
+        player_slot: u8,
+        stand_in: Option<&'static AiProfile>,
+    ) -> Result<Ts<WasmAiTurnResponse>, JsError> {
         let player = crate::PlayerId(player_slot);
         if !self.server.has_player(player) {
             return Err(invalid_input(
@@ -647,7 +662,7 @@ impl WasmMatch {
                 format!("unknown player slot {player_slot}"),
             ));
         }
-        let Some(profile) = self.profile_for(player) else {
+        let Some(seated) = self.profile_for(player) else {
             return Err(invalid_input(
                 "player_slot",
                 format!("slot {player_slot} is not played by the server"),
@@ -660,6 +675,7 @@ impl WasmMatch {
             ));
         }
 
+        let profile = stand_in.unwrap_or(seated);
         let seed = profile.turn_seed(
             self.ai_seed,
             usize::from(player_slot),

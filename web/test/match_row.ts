@@ -63,10 +63,11 @@ export async function insertMatchRow(
       ...(phase === "active" ? { startedAt: now, activeSlotIndex: 0, turnDeadlineAt: now } : {}),
     }),
     // One statement a seat, as D1 binds at most 100 values to each.
-    ...setup.players.map(({ userId, factionId }, slotIndex) =>
+    ...setup.players.map(({ userId, aiProfileId, factionId }, slotIndex) =>
       db.insert(matchParticipants).values({
         matchId: setup.matchId,
         userId,
+        aiProfileId: aiProfileId ?? null,
         slotIndex,
         factionId,
         ready: true,

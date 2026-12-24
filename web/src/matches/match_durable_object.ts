@@ -117,18 +117,6 @@ function clockActionFromPayload(payload: unknown, at: number): ClockAction | nul
 }
 
 /**
- * Turns the server plays for its own seats in one wake.
- *
- * A drain almost always ends at a person: a lobby keeps a seat for its host,
- * so the turn comes back within one lap of the table. The bound is for the
- * match that has lost its last person to an elimination and is now the server
- * playing itself, which is a match that has to finish without spending one
- * invocation's whole budget doing it. What is left over is picked up on the
- * next wake, which `nextWakeAt` asks for.
- */
-const MAX_AI_TURNS_PER_WAKE = 16;
-
-/**
  * The most sockets one person keeps open on one match: enough for a few tabs.
  * Every socket is answered on each broadcast and hibernates with the match,
  * so a person who keeps opening more has their oldest closed.
@@ -176,16 +164,6 @@ const WATCHERS_SEEK_RATE: MessageRate = { burst: 90, perSecond: 30 };
 /** The same for runs of a seat's log, each of which can replay a few hundred actions. */
 const WATCHERS_SUMMARIES_RATE: MessageRate = { burst: 12, perSecond: 6 };
 
-/**
- * How long a match waits before playing a turn the server still owes.
- *
- * That is a turn it could not fit in one wake, or one that failed after a
- * person's command. A couple of seconds finishes an unattended endgame at a
- * pace nobody is waiting on. A turn that fails in a settle waits on the
- * settle backoff instead.
- */
-const AI_TURN_ALARM_DELAY_MS = 2_000;
-
 /** Retry delay for an unwritten result. */
 const RESULT_ALARM_DELAY_MS = 10_000;
 
@@ -227,6 +205,30 @@ const MATCHMAKER_WAKE_ATTEMPTS = 6;
  * that happened in it.
  */
 const SETTLE_FAILURES_KEY = "settleFailures";
+
+const AI_TURN_ATTEMPTS_KEY = "aiTurnAttempts";
+
+/**
+ * Attempts at one owed turn before the easiest profile plays it. That one fits
+ * in a wake when the seat's own profile needs more time than one allows.
+ */
+const AI_TURN_FULL_ATTEMPTS = 3;
+
+/** One seat's turn. A seat has one turn a day. */
+interface SeatTurn {
+  slot: number;
+  day: number;
+}
+
+/**
+ * Counted before each attempt, because the platform can end a wake that
+ * computes for too long, and nothing after that runs.
+ */
+interface TurnAttempts extends SeatTurn {
+  attempts: number;
+  /** A time rather than a delay, so nothing else in the match puts it off. */
+  retryAt: number;
+}
 
 /** Stored so a voided match stays stopped after the object is evicted. */
 const VOIDED_KEY = "voided";
@@ -448,7 +450,6 @@ export class MatchDurableObject extends DurableObject<Env> {
       }
       this.broadcastActionResponse(response, setup, game);
       this.broadcastClock(setup, game, clockBefore);
-      this.playPendingAiTurns(setup, game);
       // The badge that counts a player's waiting matches reads the global
       // database, and nothing here waits on that read, so the publish stays
       // off the path the acting player is timed on. A publish that fails is
@@ -471,7 +472,7 @@ export class MatchDurableObject extends DurableObject<Env> {
     }
   }
 
-  /** Time out a seat whose clock ran out, and retry an unwritten result. */
+  /** Time out a seat whose clock ran out, play an owed turn, and retry an unwritten result. */
   async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const setup = this.readSetupEvent();
     if (!setup) {
@@ -509,10 +510,6 @@ export class MatchDurableObject extends DurableObject<Env> {
       const setup: MatchSetup = { ...created, rngSeed: newMatchRngSeed() };
       this.wasmMatch = new WasmMatch(setup);
       this.appendEvent({ kind: "setup", payload: setup });
-      // A match whose first seat is the server's opens on that seat's turn.
-      // Playing it now is what stops its clock running down to a timeout
-      // while everyone waits for a board that was never going to change.
-      this.playPendingAiTurns(setup, this.wasmMatch);
       // The opening turn is published as the match starts, and a publish that
       // fails is made again by the next settle rather than failing the start.
       this.ctx.waitUntil(
@@ -1037,14 +1034,18 @@ export class MatchDurableObject extends DurableObject<Env> {
       logFailure("match.clock_failed", { matchId: setup.matchId }, error);
     }
 
+    let isTurnOwed = false;
     try {
-      const game = this.loadGame();
-      // A seat's turn that fails, or a log that does not read back (as after
-      // a trap broke the wasm instance), is a failed settle, so it is tried
-      // again on the backoff rather than every few seconds or never.
-      if (game === null || !this.playPendingAiTurns(setup, game)) {
+      // Only the alarm plays an owed turn, so each turn has a wake, and what
+      // the platform lets a wake compute, to itself.
+      if (context.fromAlarm && !(await this.attemptAiTurn(setup))) {
         failed = true;
       }
+      const game = this.loadGame();
+      if (game === null) {
+        failed = true;
+      }
+      isTurnOwed = game?.pendingAiSlot() !== undefined;
     } catch (error) {
       failed = true;
       // A seat's own failed turn is caught and logged where it is played; this
@@ -1059,11 +1060,21 @@ export class MatchDurableObject extends DurableObject<Env> {
       logFailure("match.result_record_failed", { matchId: setup.matchId }, error);
     }
 
-    try {
-      await this.publishTurnState(setup);
-    } catch (error) {
-      failed = true;
-      logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
+    if (isTurnOwed) {
+      // The next turn's wake starts once this one returns, so do not hold it up.
+      // A publish that fails here is made good when a person's turn comes.
+      this.ctx.waitUntil(
+        this.publishTurnState(setup).catch((error: unknown) => {
+          logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
+        }),
+      );
+    } else {
+      try {
+        await this.publishTurnState(setup);
+      } catch (error) {
+        failed = true;
+        logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
+      }
     }
 
     const failures = await this.recordSettleFailures(failed);
@@ -1139,54 +1150,124 @@ export class MatchDurableObject extends DurableObject<Env> {
     return timedOut;
   }
 
+  private async turnAttempts(turn: SeatTurn): Promise<TurnAttempts | null> {
+    const stored = await this.ctx.storage.get<TurnAttempts>(AI_TURN_ATTEMPTS_KEY);
+    return stored?.slot === turn.slot && stored.day === turn.day ? stored : null;
+  }
+
   /**
-   * Play every turn the server owes its own seats, and send them on.
+   * Make one attempt at the turn the server owes, if it owes one. Returns
+   * false when the turn is still owed.
    *
-   * Each command an opponent gets accepted is written down and broadcast the
-   * way a person's is, because it is the same command through the same
-   * authority. A person watching sees the turn play out rather than finding
-   * the board already changed.
-   *
-   * Returns false when a seat could not take its turn. That is not thrown,
-   * because the person whose command started the turn had that command taken.
+   * The count and the next wake are written first, so the turn is tried again
+   * even if the platform ends this wake part-way.
    */
-  private playPendingAiTurns(setup: MatchSetup, game: WasmMatch): boolean {
-    for (let turn = 0; turn < MAX_AI_TURNS_PER_WAKE; turn += 1) {
-      const slot = game.pendingAiSlot();
-      if (slot === undefined) {
-        return true;
-      }
+  private async attemptAiTurn(setup: MatchSetup): Promise<boolean> {
+    const turn = owedTurn(this.loadGame());
+    if (turn === null) {
+      return true;
+    }
+    // As `enforceClock` just read it. One already past could not be enforced,
+    // so waking at it would loop.
+    const deadlineAt = this.clock?.deadlineAt ?? 0;
+    const attempts = ((await this.turnAttempts(turn))?.attempts ?? 0) + 1;
+    const now = Date.now();
+    const backoffAt = now + retryDelayMs(attempts);
+    const retryAt = deadlineAt > now ? Math.min(backoffAt, deadlineAt) : backoffAt;
+    await this.ctx.storage.put(AI_TURN_ATTEMPTS_KEY, {
+      ...turn,
+      attempts,
+      retryAt,
+    } satisfies TurnAttempts);
+    await this.ctx.storage.setAlarm(retryAt);
+    // A wake that is ended loses what it had not flushed.
+    await this.ctx.storage.sync();
 
-      const clockBefore = this.clockState(setup, game);
-      let actions;
-      try {
-        actions = game.runAiTurn(slot).actions;
-      } catch (error) {
-        // The seat could not take its turn. Leaving the match on that seat is
-        // better than leaving it on a board nobody agreed to: the turn is
-        // owed, the next wake asks for it again, and the seat's own clock is
-        // what ends a match that never gets it.
-        logFailure("match.ai_turn_failed", { matchId: setup.matchId, slot }, error);
-        // The turn stopped part-way, so the match object may hold commands the
-        // log never took, or be unusable after a trap. Read it back from the
-        // log. That cannot repair a broken wasm instance; then the rebuild
-        // fails too and each settle retries on the backoff.
-        this.restoreGameFromPersistedEvents();
-        return false;
-      }
+    if (!(await this.playOwedTurn(setup, turn, attempts > AI_TURN_FULL_ATTEMPTS))) {
+      return false;
+    }
+    await this.ctx.storage.delete(AI_TURN_ATTEMPTS_KEY);
+    return true;
+  }
 
-      for (const action of actions) {
-        try {
-          this.appendEvent({ kind: "action", payload: action.storedActionEvent });
-        } catch (error) {
-          this.restoreGameFromPersistedEvents();
-          throw error;
-        }
-        this.broadcastActionResponse(action, setup, game);
+  /**
+   * Play the turn the server owes one of its own seats, and send it on.
+   * `isEased` has the easiest profile play it. Returns false when the seat
+   * could not take its turn.
+   */
+  private async playOwedTurn(
+    setup: MatchSetup,
+    turn: SeatTurn,
+    isEased: boolean,
+  ): Promise<boolean> {
+    const { slot } = turn;
+    // Loaded again, because the match may have been voided while the attempt
+    // was written.
+    const game = this.loadGame();
+    if (game === null) {
+      return false;
+    }
+    if (game.pendingAiSlot() !== slot) {
+      return true;
+    }
+    const clockBefore = this.clockState(setup, game);
+    let actions: WasmActionResponse[];
+    try {
+      if (isEased) {
+        logFailure(
+          "match.ai_turn_eased",
+          { matchId: setup.matchId, slot },
+          "the seat's own profile did not finish its turn, so the easiest one plays it",
+        );
       }
-      this.broadcastClock(setup, game, clockBefore);
+      actions = (isEased ? game.runEasyAiTurn(slot) : game.runAiTurn(slot)).actions;
+    } catch (error) {
+      // The turn stays owed. The seat's own clock ends a match that never
+      // gets it.
+      logFailure("match.ai_turn_failed", { matchId: setup.matchId, slot }, error);
+      // The turn stopped part-way, so the match object may hold commands the
+      // log never took, or be unusable after a crash. Read it back from the log.
+      this.restoreGameFromPersistedEvents();
+      return false;
     }
 
+    // `Date` stands still while code runs, so wait on a timer to stamp the turn
+    // with when it ended. No other event may run meanwhile, because the match
+    // already holds commands that the log does not.
+    const failure = await this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        await scheduler.wait(0);
+        const at = new Date();
+        // The whole turn or none of it, and before any of it is sent.
+        this.ctx.storage.transactionSync(() => {
+          for (const action of actions) {
+            this.appendEvent({ kind: "action", payload: action.storedActionEvent }, at);
+          }
+        });
+        for (const action of actions) {
+          this.broadcastActionResponse(action, setup, game);
+        }
+        this.broadcastClock(setup, game, clockBefore);
+        return null;
+      } catch (error) {
+        // Thrown out of here, it would reset the object.
+        this.restoreGameFromPersistedEvents();
+        return { error };
+      }
+    });
+    if (failure !== null) {
+      throw failure.error;
+    }
+
+    // Counted as a failure, or it would be asked for again at once, forever.
+    if (game.pendingAiSlot() === slot) {
+      logFailure(
+        "match.ai_turn_failed",
+        { matchId: setup.matchId, slot },
+        "the seat ended its turn still on the move",
+      );
+      return false;
+    }
     return true;
   }
 
@@ -1214,10 +1295,15 @@ export class MatchDurableObject extends DurableObject<Env> {
   }
 
   private async nextWakeAt(setup: MatchSetup, failures: number): Promise<number | null> {
+    const game = this.loadGame();
+    // Nobody else asks for an owed turn, and other failures do not put it off.
+    const turn = owedTurn(game);
+    if (turn !== null) {
+      return (await this.turnAttempts(turn))?.retryAt ?? Date.now();
+    }
     if (failures > 0) {
       return Date.now() + retryDelayMs(failures);
     }
-    const game = this.loadGame();
     if (game === null) {
       // The match has its setup, so its log did not read back. The wake's
       // settle counts that as a failure and backs off.
@@ -1231,12 +1317,6 @@ export class MatchDurableObject extends DurableObject<Env> {
       ]);
       const settled = recorded === true && (matchmakerWakes ?? 0) <= 0 && (ratingWakes ?? 0) <= 0;
       return settled ? null : Date.now() + RESULT_ALARM_DELAY_MS;
-    }
-    // A turn the server still owes is a turn nobody is going to ask for, so
-    // the match asks itself rather than waiting on a person who may not be
-    // in it any more.
-    if (game.pendingAiSlot() !== undefined) {
-      return Date.now() + AI_TURN_ALARM_DELAY_MS;
     }
     return this.clockState(setup, game)?.deadlineAt ?? null;
   }
@@ -1569,8 +1649,7 @@ export class MatchDurableObject extends DurableObject<Env> {
     return (result?.value ?? 0) > 0;
   }
 
-  private appendEvent(event: MatchEvent): void {
-    const createdAt = new Date();
+  private appendEvent(event: MatchEvent, createdAt = new Date()): void {
     this.db
       .insert(matchEventsTable)
       .values({
@@ -1633,6 +1712,12 @@ function extractMatchId(setup: unknown): string {
   }
 
   return "unknown";
+}
+
+/** The turn the server owes one of its own seats. */
+function owedTurn(game: WasmMatch | null): SeatTurn | null {
+  const slot = game?.pendingAiSlot();
+  return game === null || slot === undefined ? null : { slot, day: game.playerGameState(slot).day };
 }
 
 /** Who holds a seat, or null for no seat and for one nobody holds. */
