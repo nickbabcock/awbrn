@@ -37,7 +37,8 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
   const facing = enemies[0] ?? own.at(-1);
   const enemy = facing ? seatArmy(facing) : HIDDEN_ARMY;
   const code = enemy.factionCode;
-  const reason = own[0]?.reason ?? null;
+  // A winner's own record says nothing of how the other army went.
+  const reason = own[0]?.reason ?? (enemies.length === 1 ? enemies[0]!.reason : null);
   const rating = isHotseat ? null : ratingMove(own[0]);
   return (
     <Link

@@ -60,7 +60,11 @@ export function useReviewKeys({
 }
 
 /** Whether a dialog, a menu or the like is open over the page. */
-export const layerOpen = () => isLayerOpen(document.querySelectorAll(LAYER_SELECTOR));
+export const layerOpen = () =>
+  isLayerOpen(
+    // A closed dropdown keeps its list in the page, unseen.
+    [...document.querySelectorAll(LAYER_SELECTOR)].filter((layer) => layer.checkVisibility()),
+  );
 
 /**
  * Escape leaves a review ({@link isReviewEscape}), as the bottom layer of the

@@ -68,7 +68,7 @@ import { teamFromId } from "#/matches/teams.ts";
 import { describeTurnResidue } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
+import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import {
   IconBack,
@@ -319,7 +319,6 @@ export function PlannerBoard({
       />
     ) : white === "nextUnit" || white === "nextBase" ? (
       <GoKey
-        count={white === "nextUnit" && isPhone && !isSelecting ? idle.length : undefined}
         hint="E"
         key="go"
         label={white === "nextUnit" ? "Next unit" : "Next base"}
@@ -351,7 +350,7 @@ export function PlannerBoard({
 
   /** What only a plan has: its luck, the unit in hand as it might be, and the missiles. */
   const tools = (
-    <VStack gap={3} xstyle={[armyGround.ground(factionCode), styles.tools]}>
+    <VStack gap={3}>
       <Selector
         label="Attack luck"
         onChange={(value) => {
@@ -488,7 +487,13 @@ export function PlannerBoard({
       {isPhone ? null : (
         <>
           <TileWindow />
-          {roster ? tools : null}
+          {flanks.far ? (
+            <Stack
+              xstyle={[armyGround.ground(flanks.far.army.entry.displayFactionCode), styles.side]}
+            >
+              {tools}
+            </Stack>
+          ) : null}
         </>
       )}
     </ArmySide>
@@ -626,7 +631,7 @@ export function PlannerBoard({
   };
 
   return (
-    <>
+    <SheetArmy value={active ? factionCode : null}>
       <MatchFrame
         boardWidth={layout.mode === "box" ? (layout.box?.width ?? null) : null}
         dock={dock}
@@ -718,7 +723,7 @@ export function PlannerBoard({
       />
       <TileSheet isOpen={isTileSheetOpen} onOpenChange={setIsTileSheetOpen} />
       <KeysHelp board="play" />
-    </>
+    </SheetArmy>
   );
 }
 
@@ -749,7 +754,7 @@ const styles = stylex.create({
     flexGrow: 1,
     minInlineSize: 0,
   },
-  tools: {
+  side: {
     flexShrink: 1,
     minBlockSize: 0,
     marginBlockStart: "auto",

@@ -108,8 +108,7 @@ export interface LayerElement {
 /**
  * Whether something other than a tooltip's own layer stands open over the
  * page: a dialog, a sheet, a menu, or the desktop calculator's panel, each
- * of which takes Escape first. A menu or a listbox inside a shut popover, as
- * a closed dropdown draws one, counts as open: the match page has none.
+ * of which takes Escape first.
  */
 export function isLayerOpen(layers: Iterable<LayerElement>): boolean {
   return Array.from(layers).some(
