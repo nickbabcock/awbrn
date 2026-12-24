@@ -17,10 +17,10 @@ import type {
   UnitActionsMenu,
 } from "#/wasm/awbrn_wasm.js";
 
-/** What the store holds of one board, as it stands before the board says anything. */
 /** What an open build menu offers, at its site. */
 export type ProductionMenu = ProductionOptionsChanged & { site: ProductionSite };
 
+/** What the store holds of one board, as it stands before the board says anything. */
 interface BoardState {
   currentDay: number;
   playerRoster: PlayerRosterSnapshot | null;
