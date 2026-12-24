@@ -350,9 +350,8 @@ function LiveWords({ isYourTurn, live }: { isYourTurn: boolean; live: string }) 
 }
 
 /**
- * A live match's review keys at the foot of an army's side, in the color of
- * its ground. The scrubber joins them while the viewer reads. `children` are
- * the screen's own keys, which share the last row.
+ * A live match's review keys at the foot of an army's side, with the scrubber while the viewer
+ * reads. `children` are the screen's own keys, on the last row.
  */
 export function FlankReviewKeys({
   children,
@@ -455,6 +454,7 @@ function PhoneBar({
   children: ReactNode;
   keysXstyle?: stylex.StyleXStyles;
   review: ReviewModel;
+  /** What happened at this moment, when the game can say. */
   top?: ReactNode;
 }) {
   const scrub = useScrubDraft(review);
@@ -467,10 +467,12 @@ function PhoneBar({
       tabIndex={barRef ? -1 : undefined}
       {...stylex.props(styles.phoneBar)}
     >
-      {review.playback ? (
+      {top || review.playback ? (
         <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
-          {top}
-          <SpeedKey playback={review.playback} size="phone" />
+          <HStack as="span" xstyle={styles.said}>
+            {top}
+          </HStack>
+          {review.playback ? <SpeedKey playback={review.playback} size="phone" /> : null}
         </HStack>
       ) : null}
       <Scrubber review={review} scrub={scrub} size="phone" />
@@ -484,7 +486,7 @@ function PhoneBar({
 }
 
 /** Reviewing a live match on a phone, in place of the dock. */
-export function PhoneReviewBar({ review }: { review: ReviewModel }) {
+export function PhoneReviewBar({ review, said }: { review: ReviewModel; said?: ReactNode }) {
   const isYourTurn = review.exit?.isYourTurn ?? false;
   // The key that began the review goes as the bar comes, and takes the focus
   // with it: the bar takes it instead, so the next Tab is among its keys.
@@ -494,7 +496,7 @@ export function PhoneReviewBar({ review }: { review: ReviewModel }) {
     if (active === null || active === document.body) barRef.current?.focus(scriptFocusOptions());
   }, []);
   return (
-    <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review}>
+    <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review} top={said}>
       <Button
         label={isYourTurn ? "Your turn: back to live" : "Back to live"}
         onClick={review.exit?.onExit ?? review.onSeekLatest}
@@ -515,18 +517,10 @@ export function PhoneReplayBar({
 }: {
   extra?: ReactNode;
   review: ReviewModel;
-  /** What happened at this moment, when the game can say. */
   said?: ReactNode;
 }) {
   return (
-    <PhoneBar
-      review={review}
-      top={
-        <HStack as="span" xstyle={styles.said}>
-          {said}
-        </HStack>
-      }
-    >
+    <PhoneBar review={review} top={said}>
       {extra}
     </PhoneBar>
   );

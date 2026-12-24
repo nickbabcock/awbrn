@@ -5,12 +5,8 @@ export interface OpenedBoard {
 }
 
 /**
- * Whether the page opens the view for `board` at `scale`, having opened it
- * last for `opened`: once for each board, and again when the table comes to
- * suit another scale while the viewer still has the one it opened at
- * (`shown`), as when a small window is made larger. A scale the viewer chose
- * stays, the whole map included, and nor does a turn ending open it again.
- * The engine keeps where the viewer was looking.
+ * Whether the page opens the view for `board` at `scale`: once for each board, and again when
+ * another scale suits the table while the viewer still has the one it opened at (`shown`).
  */
 export function opensView(
   opened: OpenedBoard | null,

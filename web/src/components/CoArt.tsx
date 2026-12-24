@@ -2,9 +2,8 @@ import * as stylex from "@stylexjs/stylex";
 import { getCoFullArt } from "./co_full_art.ts";
 
 /**
- * A commander's full-body picture at a whole scale, placed by the head in the
- * nearest positioned box, which crops it: `x` across it, with the top of the
- * head `y` pixels down. Decorative: whoever draws it says the name.
+ * A commander's full-body picture at a whole scale, its head's top at `x`, `y` in the nearest
+ * positioned box, which crops it. Decorative: whoever draws it says the name.
  */
 export function CoArt({
   coKey,
@@ -32,6 +31,8 @@ export function CoArt({
       alt=""
       draggable={false}
       height={art.height * scale}
+      // Another commander's picture must not show this one's until it loads.
+      key={art.url}
       src={art.url}
       width={art.width * scale}
       {...stylex.props(

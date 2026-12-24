@@ -16,6 +16,7 @@ import {
   powerName,
   PowerStars,
   readyPowers,
+  teamName,
   type ArmyClock,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
@@ -41,18 +42,15 @@ export interface PowerArming {
 }
 
 /**
- * One army's side of the match screen, in its own colors from the top of the
- * window to the bottom: the commander, the clock, the funds and the power. The
- * side whose turn it is wears the full color at its head, and the bigger clock.
- *
- * `children` stand under the army, and `foot` holds the keys at the bottom,
- * which never move.
+ * One army's side of the match screen, the brighter for being on the move. `children` stand
+ * under the army, and `foot` holds the keys at the bottom, which never move.
  */
 export function ArmyFlank({
   children,
   foot,
   gain,
   head,
+  isCrowded = false,
   isLit,
   isTimed,
   onOpen,
@@ -67,6 +65,8 @@ export function ArmyFlank({
   /** The power charge an aimed attack gives this army. */
   gain?: ChargeGain;
   head: ReactNode;
+  /** Other armies are listed under this one: its commander gives them room. */
+  isCrowded?: boolean;
   /** Wears the full color at its head: the army on the move, unless said. */
   isLit?: boolean;
   /** A match with clocks. Without them the funds are the big figure. */
@@ -113,9 +113,11 @@ export function ArmyFlank({
         <button
           aria-hidden="true"
           onClick={onOpen}
+          // A press leaves the focus where it was, not on a key nobody can hear.
+          onMouseDown={(event) => event.preventDefault()}
           tabIndex={-1}
           type="button"
-          {...stylex.props(styles.stand)}
+          {...stylex.props(styles.stand, isCrowded && styles.standCrowded)}
         >
           <Stack
             as="span"
@@ -143,7 +145,15 @@ export function ArmyFlank({
         ) : null}
         <button
           aria-haspopup="dialog"
-          aria-label={`${army.name}${view.isViewer ? " (you)" : ""}, ${coName(entry)}${isOn && !say ? ", on the move" : ""}: open army details`}
+          aria-label={[
+            `${army.name}${view.isViewer ? " (you)" : ""}`,
+            coName(entry),
+            teamName(entry),
+            isOn && !say ? "on the move" : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+            .concat(": open army details")}
           onClick={onOpen}
           type="button"
           {...stylex.props(styles.who)}
@@ -261,9 +271,8 @@ function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
 }
 
 /**
- * The power: its stars, drawn with what an aimed attack is sure to add. One in
- * effect is its name on the army's color instead, and one the viewer may use
- * is a key that arms it, which says what it does before anything is spent.
+ * The power: its stars, with what an aimed attack is sure to add; its name while in effect; or
+ * a key that arms it, which says what it does before anything is spent.
  */
 function PowerBlock({
   entry,
@@ -412,6 +421,7 @@ export function otherLabel({ army, clock, fall }: ArmyView): string {
   return [
     army.name,
     coName(entry),
+    teamName(entry),
     entry.eliminated ? outMark(fall) : null,
     entry.eliminated ? null : (clock?.label ?? null),
     "open army details",
@@ -521,6 +531,15 @@ const styles = stylex.create({
     borderStyle: "none",
     backgroundColor: "transparent",
     cursor: "pointer",
+  },
+  standCrowded: {
+    blockSize: {
+      default: "132px",
+      [flankSize.wide]: "206px",
+      [flankSize.short]: "132px",
+      [flankSize.shorterNarrow]: "120px",
+      [flankSize.shorterRoomy]: "auto",
+    },
   },
   steps: {
     position: "absolute",

@@ -22,25 +22,6 @@ export function myMatchPhaseRank(phase: MatchPhase): number {
   return phaseRank[phase];
 }
 
-export function formatMyMatchPhaseLabel(phase: MatchPhase): string {
-  switch (phase) {
-    case "active":
-      return "Active";
-    case "starting":
-      return "Starting";
-    case "lobby":
-      return "Lobby";
-    case "pending":
-      return "Awaiting Confirmation";
-    case "draft":
-      return "Draft";
-    case "completed":
-      return "Complete";
-    case "cancelled":
-      return "Canceled";
-  }
-}
-
 /**
  * True when the match is waiting on the viewer rather than on anyone else.
  *
@@ -65,50 +46,6 @@ export function needsViewerAction(match: MyMatchSummary): boolean {
       );
     default:
       return false;
-  }
-}
-
-/**
- * Where a match stands for the viewer, in one or two words.
- *
- * Home, My games, and any other list that names a match read the word from
- * here, so the same match never says Confirm on one screen and Needs you on
- * the next.
- */
-export function viewerStatusLabel(match: MyMatchSummary): string {
-  const owed = needsViewerAction(match);
-  switch (match.phase) {
-    case "active":
-      return owed ? "Your turn" : "Their turn";
-    case "pending":
-      return owed ? "Confirm" : "Confirmed";
-    case "lobby":
-    case "draft":
-      return owed ? "Get ready" : "Lobby";
-    case "starting":
-      return "Starting";
-    case "completed":
-      return "Finished";
-    case "cancelled":
-      return "Canceled";
-  }
-}
-
-export function myMatchActionLabel(phase: MatchPhase): string {
-  switch (phase) {
-    case "active":
-      return "Open Match";
-    case "starting":
-      return "View Starting Match";
-    case "lobby":
-    case "draft":
-      return "Open Lobby";
-    case "pending":
-      return "Confirm Match";
-    case "completed":
-      return "View Match";
-    case "cancelled":
-      return "View Match";
   }
 }
 

@@ -253,18 +253,10 @@ const styles = stylex.create({
     gap: spacingVars["--spacing-2"],
     minInlineSize: 0,
   },
-  // The reply line has no art of its own: the target was named once, above it.
-  // This holds the art's place so the two labels line up, and takes its width
-  // from the sprite rather than from a constant, because a thumb reads the
-  // menu at twice the scale a cursor does.
+  // Holds the art's place on the reply line, so the two labels line up.
   exchangeIndent: {
     flex: "0 0 auto",
   },
-  // What happens, in the game's own voice and from the player's own seat. It
-  // recedes by opacity rather than by a second color, which is this system's
-  // rule for receding and is also what lets the key invert under the orange
-  // cursor without a value going illegible. The step stops at 0.8, where it
-  // still clears 4.5:1 on that orange, the harder of its two grounds.
   exchangeLabel: {
     flex: "0 0 auto",
     inlineSize: "44px",

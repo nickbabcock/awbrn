@@ -1257,9 +1257,7 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkSecondary,
     fontSize: awbrnVars.text13,
   },
-  // An order that destroys something reads in the error color, so it is not
-  // one more word in a list of words. Under the cursor it keeps the orange
-  // fill every other row wears, and the name inverts to stay legible on it.
+  // An order that destroys something reads in the error color, but under the cursor's fill.
   rowDestructive: {
     color: {
       default: colorVars["--color-error"],

@@ -1146,16 +1146,26 @@ impl BevyApp {
     /// the host numbered `ticket`, while it is being read.
     ///
     /// Only the newest is shown. A viewer holding a step key down asks faster
-    /// than the host answers, and every answer is a whole board.
+    /// than the host answers, and every answer is a whole board. `x` and `y`
+    /// are the tile the camera goes to, for a line picked in the log.
     #[wasm_bindgen]
-    pub fn review_show(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
+    pub fn review_show(
+        &mut self,
+        ticket: u32,
+        transition: JsValue,
+        x: Option<u8>,
+        y: Option<u8>,
+    ) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
         review_taken(ask_review(
             self.app.world_mut(),
             ticket,
-            ReviewStep::Show(Box::new(transition)),
+            ReviewStep::Show(
+                Box::new(transition),
+                x.zip(y).map(|(x, y)| awbrn_map::Pos::new(x, y)),
+            ),
         ))
     }
 

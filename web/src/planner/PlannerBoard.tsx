@@ -479,6 +479,7 @@ export function PlannerBoard({
       }
       isTimed={false}
       onOpen={openArmySheet}
+      isCrowded={flanks.others.length > 0}
       side="far"
       view={flanks.far}
       viewerTeam={viewerTeam}

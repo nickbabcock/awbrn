@@ -23,12 +23,8 @@ import { useHasBoardView, type TableLayout } from "#/matches/components/BoardCon
 /**
  * The ink table the board sits on, and the canvas box on it.
  *
- * The DOM sizes the box (`useTableLayout`): `min(table, map at the opening
- * scale)` per axis, in whole device pixels and on the device pixel grid, or
- * the whole table on a phone. The engine fills the box and centers the map in
- * it, and draws the board's frame around the map, under its sprites; the box
- * leaves room for the frame on every side (`tableLayout`). While the board has
- * the keyboard, the box wears a focus ring.
+ * The DOM sizes the box on the device pixel grid (`useTableLayout`), with room for the frame
+ * the engine draws around the map; the engine centers the map in it.
  *
  * `overlay` holds what is drawn over the board (an order menu, a calculator
  * panel); it never takes a press from a tile.

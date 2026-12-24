@@ -2,7 +2,6 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack } from "@astryxdesign/core/Stack";
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import { useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
@@ -21,19 +20,11 @@ const ABOVE_FOLD_TILES = 6;
 export function MatchesBrowsePage() {
   const browseQuery = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
   const session = useAppSession();
-  const [paginationError, setPaginationError] = useState<string | null>(null);
   const lobbies = browseQuery.data.pages.flatMap((page) => page.matches);
 
   async function handleLoadMore(): Promise<void> {
     if (browseQuery.isFetchingNextPage || !browseQuery.hasNextPage) return;
-    setPaginationError(null);
-    try {
-      await browseQuery.fetchNextPage();
-    } catch (nextError) {
-      setPaginationError(
-        nextError instanceof Error ? nextError.message : "More lobbies failed to load",
-      );
-    }
+    await browseQuery.fetchNextPage();
   }
 
   return (
@@ -66,7 +57,7 @@ export function MatchesBrowsePage() {
         </section>
       )}
 
-      {paginationError ? (
+      {browseQuery.isFetchNextPageError ? (
         <ProblemBanner
           action={<Button clickAction={handleLoadMore} label="Retry" size="sm" />}
           title="More lobbies failed to load"

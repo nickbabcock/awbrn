@@ -107,10 +107,8 @@ function drawnSize(map: { width: number; height: number }, scale: number, line: 
 }
 
 /**
- * The scale a desktop board opens at: the largest that shows the map's whole
- * width and most of its height, from 2x to 4x. Past 3x the whole height must
- * show too. It rises in steps that draw each map pixel on a whole number of
- * device pixels, so the art keeps its hard edges.
+ * The scale a desktop board opens at: the largest, from 2x to 4x, that shows the map's width
+ * and most of its height, on whole device pixels.
  */
 export function openingScale(
   table: { width: number; height: number },

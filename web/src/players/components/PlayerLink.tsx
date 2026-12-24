@@ -10,11 +10,8 @@ import { rowLinkStyles } from "#/ui/rowLink.ts";
  * A player's name as the way to their profile. It reads as the name until
  * hovered, so a list of names stays a list rather than a column of links.
  *
- * `reach` sets what the link covers: a 44px target around the name, or only
- * its own `line` where names stand side by side (both lift the name above a
- * row's own stretched link), or the whole positioned row, which then wears the
- * focus ring (`rowLinkStyles.row`). A long name ellipsizes inside the link,
- * never on it, or the target is clipped.
+ * `reach` sets what the link covers: a 44px target around the name, only its own `line`, or
+ * the whole positioned row. A long name ellipsizes inside the link, or the target is clipped.
  */
 export function PlayerLink({
   children,

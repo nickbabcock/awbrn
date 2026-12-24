@@ -59,7 +59,8 @@ const styles = stylex.create({
     display: { default: "grid", [flankSize.side]: "none" },
     gridTemplateColumns: "repeat(auto-fill, minmax(36px, 1fr))",
     gap: "2px",
-    minBlockSize: 0,
+    // One row of cells, whatever else wants the height.
+    minBlockSize: { default: "42px", [pageLayout.coarseMedia]: "44px" },
     marginBlock: "auto 0",
     marginInline: "-4px",
     padding: 0,

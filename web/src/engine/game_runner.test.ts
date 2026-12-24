@@ -468,7 +468,7 @@ describe("GameRunner board requests", () => {
     const board = runner.loadLiveMatch(page, map, [], {}, 3);
     void runner.applyLiveTransition(page, 4, move(4));
     void runner.enterBoardReview(page, board.ticket);
-    void runner.applyReviewState(page, board.ticket, move(2));
+    void runner.applyReviewState(page, board.ticket, move(2), null);
     void runner.zoomStep(1);
     void runner.exitBoardReview(page, board.ticket);
     expect(calls()).toEqual([]);

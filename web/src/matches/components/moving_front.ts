@@ -14,10 +14,8 @@ const LAG = [0, 0, 1, 2, 2, 3, 3, 2, 1, 1, 0, 0, 1, 1, 2, 3, 3, 2, 2, 1];
 export const FRONT_LAG = Math.max(...LAG);
 
 /**
- * The ground behind a front as a `clip-path`. The front's point stands `front`
- * tiles in from the army's own edge, and holds all behind it, or a band
- * `depth` tiles deep. Every shape of one area has the same corners, so one
- * steps into another a whole tile at a time.
+ * The ground behind a front as a `clip-path`, or a band `depth` tiles deep. Every shape of
+ * one area has the same corners, so one steps into another.
  */
 export function frontGround(
   { width, height, tile }: FrontArea,

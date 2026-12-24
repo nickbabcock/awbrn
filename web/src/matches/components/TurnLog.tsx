@@ -29,11 +29,8 @@ import {
 } from "./turn_log.ts";
 
 /**
- * The turn being read, one line for each action (sprite and verb), the moment
- * being read lifted and the ones after it dimmed.
- * Live, it is the last turn: on your own turn, every one since yours. Every line
- * is a review target. The turn is named only where it is not that of the army
- * whose side the log stands on.
+ * The turn being read, one line for each action, every one a review target. Live, it is the
+ * last turn: on your own turn, every one since yours.
  */
 export function TurnLog({
   armies,
@@ -67,7 +64,10 @@ export function TurnLog({
   const title = army ? `${callName(army, armies)}'s ${turn}` : `Day ${first.day}`;
 
   return (
-    <section aria-label={title} {...stylex.props(styles.log)}>
+    <section
+      aria-label={title}
+      {...stylex.props(styles.log, styles.logRoom(Math.min(logRuns(lines).length, 3)))}
+    >
       {army && !isHeaded(armies, lines) && army.entry.playerId !== sideSlot ? (
         <h2 {...stylex.props(styles.title)}>
           <ArmyName armies={armies} army={army} />
@@ -277,7 +277,9 @@ function LogList({
             }
             onSeek={seek}
             unit={isOneKind ? unit : null}
-            verb={!isRun ? verb : `${verb} ${now < 0 ? "" : `${now + 1}/`}${run.length}`}
+            verb={
+              !isRun ? verb : `${verb} ${now < 0 ? `×${run.length}` : `${now + 1}/${run.length}`}`
+            }
           />
         );
         if (!hasHeads || runs[at - 1]?.[0]!.actingSlot === line.actingSlot) return row;
@@ -412,9 +414,15 @@ const styles = stylex.create({
     flexDirection: "column",
     flexShrink: 1,
     gap: "3px",
-    minBlockSize: 0,
     marginBlockStart: "auto",
   },
+  // About three rows stay in sight, or as many as there are.
+  logRoom: (rows: number) => ({
+    minBlockSize: {
+      default: `${rows * 26}px`,
+      [pageLayout.coarseMedia]: `${rows * 44}px`,
+    },
+  }),
   title: {
     display: "flex",
     alignItems: "center",

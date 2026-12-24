@@ -19,10 +19,8 @@ const KEYED = [
 ].join(", ");
 
 /**
- * Whether a key pressed off the board is the board's. With nothing focused
- * (`isPage`), as when a match has just opened, every key a board answers is.
- * From a key or a link, only those it has no use for: the next unit, the one
- * before, and the end of the turn.
+ * Whether a key pressed off the board is the board's: any with nothing focused (`isPage`),
+ * and from a key or a link only those it has no use for.
  */
 export function isBoardPress(
   press: Pick<

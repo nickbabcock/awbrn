@@ -425,7 +425,12 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
       <SpritePicker
         label={`${role} commander`}
         onChange={(value) =>
-          onSideChange({ ...side, commander: value as CalculatorSide["commander"] })
+          onSideChange({
+            ...side,
+            commander: value as CalculatorSide["commander"],
+            // The next commander may have no power at this level.
+            power: undefined,
+          })
         }
         options={kit.commanders}
         shape="commander"

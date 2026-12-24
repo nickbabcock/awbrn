@@ -8,9 +8,8 @@ import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 /**
- * A CO power, chosen first and used by a second press. P chooses it, and the
- * key that uses it takes the keyboard, so Enter uses it; P again, or Escape,
- * lets it go.
+ * A CO power, chosen first and used by a second press. P chooses it and moves the keyboard to
+ * the key that uses it; P again, or Escape, lets it go.
  */
 export function useArmedPower({
   entry,

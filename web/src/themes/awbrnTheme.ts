@@ -143,31 +143,11 @@ const factionPalette = {
   uw: factionColors("#d47700"),
 } as const;
 
-const factionCardVariants = Object.fromEntries(
-  Object.entries(factionPalette).map(([code, colors]) => [
-    `variant:faction-${code}`,
-    {
-      backgroundColor: colors.wash,
-    },
-  ]),
-);
-
 /** The army colors as custom properties, addressable by code at runtime. */
 const factionTokens = Object.fromEntries(
   Object.entries(factionPalette).flatMap(([code, colors]) =>
     Object.entries(colors).map(([role, value]) => [`--color-faction-${code}-${role}`, value]),
   ),
-);
-
-const factionTokenVariants = Object.fromEntries(
-  Object.entries(factionPalette).map(([code, colors]) => [
-    `color:faction-${code}`,
-    {
-      backgroundColor: colors.soft,
-      borderColor: "transparent",
-      color: colors.text,
-    },
-  ]),
 );
 
 /** Custom properties Astryx has no name for; StyleX reads them through `awbrnVars`. */
@@ -511,28 +491,6 @@ export const awbrnTheme = defineTheme({
         borderColor: "transparent",
         boxShadow: "none",
       },
-      "variant:ink": {
-        backgroundColor: ink[900],
-      },
-      ...factionCardVariants,
-    },
-    "selectable-card": {
-      base: {
-        ...stepped,
-        backgroundColor: "transparent",
-        borderColor: "var(--color-rule-strong)",
-        borderStyle: "solid",
-        borderWidth: "2px",
-        borderRadius: "var(--radius-element)",
-        boxShadow: "none",
-      },
-      "selected:true": {
-        backgroundColor: ink[700],
-        borderColor: WHITE,
-      },
-    },
-    "clickable-card": {
-      base: { ...stepped, ...sheet },
     },
     section: {
       "variant:section": sheet,
@@ -622,9 +580,6 @@ export const awbrnTheme = defineTheme({
     },
     text: {
       "color:danger": { color: status.danger },
-      "color:tertiary": { color: text.tertiary },
-      "color:on-ink": { color: ink[100] },
-      "color:on-ink-secondary": { color: text.secondary },
       "type:supporting": {
         color: "var(--color-text-secondary)",
         letterSpacing: "normal",
@@ -639,16 +594,6 @@ export const awbrnTheme = defineTheme({
         fontVariantNumeric: "tabular-nums",
       },
     },
-    code: {
-      base: {
-        backgroundColor: "var(--color-paper-well)",
-        borderStyle: "none",
-        borderRadius: "var(--radius-inner)",
-        fontFamily: "var(--font-family-code)",
-        fontStretch: "87.5%",
-        fontSize: "var(--text-13-5-size)",
-      },
-    },
     link: {
       base: {
         textUnderlineOffset: "3px",
@@ -657,20 +602,11 @@ export const awbrnTheme = defineTheme({
     },
 
     // -- Rows -------------------------------------------------------------------
-    "metadata-list": {
-      base: { borderTop: "1px solid var(--color-rule)" },
-    },
-    "metadata-list-item": {
-      base: { borderBottom: "1px solid var(--color-rule)" },
-    },
     list: {
       base: { ...sheet, backgroundColor: "var(--color-sheet)", overflow: "hidden" },
     },
     "list-item": {
       base: { borderBottom: "1px solid var(--color-rule)" },
-    },
-    "table-header-cell": {
-      base: smallHeading,
     },
 
     "toggle-button": {
@@ -713,27 +649,6 @@ export const awbrnTheme = defineTheme({
       "color:default": {
         backgroundColor: "var(--color-paper-well)",
         color: text.secondary,
-      },
-      ...factionTokenVariants,
-    },
-    "status-dot": {
-      base: { borderStyle: "none" },
-    },
-
-    // -- Pixel art: never round or smooth a sprite -----------------------------------
-    avatar: {
-      base: {
-        borderStyle: "none",
-        imageRendering: "pixelated",
-      },
-    },
-    thumbnail: {
-      base: {
-        backgroundColor: ink[900],
-        borderStyle: "none",
-        borderRadius: "var(--radius-element)",
-        boxShadow: `inset 0 0 0 1px ${ink[700]}`,
-        imageRendering: "pixelated",
       },
     },
 

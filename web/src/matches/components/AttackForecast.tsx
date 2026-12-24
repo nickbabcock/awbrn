@@ -37,9 +37,8 @@ interface TargetsProps {
 }
 
 /**
- * The targets in reach on a phone, over the board's foot above the dock's
- * keys: a card each, and under the one aimed at what becomes of it. The board
- * keeps its size, and is told how much of its foot they cover.
+ * The targets in reach on a phone, a card each over the board's foot. The board is told how
+ * much of its foot they cover.
  */
 export function PhoneTargets({
   onCover,
@@ -166,9 +165,8 @@ function Exchange({ forecast, isAimed = false }: { forecast: AttackForecast; isA
 }
 
 /**
- * The forecasts on the board itself: a line at each target in reach, and at
- * the one aimed at a plate with its HP after the strike. They follow their
- * tiles as the board moves, and take no press.
+ * The forecasts on the board itself, following their tiles: a line at each target in reach, a
+ * plate at the one aimed at. They take no press.
  */
 export function BoardForecast({
   entry,

@@ -64,7 +64,7 @@ export function BuildMenu({
       anchorClearance={anchorClearance}
       anchorTile={anchorTile}
       isOpen={isOpen}
-      label={`Build at ${facilityLabel(site)}${funds === null ? "" : `, ${funds.toLocaleString()} to spend`}`}
+      label={`Build at ${facilityLabel(site)}${funds === null ? "" : `, ${funds.toLocaleString("en-US")} to spend`}`}
       onDismiss={onDismiss}
       onRestoreFocus={onRestoreFocus}
       presentation={presentation}
@@ -192,7 +192,7 @@ function FundsLine({ funds }: { funds: number | null }) {
       <span aria-hidden="true" style={coinStyle ?? undefined} {...stylex.props(styles.coin)} />
       <Text type="label" xstyle={styles.funds}>
         <VisuallyHidden>Funds</VisuallyHidden>
-        {funds === null ? "--" : funds.toLocaleString()}
+        {funds === null ? "--" : funds.toLocaleString("en-US")}
       </Text>
     </HStack>
   );
@@ -202,8 +202,7 @@ function FundsLine({ funds }: { funds: number | null }) {
  * One order: the unit as the army will build it, its name, and its price.
  *
  * The sprite is the army's own, so the list reads as this player's roster
- * rather than as a catalog, and the row under the cursor wears the game's
- * orange selection the way a chosen menu key does everywhere else.
+ * rather than as a catalog.
  */
 function BuildRow({
   factionCode,
@@ -232,7 +231,7 @@ function BuildRow({
       aria-label={
         isAffordable
           ? undefined
-          : `${option.name}, ${option.cost.toLocaleString()}, more than your funds`
+          : `${option.name}, ${option.cost.toLocaleString("en-US")}, more than your funds`
       }
       onClick={() => onBuild(option.unit)}
       // The cursor follows the pointer rather than doubling it: entering a row
@@ -284,7 +283,7 @@ function LockedBuildRow({
     <Tooltip content={LAB_RULE} focusTrigger="always" placement="end" touchTrigger="tap">
       <button
         aria-disabled="true"
-        aria-label={`${option.name}, ${option.cost.toLocaleString()}`}
+        aria-label={`${option.name}, ${option.cost.toLocaleString("en-US")}`}
         onPointerMove={followPointerCursor}
         type="button"
         {...stylex.props(

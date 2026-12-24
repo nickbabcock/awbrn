@@ -107,7 +107,12 @@ export interface SessionEngine {
     index: number,
     transition: ObservedTransition,
   ): Promise<void>;
-  applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void>;
+  applyReviewState(
+    board: MatchBoardKey,
+    ticket: number,
+    transition: unknown,
+    at: { x: number; y: number } | null,
+  ): Promise<void>;
   enterBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
   exitBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
   landBoardReview(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void>;
@@ -646,7 +651,7 @@ export class MatchSession {
       // could not be taken.
       case "showMoment":
         void engine
-          .applyReviewState(board, effect.ticket, effect.transition)
+          .applyReviewState(board, effect.ticket, effect.transition, effect.at)
           .catch((error: unknown) => {
             console.error("Error showing a reviewed position:", error);
             this.dispatch({ type: "readingFailed" });

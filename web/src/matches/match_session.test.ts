@@ -1203,7 +1203,7 @@ describe("an answer to a reading", () => {
     // Measured against the moment the step left.
     expect(state.seen.get(1)?.isMeasured).toBe(true);
     expect(effects).toEqual([
-      { type: "showMoment", ticket: 1, transition },
+      { type: "showMoment", ticket: 1, transition, at: null },
       { type: "settleSeek", seek: 1 },
     ]);
   });
@@ -1223,7 +1223,12 @@ describe("an answer to a reading", () => {
       answer(index, { kind: "step", transition: { post: board(index), events: POWER } }, lands);
     const jumpTo = (index: number) => answer(index, { kind: "jump", observation: board(index) });
 
-    let state = reading(seated(4), 3);
+    // A jump goes to where its action took place; the camera follows a step itself.
+    const tile = { x: 4, y: 2 };
+    let state: MatchSessionState = {
+      ...reading(seated(4), 3),
+      told: new Map([[1, { kind: "waited", unit: null, tile }]]),
+    };
     const shown: [string, SessionEvent, number, ObservedEvent[]][] = [
       ["a jump back", jumpTo(1), 1, []],
       ["a step forward", stepTo(2), 2, POWER],
@@ -1237,6 +1242,7 @@ describe("an answer to a reading", () => {
         type: "showMoment",
         ticket: 1,
         transition: { post: board(index), events },
+        at: index === 1 ? tile : null,
       });
       state = next.state;
     }
@@ -1255,7 +1261,10 @@ describe("an answer to a reading", () => {
   });
 
   it("shows a scrubbed moment as a position", () => {
-    const read = reading(seated(3), 2);
+    const read = {
+      ...reading(seated(3), 2),
+      told: new Map([[1, { kind: "waited", unit: null, tile: { x: 4, y: 2 } } as const]]),
+    };
     const { state, effects } = after(
       [
         {
@@ -1274,6 +1283,7 @@ describe("an answer to a reading", () => {
       type: "showMoment",
       ticket: 1,
       transition: { post: board(2), events: [] },
+      at: null,
     });
   });
 

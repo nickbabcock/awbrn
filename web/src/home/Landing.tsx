@@ -84,7 +84,8 @@ export function Landing() {
           army={{ coKey: "sonja", factionCode: "yc" }}
           label="Plan a turn"
           map={pictured(3)}
-          name="Try it first"
+          name="Your AWBW turn"
+          note="From a game link or planner file"
           to="/planner"
         />
       </section>

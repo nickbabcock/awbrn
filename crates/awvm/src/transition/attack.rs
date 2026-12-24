@@ -372,18 +372,25 @@ pub(crate) fn apply_strike_funds(
 /// The power charge a strike is worth to the side that dealt it and to the
 /// side that took it, before either meter's maximum.
 fn strike_power_charge(
-    state: &State,
-    target_owner: PlayerIdx,
-    target_kind: UnitKindId,
+    unit_value: u64,
     from_hp: u8,
     to_hp: u8,
 ) -> Result<(u64, u64), ExecuteError> {
     let visual_damage = u64::from(from_hp.div_ceil(10).saturating_sub(to_hp.div_ceil(10)));
-    let base_value = ruleset::profile(target_kind).cost;
-    let value = commander::effective_build_cost(state, Some(target_owner), base_value)
-        .and_then(|value| value.checked_mul(visual_damage))
-        .ok_or_else(|| ExecuteError::InvalidState("power charge unit value overflow".into()))?;
+    let value = unit_value
+        .checked_mul(visual_damage)
+        .ok_or_else(|| ExecuteError::InvalidState("power charge overflow".into()))?;
     Ok((value / 20, value / 10))
+}
+
+/// What a unit costs its owner now, which is what damage to it charges by.
+fn charged_unit_value(
+    state: &State,
+    owner: PlayerIdx,
+    kind: UnitKindId,
+) -> Result<u64, ExecuteError> {
+    commander::effective_build_cost(state, Some(owner), ruleset::profile(kind).cost)
+        .ok_or_else(|| ExecuteError::InvalidState("power charge unit value overflow".into()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,8 +405,8 @@ pub(crate) fn apply_strike_power_charge(
     to_hp: u8,
     reason: KnownReason,
 ) -> Result<(), ExecuteError> {
-    let (dealt_gain, received_gain) =
-        strike_power_charge(state, target_owner, target_kind, from_hp, to_hp)?;
+    let unit_value = charged_unit_value(state, target_owner, target_kind)?;
+    let (dealt_gain, received_gain) = strike_power_charge(unit_value, from_hp, to_hp)?;
     for (player_index, gain) in [(striker, dealt_gain), (target_owner, received_gain)] {
         if gain == 0 {
             continue;
@@ -1299,15 +1306,12 @@ pub(crate) fn forecast_unit_attack(
     })
 }
 
-/// The power charge an exchange gives both sides, over every health the target
-/// may have and every roll.
-///
-/// Charge is counted in the bars a health is drawn in, so it does not follow
-/// the ends of a [`Forecast`]: a strike that takes less can still cross a bar
-/// one that takes more does not. Every health and every first roll is scored,
-/// and the reply to it at both ends of its luck.
+/// The power charge an exchange gives both sides, over every health and roll.
+/// Charge counts bars, so it does not follow the ends of a [`Forecast`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_power_charge(
     state: &State,
+    view: &AwbwView<'_>,
     holdings: &Holdings<'_>,
     player: &PlayerId,
     attacker_index: usize,
@@ -1319,8 +1323,7 @@ pub(crate) fn forecast_power_charge(
         .find_player(player)
         .map(|candidate| &candidate.team)
         .ok_or_else(|| ExecuteError::InvalidState("active player is absent".into()))?;
-    let view = AwbwView::new(state, actor_team);
-    let disclosed = disclose_unit_target(state, actor_team, &view, target_id)?;
+    let disclosed = disclose_unit_target(state, actor_team, view, target_id)?;
     let scored = Engagement::open(state, holdings, attacker_index, origin, disclosed)?.scored()?;
     let engagement = &scored.engagement;
     let (attacker, defender) = (engagement.attacker.unit, engagement.defender.unit);
@@ -1364,6 +1367,8 @@ pub(crate) fn forecast_power_charge(
             high: 0,
         })
     });
+    let attacker_value = charged_unit_value(state, attacker.owner, attacker.kind)?;
+    let defender_value = charged_unit_value(state, defender.owner, defender.kind)?;
     for hp in target_hp.low..=target_hp.high {
         for first in first.0..=first.1 {
             for second in [second.0, second.1] {
@@ -1374,15 +1379,9 @@ pub(crate) fn forecast_power_charge(
                     let left = struck(hp, attacker.hp, first);
                     (answered(left, second), left)
                 };
-                let (dealt, given) =
-                    strike_power_charge(state, defender.owner, defender.kind, hp, defender_left)?;
-                let (answered, taken) = strike_power_charge(
-                    state,
-                    attacker.owner,
-                    attacker.kind,
-                    attacker.hp,
-                    attacker_left,
-                )?;
+                let (dealt, given) = strike_power_charge(defender_value, hp, defender_left)?;
+                let (answered, taken) =
+                    strike_power_charge(attacker_value, attacker.hp, attacker_left)?;
                 for (span, gain) in spans.iter_mut().zip([dealt + taken, given + answered]) {
                     if let Some(span) = span {
                         span.low = span.low.min(gain);

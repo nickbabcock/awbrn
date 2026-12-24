@@ -10,9 +10,8 @@ export interface Flanks {
 }
 
 /**
- * Which armies stand beside the board. The near side is yours, or the first
- * army's for somebody watching, and does not change as the turn passes. The
- * far side is whoever is moving, or while you are, whoever moves next.
+ * Which armies stand beside the board: near, yours or the first army for somebody watching;
+ * far, whoever is moving, or moves next while you are.
  */
 export function pickFlanks(views: readonly ArmyView[], moverSlot: number | null): Flanks {
   const near = views.find((view) => view.isViewer) ?? views[0] ?? null;

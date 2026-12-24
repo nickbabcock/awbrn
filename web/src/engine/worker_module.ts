@@ -118,7 +118,11 @@ export interface GameInstance {
   rejectPendingCommand: () => Promise<void>;
   /** The steps of a reading of the board the page numbered `ticket`, in order. */
   reviewEnter: (ticket: number) => Promise<void>;
-  reviewShow: (ticket: number, transition: unknown) => Promise<void>;
+  reviewShow: (
+    ticket: number,
+    transition: unknown,
+    at: { x: number; y: number } | null,
+  ) => Promise<void>;
   /** The last step forward of a reading, played out, and then the board back to play. */
   reviewLand: (ticket: number, transition: unknown) => Promise<void>;
   reviewExit: (ticket: number) => Promise<void>;
@@ -489,8 +493,12 @@ export const createGame = async (
     applyLiveTransition: async (matchId: string, index: number, transition: ObservedTransition) => {
       app.apply_live_transition(matchId, index, transition);
     },
-    reviewShow: async (ticket: number, transition: unknown) => {
-      app.review_show(ticket, transition);
+    reviewShow: async (
+      ticket: number,
+      transition: unknown,
+      at: { x: number; y: number } | null,
+    ) => {
+      app.review_show(ticket, transition, at?.x, at?.y);
     },
     reviewLand: async (ticket: number, transition: unknown) => {
       app.review_land(ticket, transition);

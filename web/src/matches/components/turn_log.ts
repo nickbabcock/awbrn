@@ -154,9 +154,8 @@ export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLi
 }
 
 /**
- * The turn action `index` is part of, every action of it in order. Given
- * `skipSlot`, that seat's own actions are passed over for every turn since its
- * last one: on your turn, what the others did meanwhile is what you look up.
+ * The turn action `index` is part of, in order. Given `skipSlot`, every turn since that seat's
+ * last one, its own actions passed over.
  */
 export function turnLines(
   boundaries: readonly LogBoundary[],

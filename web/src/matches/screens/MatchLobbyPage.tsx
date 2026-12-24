@@ -584,13 +584,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                 )}
               </HStack>
             ) : null}
-            {seat ? (
-              <span>
-                {seat.slotIndex === 0
-                  ? "You move first"
-                  : `You move ${ordinal(seat.slotIndex + 1)}`}
-              </span>
-            ) : null}
+            {seat ? <span>You move {ordinal(seat.slotIndex + 1)}</span> : null}
             {seat && faction && !isSeatList ? (
               <HStack as="span" xstyle={styles.armyKey}>
                 <FactionCrest

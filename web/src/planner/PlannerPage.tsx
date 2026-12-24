@@ -363,9 +363,25 @@ export function PlannerPage() {
 
         <StandbyBoard runner={runner} />
         <Grid align="start" gap={4} xstyle={styles.layout}>
-          <Stack xstyle={styles.stage}>
-            <BothSides />
-          </Stack>
+          {planner ? (
+            <Grid aria-label="Army to plan" gap={2} role="group" xstyle={styles.armies}>
+              {planner.summary.players.map((player) => (
+                <ArmyRow
+                  isPlanned={firstPlayerId === String(player.playerId)}
+                  key={player.playerId}
+                  onChange={(change) => updateSeat(player.playerId, change)}
+                  onChangeCo={(coId) => changeCo(player.playerId, coId)}
+                  onPlan={() => setFirstPlayerId(String(player.playerId))}
+                  player={player}
+                  seat={seatFor(player.playerId)}
+                />
+              ))}
+            </Grid>
+          ) : (
+            <Stack xstyle={styles.stage}>
+              <BothSides />
+            </Stack>
+          )}
           <VStack as="section" aria-label="Planner setup" gap={4}>
             <Card padding={4}>
               <VStack gap={4}>
@@ -428,19 +444,6 @@ export function PlannerPage() {
                         }
                         value={mapId}
                       />
-                    </VStack>
-                    <VStack aria-label="Army to plan" gap={2} role="group">
-                      {planner.summary.players.map((player) => (
-                        <ArmyRow
-                          isPlanned={firstPlayerId === String(player.playerId)}
-                          key={player.playerId}
-                          onChange={(change) => updateSeat(player.playerId, change)}
-                          onChangeCo={(coId) => changeCo(player.playerId, coId)}
-                          onPlan={() => setFirstPlayerId(String(player.playerId))}
-                          player={player}
-                          seat={seatFor(player.playerId)}
-                        />
-                      ))}
                     </VStack>
                     {previewSelector}
                     <Button
@@ -626,6 +629,9 @@ const styles = stylex.create({
   stage: {
     position: "relative",
     aspectRatio: "3 / 2",
+  },
+  armies: {
+    gridTemplateColumns: "repeat(auto-fill, minmax(min(280px, 100%), 1fr))",
   },
   armyHead: {
     display: "flex",

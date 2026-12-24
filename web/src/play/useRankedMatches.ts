@@ -1,6 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { clockTickMs } from "#/matches/match_clock.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
+import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import { rankedOverviewQueryOptions } from "#/matchmaking/matchmaking.queries.ts";
 import { usePageNow } from "#/utils/usePageNow.ts";
 
@@ -23,7 +25,7 @@ const NO_FACTS: RankedMatchFacts = { confirmDeadlines: new Map(), rankedMaps: ne
  */
 export function useRankedMatches(isSignedIn: boolean): RankedMatchFacts {
   const { data: ranked } = useQuery({ ...rankedOverviewQueryOptions(), enabled: isSignedIn });
-  return useMemo(() => {
+  const facts = useMemo(() => {
     if (!ranked) return NO_FACTS;
     const confirmDeadlines = new Map<string, number>();
     const rankedMaps = new Map<string, string>();
@@ -36,6 +38,22 @@ export function useRankedMatches(isSignedIn: boolean): RankedMatchFacts {
     }
     return { confirmDeadlines, rankedMaps };
   }, [ranked]);
+
+  // A pairing whose window runs out owes nothing, so both are read again then.
+  const queryClient = useQueryClient();
+  const windowEnd = Math.min(...facts.confirmDeadlines.values());
+  useEffect(() => {
+    if (!Number.isFinite(windowEnd)) return;
+    const timer = setTimeout(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: rankedKeys.overview() });
+        void invalidateMatchLists(queryClient);
+      },
+      Math.max(0, windowEnd - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [queryClient, windowEnd]);
+  return facts;
 }
 
 /**

@@ -11,11 +11,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { PlayerRosterEntry, PreviewedAreaStrike, StruckUnit } from "#/wasm/awbrn_wasm.js";
 import { missileVars } from "./missileColors.stylex.ts";
 
-/**
- * The name of each Covering Fire missile, by its aim. The swatch copies the
- * badge on the board, so the colors are the board's missile colors and not
- * theme colors.
- */
+/** The name of each Covering Fire missile, by its aim, in the board's own badge colors. */
 const STRIKE_POLICIES = {
   "infantry-hp": { label: "Infantry missile", swatch: "infantry" },
   "unit-value": { label: "Funds missile", swatch: "funds" },

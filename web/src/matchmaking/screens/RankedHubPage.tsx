@@ -38,6 +38,7 @@ import {
   leadingOwedPairingId,
   OPEN_RANKED_POOLS,
   rankedPoolCopy,
+  unlistedMatchIds,
 } from "#/matchmaking/ranked_display.ts";
 import type { RankedPoolSnapshot } from "#/matchmaking/ranked_overview.server.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
@@ -166,14 +167,16 @@ function PoolFront({
   const saveCapacityRef = useRef(seekMutation.mutate);
   saveCapacityRef.current = seekMutation.mutate;
   const isSavingCapacity = seekMutation.isPending;
+  const isStopping = stopMutation.isPending;
   useEffect(() => {
-    if (saved === null || saved === capacity || isSavingCapacity) return;
+    // A save that lands after a stop would start the seek again.
+    if (saved === null || saved === capacity || isSavingCapacity || isStopping) return;
     const timer = setTimeout(
       () => saveCapacityRef.current({ maxActiveMatches: capacity }),
       CAPACITY_SAVE_DELAY_MS,
     );
     return () => clearTimeout(timer);
-  }, [capacity, saved, isSavingCapacity]);
+  }, [capacity, saved, isSavingCapacity, isStopping]);
 
   // The places the pool has yet to fill.
   const seeking = (saved ?? 0) - snapshot.inPlay.length - snapshot.pending.length;
@@ -282,15 +285,11 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
   const now = useListNow(rows.map((row) => row.deadlineAt));
   const leadingOwedId = leadingOwedPairingId(snapshot.pending);
 
-  // A window that runs out owes nothing, so the pool is read again at once
-  // rather than at its next poll.
-  const windowEnd = Math.min(...snapshot.pending.map((pairing) => Date.parse(pairing.deadlineAt)));
-  const isWindowOver = windowEnd <= now;
+  // The pool hears of a new pairing first; its tile comes from the player's list.
+  const unlisted = mine ? unlistedMatchIds(snapshot, mine.matches).join() : "";
   useEffect(() => {
-    if (!isWindowOver) return;
-    void queryClient.invalidateQueries({ queryKey: rankedKeys.overview() });
-    void invalidateMatchLists(queryClient);
-  }, [isWindowOver, queryClient]);
+    if (unlisted !== "") void invalidateMatchLists(queryClient);
+  }, [queryClient, unlisted]);
 
   if (rows.length === 0) return null;
   return (
@@ -505,7 +504,7 @@ const styles = stylex.create({
     textAlign: "end",
   },
   gamesCell: {
-    inlineSize: "72px",
+    inlineSize: "88px",
     textAlign: "end",
   },
   notPhoneCell: {

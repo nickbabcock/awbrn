@@ -32,7 +32,6 @@ export const awbrnVars = stylex.defineConsts({
   warn: "var(--color-warn)",
   danger: "var(--color-danger)",
   gold: "var(--color-power-gold)",
-  /** A `filter`. */
   /** A `backgroundImage`. */
   wellHairline: "var(--color-well-hairline)",
   easeStep: "var(--ease-step)",

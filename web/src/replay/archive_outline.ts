@@ -390,7 +390,6 @@ function findStringMarker(line: Uint8Array, from: number): number {
   return -1;
 }
 
-/** What an AWBW action says the army or the unit did, where the action alone says it. */
 /** The line of an AWBW action no case of {@link awbwSummary} reads more of. */
 function awbwPlainLine(
   action: string,

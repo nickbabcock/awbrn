@@ -11,9 +11,8 @@ import { IconMore } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /**
- * A phone's keys over the corners of the board: the way back with the day,
- * the menu, the tile under the finger, and the whole map. Held sideways, the
- * first two stand at the armies' heads.
+ * A phone's keys over the corners of the board. Held sideways, the way back and the menu
+ * stand at the armies' heads.
  */
 export function PhoneBoardKeys({
   back,

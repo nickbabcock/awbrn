@@ -2,10 +2,8 @@
 export const FRONT_TILE = 48;
 
 /**
- * An army's ground as a `clip-path`: each row reaches so many tiles into the
- * map from the army's own edge. `--spare` is the room a wide window adds
- * behind it. `inset` takes tiles off every row, which leaves the front rank
- * to the darker layer under it.
+ * An army's ground as a `clip-path`. `--spare` is the room a wide window adds behind it, and
+ * `inset` takes tiles off every row, for the darker rank under it.
  */
 export function frontShape(
   reach: readonly number[],

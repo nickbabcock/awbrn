@@ -359,13 +359,13 @@ export function ReplayScreen({
       foot={
         isPhone ? null : (
           <HStack gap={1.5}>
-            <WholeMapKey isWide runner={runner} />
             <InkIconKey
               icon={IconCalculator}
               isDisabled={isCalculatorOpen}
               label="Calculator"
               onPress={openCalculator}
             />
+            <WholeMapKey isWide runner={runner} />
           </HStack>
         )
       }
@@ -400,6 +400,7 @@ export function ReplayScreen({
       isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.far)}
+      isCrowded={flanks.others.length > 0}
       side="far"
       view={flanks.far}
       viewerTeam={viewerTeam}

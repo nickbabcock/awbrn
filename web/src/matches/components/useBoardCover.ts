@@ -57,9 +57,8 @@ export function useBoardCover(runner: GameRunner): (ordersTop: number | null) =>
 }
 
 /**
- * Tells `cover` where what stands over the board's foot begins, while it
- * stands and again whenever it or the window changes size. It is read once
- * more as it lands, its rise being a transform.
+ * Tells `cover` where what stands over the board's foot begins, on every resize and once more
+ * as it lands, its rise being a transform.
  */
 export function useCoverReport(
   ref: RefObject<HTMLElement | null>,

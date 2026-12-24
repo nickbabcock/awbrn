@@ -16,10 +16,8 @@ const UNIT_COST = 4;
 const ROUTE_COST = 1;
 
 /**
- * Where the forecasts of the targets in reach stand on the board, the aimed
- * target's plate first: against their own tile, where they cover the least of
- * the units, of the route and of each other. Only one whose target is off the
- * board has no place (null).
+ * Where the forecasts stand on the board, the aimed target's first, each where it covers the
+ * least. Null for a target off the board.
  */
 export function placeLabels(
   targets: readonly BoardTileBox[],

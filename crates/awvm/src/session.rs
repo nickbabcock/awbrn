@@ -1646,10 +1646,19 @@ impl<'a> Legal<'a> {
             .units
             .iter()
             .find(|unit| unit.location == Location::Board { position: target })?;
+        let player = state.try_player_id(subject.owner)?;
+        let other_view;
+        let view = if state.player(turn.seat()).team == state.player(subject.owner).team {
+            turn.maps().view()
+        } else {
+            other_view = crate::transition::attack_view(state, player).ok()?;
+            &other_view
+        };
         forecast_power_charge(
             state,
+            view,
             turn.maps().holdings(),
-            state.try_player_id(subject.owner)?,
+            player,
             index,
             from,
             defender.id,

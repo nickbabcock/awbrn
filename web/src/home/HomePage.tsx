@@ -32,7 +32,7 @@ import { matchKeyLabel, orderMatchRows, type MatchRowData } from "#/play/match_r
 import { openingCoId, FIRST_CO_ID } from "#/play/opening_co.ts";
 import { clockTerms } from "#/play/terms.ts";
 import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
-import { useTable } from "#/play/useTable.ts";
+import { HIDDEN_ARMY, useTable } from "#/play/useTable.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
@@ -122,7 +122,9 @@ function PlayerHome() {
 
 function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
   const { match } = row;
-  const table = useTable(match);
+  const table = useTable(match, { readsLobby: true });
+  // The far side of a lobby stands open until somebody takes it.
+  const isLobby = match.phase === "lobby" || match.phase === "draft";
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
   return (
     <FrontLine
@@ -143,7 +145,13 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
           />
         </HStack>
       }
-      far={table.far ? { ...table.far, under: <Others armies={table.others} /> } : undefined}
+      far={
+        table.far
+          ? { ...table.far, under: <Others armies={table.others} /> }
+          : isLobby
+            ? HIDDEN_ARMY
+            : undefined
+      }
       map={map ?? null}
       near={table.near}
       title={
@@ -197,7 +205,7 @@ function Under({ now, rows, side }: { now: number; rows: MatchRowData[]; side: R
       {tiles.slice(SIDE_AT)}
       {rows.length > shown.length ? (
         <RouterButton
-          label={`All ${rows.length + 1} games`}
+          label="All games"
           to="/my/matches"
           variant="secondary"
           xstyle={[quietKey.outline, styles.all]}
@@ -294,7 +302,7 @@ function Lobbies({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
             params={{ matchId: lobby.matchId }}
             to="/matches/$matchId"
             variant="secondary"
-            xstyle={quietKey.outline}
+            xstyle={[quietKey.outline, styles.lobbyKey]}
           />
         </HStack>
       ))}
@@ -435,6 +443,9 @@ const styles = stylex.create({
   lobbyWords: {
     flexGrow: 1,
     minInlineSize: 0,
+  },
+  lobbyKey: {
+    flexShrink: 0,
   },
   lobbyName: {
     overflow: "hidden",

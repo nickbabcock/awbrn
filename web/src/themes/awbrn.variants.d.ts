@@ -12,9 +12,6 @@ export {};
 declare module "@astryxdesign/core/Text" {
   interface TextColorMap {
     danger: true;
-    tertiary: true;
-    "on-ink": true;
-    "on-ink-secondary": true;
   }
 }
 
@@ -27,51 +24,5 @@ declare module "@astryxdesign/core/Badge" {
 declare module "@astryxdesign/core/Card" {
   interface CardVariantMap {
     well: true;
-    ink: true;
-    "faction-os": true;
-    "faction-bm": true;
-    "faction-ge": true;
-    "faction-yc": true;
-    "faction-bh": true;
-    "faction-rf": true;
-    "faction-gs": true;
-    "faction-bd": true;
-    "faction-ab": true;
-    "faction-js": true;
-    "faction-ci": true;
-    "faction-pc": true;
-    "faction-tg": true;
-    "faction-pl": true;
-    "faction-ar": true;
-    "faction-wn": true;
-    "faction-aa": true;
-    "faction-ne": true;
-    "faction-sc": true;
-    "faction-uw": true;
-  }
-}
-
-declare module "@astryxdesign/core/Token" {
-  interface TokenColorMap {
-    "faction-os": true;
-    "faction-bm": true;
-    "faction-ge": true;
-    "faction-yc": true;
-    "faction-bh": true;
-    "faction-rf": true;
-    "faction-gs": true;
-    "faction-bd": true;
-    "faction-ab": true;
-    "faction-js": true;
-    "faction-ci": true;
-    "faction-pc": true;
-    "faction-tg": true;
-    "faction-pl": true;
-    "faction-ar": true;
-    "faction-wn": true;
-    "faction-aa": true;
-    "faction-ne": true;
-    "faction-sc": true;
-    "faction-uw": true;
   }
 }

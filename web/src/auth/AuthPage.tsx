@@ -165,6 +165,7 @@ export function AuthPage({
         </>
       }
       far={{ coKey: "olaf", factionCode: "bm" }}
+      isTall={isRegister}
       map={duelMaps(data?.pages.flatMap((page) => page.maps) ?? [])[0] ?? null}
       near={{ coKey: "andy", factionCode: "os" }}
       title={action}
@@ -184,7 +185,7 @@ function describeFailure(
     return { isSignInFix: false, title: "Wrong email or password" };
   }
   if (/password.*short|too short/i.test(said)) {
-    return { isSignInFix: false, title: "That password is too short" };
+    return { isSignInFix: false, title: "Use 8 or more characters" };
   }
   if (error.status === 429 || /too many/i.test(said)) {
     return { isSignInFix: false, title: "Too many tries, wait a minute" };
@@ -230,9 +231,6 @@ const styles = stylex.create({
       default: "16px",
       [pageLayout.phoneMedia]: "12px",
     },
-    // On a phone the account segment (the form's only md control; a text
-    // input sets its own) takes 44px items, and the submit key (its only lg
-    // control) the 44px target rather than the dock's 52px.
     "--size-element-md": {
       default: null,
       [pageLayout.phoneMedia]: "52px",

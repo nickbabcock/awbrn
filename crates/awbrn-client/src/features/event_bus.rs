@@ -599,9 +599,10 @@ pub struct AttackPreviewChanged {
     pub route: Vec<Tile>,
 }
 
+#[cfg(test)]
 impl AttackPreviewChanged {
     /// The exchange aimed at.
-    pub fn aim(&self) -> Option<&AttackAim> {
+    pub(crate) fn aim(&self) -> Option<&AttackAim> {
         self.targets.get(self.aimed?)
     }
 }

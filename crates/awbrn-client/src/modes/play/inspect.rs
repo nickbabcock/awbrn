@@ -17,6 +17,7 @@ use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
 use awbrn_types::UnitExt;
+use awvm::ruleset::FireMode;
 use awvm::semantic::PlayerId;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -78,10 +79,7 @@ pub struct InspectionFields {
     pub readout: Option<InspectionReadout>,
     /// Whether the selection is already painting this unit's movement.
     ///
-    /// A commanded unit and a read unit are the same subject, so the movement
-    /// glass has to come from one renderer or the other and never from both.
-    /// The selection owns it whenever it holds the same unit, because that
-    /// field also decides where a tap may land.
+    /// The reach is drawn once, by the selection when it holds the same unit.
     pub movement_drawn_by_selection: bool,
 }
 
@@ -243,13 +241,8 @@ fn collect_fields(
     let mut stops: Vec<Pos> = Vec::new();
     if let Ok(field) = awvm::query::reachable(state, unit_id) {
         movement_points = u32::try_from(field.budget()).unwrap_or(u32::MAX);
-        // The glass covers everywhere the unit can get to, which is more than
-        // the tiles it can come to rest on: an ally in the way is something a
-        // unit walks through. Painting only the resting places cuts that
-        // ally's tile out of the field and draws it as a wall, which is what
-        // an impassable tile looks like and is the opposite of the truth. It
-        // is also the set the selection has always painted, and the two must
-        // agree — a unit cannot change shape when the seat changes.
+        // Everywhere the unit can get to, a tile it only walks through
+        // included, as the selection shows it.
         for (position, _) in field.reach() {
             if position != origin {
                 into.movement.insert(position);
@@ -278,7 +271,22 @@ fn collect_fields(
         return;
     };
     let kind = unit.0;
-    let (minimum, maximum) = (kind.attack_range_min(), kind.attack_range_max());
+    let (minimum, mut maximum) = (kind.attack_range_min(), kind.attack_range_max());
+    // A commander, or its power, may carry an indirect's shot further.
+    if minimum > 1
+        && let Some(unit) = state.units.get(unit_id)
+    {
+        let domain = awvm::ruleset::profile(unit.kind).domain;
+        maximum = awvm::commander::effective_attack_range(
+            state,
+            unit,
+            maximum.into(),
+            domain,
+            FireMode::Indirect,
+        )
+        .try_into()
+        .unwrap_or(u32::MAX);
+    }
     let range = (maximum > 0).then_some((minimum, maximum));
 
     if let Some((minimum, maximum)) = range {
@@ -1215,8 +1223,61 @@ mod tests {
         assert!(!fields.movement.contains(&Pos::new(5, 1)));
     }
 
+    /// A commander's longer range is in the band drawn and in the readout, as
+    /// it is in the targets offered.
+    #[test]
+    fn an_indirects_band_reaches_every_target_its_commander_gives_it() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 1);
+        let origin = Pos::new(0, 0);
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        for x in 1..8 {
+            spawn_unit(
+                &mut app,
+                Pos::new(x, 0),
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::BlueMoon,
+                true,
+                None,
+            );
+        }
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        click_tile(&mut app, origin);
+        let observations = app
+            .world()
+            .resource::<awbrn_bevy::replay::RecipientObservations>()
+            .all()
+            .iter()
+            .map(|seen| {
+                let mut seen = serde_json::to_value(seen).unwrap();
+                seen["players"][0]["commanders"][0]["id"] = "grit".into();
+                serde_json::from_value(seen).unwrap()
+            })
+            .collect();
+        app.world_mut()
+            .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+            .set(observations);
+        app.update();
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.readout.expect("numbers").range, Some((2, 4)));
+        let targets = &app.world().resource::<AttackTargets>().approaches;
+        assert_eq!(targets.len(), 3);
+        assert!(targets.keys().all(|target| fields.fire.contains(target)));
+    }
+
     /// Commanding a unit is a way of reading it, so the two subjects agree and
-    /// the movement glass is drawn once.
+    /// the reach is drawn once.
     #[test]
     fn selecting_a_unit_reads_it_and_keeps_one_movement_field() {
         let mut app = play_test_app();

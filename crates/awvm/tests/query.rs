@@ -1365,8 +1365,7 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                         let (mut least, mut most) = (u8::MAX, 0);
                         let (mut least_back, mut most_back) = (u8::MAX, 0);
                         let mut bars_left = (u8::MAX, 0);
-                        // Whether any roll spares, and any destroys, a target
-                        // with the most health it may have.
+                        // The least and the most each side is charged.
                         let mut charged = [(u64::MAX, 0); 2];
                         for hp in healths.clone() {
                             assert_eq!(shown(hp), (forecast.clone(), charge), "{case}: at {hp} HP");

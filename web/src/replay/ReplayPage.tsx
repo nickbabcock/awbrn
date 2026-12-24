@@ -209,12 +209,12 @@ export function ReplayPage() {
 
   const views = useMemo<ArmyView[]>(
     () =>
-      (playerRoster?.players ?? []).map((player) => ({
+      (playerRoster?.players ?? []).map((player, place) => ({
         army: {
           entry: player,
           hasLiveStats: true,
           isActive: !player.eliminated && playerRoster?.activePlayerId === player.playerId,
-          name: playerNames[player.userId] ?? `Player ${player.turnOrder + 1}`,
+          name: playerNames[player.userId] ?? `Player ${place + 1}`,
           // An AWBW player, with no profile here.
           userId: null,
         },

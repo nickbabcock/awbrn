@@ -672,13 +672,9 @@ pub(super) fn handle_tap(
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
-            // No single press fires. A hover aims by passing, not by choosing,
-            // so a mouse's press on a target holds the aim on it, and a second
-            // press on the same target fires. A finger has no hover to ask
-            // with, so its first tap aims, raising the crosshair and the
-            // forecast, and the second fires. The keyboard's cursor only moves
-            // where it is sent, so its confirm on a target it has aimed at
-            // fires. Every way the player has seen the exchange and chosen it.
+            // No single press fires: the first holds the aim on a target, and a
+            // second on the same target fires. The keyboard's cursor aims as it
+            // moves, so its one confirm fires.
             let was_aimed = selection.proposed_path.attack_intent == Some(tapped);
             let orders_open_on_it = *selection.phase == PlayUiPhase::DestinationSelected
                 && selection

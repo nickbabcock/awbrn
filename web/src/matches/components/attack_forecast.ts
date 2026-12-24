@@ -49,9 +49,8 @@ export function takeFigure({ counter, healthHidden }: AttackForecast): string | 
 }
 
 /**
- * Whether the target is destroyed, claiming only what holds at every health
- * and roll the player cannot see. Null where it survives, as its HP shows, and
- * where its health is hidden.
+ * Whether the target is destroyed, claiming only what holds at every health and roll the
+ * player cannot see. Null where it survives or its health is hidden.
  */
 export function outcomeWords(forecast: AttackForecast): string | null {
   if (forecast.destroys) return "Destroyed";
@@ -66,9 +65,8 @@ export function replyWords(forecast: AttackForecast, attacker: string): string |
 }
 
 /**
- * The target's ten HP after the strike: the ones sure to be left, the ones
- * that might be, and the rest. Null where its health is hidden, where it is a
- * tile, which has none to show, and where it is sure to be destroyed.
+ * The target's ten HP after the strike: sure to be left, possibly left, and gone. Null where
+ * there is none to show, or it is sure to be destroyed.
  */
 export function healthBoxes({
   destroys,

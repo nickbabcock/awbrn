@@ -16,10 +16,10 @@ import {
   type FrontSide,
 } from "#/matches/components/moving_front.ts";
 import { TeamTag } from "#/matches/components/Teams.tsx";
-import type { MatchArmy } from "#/matches/match_armies.ts";
+import { callNameOf, type MatchArmy } from "#/matches/match_armies.ts";
 import { matchVerdict } from "#/matches/match_headline.ts";
+import { formatSeatResultReason } from "#/matches/match_history.ts";
 import type { MatchResults, SeatResult } from "#/matches/match_protocol.ts";
-import { seatStatus } from "#/matches/match_results.ts";
 import { teamFromId } from "#/matches/teams.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { useRatingChange } from "#/players/rating_changes.ts";
@@ -86,7 +86,7 @@ export function MatchOverDialog({
 
   const armyOf = (slot: number) =>
     armies.find((candidate) => candidate.entry.playerId === slot) ?? null;
-  const nameOf = (slot: number) => armyOf(slot)?.name ?? `Seat ${slot + 1}`;
+  const nameOf = (slot: number) => callNameOf(armies, slot) ?? `Seat ${slot + 1}`;
   const seats = [...results.seats].sort((left, right) => left.placement - right.placement);
   const viewerSeat = seats.find((seat) => seat.slotIndex === viewerSlotIndex) ?? null;
   const verdict = matchVerdict(seats, viewerSlotIndex, nameOf);
@@ -254,31 +254,9 @@ function finishOnPress(running: Animation[]) {
   last.oncancel = () => pressed.abort();
 }
 
-/** Why this seat ended where it did, in the words the match record uses. */
-function reasonLabel(seat: SeatResult | undefined): string {
-  switch (seat?.reason) {
-    case undefined:
-    case null:
-      return "";
-    case "resignation":
-      return "Resigned";
-    case "timeout":
-      return "Clock ran out";
-    case "rout":
-      return "Routed";
-    case "hq-capture":
-      return "HQ captured";
-    case "lab-capture":
-      return "Lab captured";
-    case "capture-limit":
-      return "Capture limit";
-    case "day-limit":
-      return "Day limit";
-    case "agreement":
-      return "Agreed";
-    default:
-      return seatStatus(seat?.reason ?? null);
-  }
+/** Why this seat ended where it did, or nothing where the match does not say. */
+function reasonLabel(seat: SeatResult | null): string {
+  return seat?.reason ? formatSeatResultReason(seat.outcome, seat.reason) : "";
 }
 
 function formatDelta(delta: number): string {

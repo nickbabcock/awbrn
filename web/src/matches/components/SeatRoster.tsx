@@ -121,7 +121,7 @@ export function SeatRoster({
                     icon={<Icon icon={IconArrowUp} />}
                     isDisabled={slotIndex === 0}
                     isIconOnly
-                    label={`Move to seat ${slotIndex}`}
+                    label="Move earlier"
                     onClick={() => moveHost(slotIndex - 1)}
                     size="sm"
                     tooltip="Move earlier"
@@ -131,7 +131,7 @@ export function SeatRoster({
                     icon={<Icon icon={IconArrowDown} />}
                     isDisabled={slotIndex === factionIds.length - 1}
                     isIconOnly
-                    label={`Move to seat ${slotIndex + 2}`}
+                    label="Move later"
                     onClick={() => moveHost(slotIndex + 1)}
                     size="sm"
                     tooltip="Move later"

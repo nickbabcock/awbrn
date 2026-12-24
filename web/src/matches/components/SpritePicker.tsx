@@ -437,14 +437,12 @@ const styles = stylex.create({
     },
     color: colorVars["--color-text-primary"],
     cursor: "pointer",
-    // The cursor moves onto a key; the key does not move under the cursor.
     outline: {
       default: null,
       ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
     },
     outlineOffset: { default: null, ":focus-visible": "2px" },
   },
-  // The game's own cursor: an orange fill sitting flush on the chrome.
   cellSelected: {
     backgroundColor: {
       default: colorVars["--color-accent"],
@@ -476,8 +474,7 @@ const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
     color: colorVars["--color-text-secondary"],
   },
-  // On the orange cursor the secondary ink loses its contrast, so the figure
-  // joins the name at full strength rather than being tinted to survive.
+  // The secondary ink is lost on the chosen cell's fill.
   cellDetailSelected: {
     color: "inherit",
   },

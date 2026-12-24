@@ -2,7 +2,8 @@ import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { PortraitSprite } from "#/components/CoFace.tsx";
-import { getCoPortrait } from "#/components/co_portraits.ts";
+import { DEFAULT_CO_PORTRAIT_KEY, getCoPortrait } from "#/components/co_portraits.ts";
+import { FactionLogo } from "#/components/FactionLogo.tsx";
 import {
   ArmyFace,
   coName,
@@ -18,19 +19,21 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 
 /**
- * A phone's armies in one line over the board: the same two sides a desktop
- * stands beside it, and from three armies a row of the rest in the order they
- * move. Each opens its army's sheet.
+ * A phone's armies in one line over the board, and from three armies a row of the rest. Each
+ * opens its army's sheet.
  */
 export function Scoreline({
   flanks,
   isLit = ({ army }) => army.isActive,
+  isOver = false,
   onOpen,
   viewerTeam = null,
 }: {
   flanks: Flanks;
   /** Which side wears the full color: the army on the move, unless said. */
   isLit?: (view: ArmyView) => boolean;
+  /** The match has ended: the lit side won, and nobody is on the move. */
+  isOver?: boolean;
   onOpen: (playerId: number) => void;
   viewerTeam?: number | null;
 }) {
@@ -44,6 +47,7 @@ export function Scoreline({
           <Half
             isClockLong={isClockLong}
             isLit={isLit(near)}
+            isOver={isOver}
             onOpen={onOpen}
             side="near"
             view={near}
@@ -54,6 +58,7 @@ export function Scoreline({
           <Half
             isClockLong={isClockLong}
             isLit={isLit(far)}
+            isOver={isOver}
             onOpen={onOpen}
             side="far"
             view={far}
@@ -119,6 +124,7 @@ function fundsOf({ army, isRecordOnly }: ArmyView): string | null {
 function Half({
   isClockLong,
   isLit: isOn,
+  isOver,
   onOpen,
   side,
   view,
@@ -126,6 +132,7 @@ function Half({
 }: {
   isClockLong: boolean;
   isLit: boolean;
+  isOver: boolean;
   onOpen: (playerId: number) => void;
   side: "near" | "far";
   view: ArmyView;
@@ -167,7 +174,11 @@ function Half({
           entry.eliminated && styles.out,
         ]}
       >
-        {portrait ? <PortraitSprite portrait={portrait} scale={2} xstyle={styles.face} /> : null}
+        {portrait?.key === DEFAULT_CO_PORTRAIT_KEY ? (
+          <FactionLogo factionCode={code} isLabelHidden size={42} />
+        ) : portrait ? (
+          <PortraitSprite portrait={portrait} scale={2} xstyle={styles.face} />
+        ) : null}
       </Stack>
       <Stack as="span" xstyle={[styles.text, isFar && styles.textFar]}>
         {power === null ? (
@@ -188,7 +199,7 @@ function Half({
           </>
         )}
         <VisuallyHidden>
-          {`${isViewer ? " (you)" : ""}, ${coName(entry)}${isOn ? ", on the move" : ""}. `}
+          {`${isViewer ? " (you)" : ""}, ${coName(entry)}${isOn ? (isOver ? ", won" : ", on the move") : ""}. `}
         </VisuallyHidden>
         <HStack as="span" xstyle={[styles.underName, isFar && styles.underNameFar]}>
           {entry.eliminated ? (
@@ -254,6 +265,8 @@ const styles = stylex.create({
   }),
   stand: {
     position: "relative",
+    display: "grid",
+    placeItems: "center",
     flexShrink: 0,
     inlineSize: "52px",
     blockSize: "56px",

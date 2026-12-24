@@ -30,14 +30,8 @@ const TURN_DEPTH = 5;
 const WORDS_LAST = 1.6;
 
 /**
- * The two moments that cross the whole screen: a turn passing, as a front of
- * the new army's ground from its own side to the other, and a CO power, as the
- * commander's ground pushed out over the board and drawn back. A new day is
- * written on ground of its own at the board's corner. With less motion the
- * words stand there, still.
- *
- * Any press ends a moment, and goes on to what it was for. Mount it over the
- * box it crosses; `wordsStyle` places the words over the board.
+ * The moments that cross the whole screen: a turn passing, and a CO power. Any press ends one
+ * and goes on to what it was for; with less motion the words stand still.
  */
 export function MatchMoment({
   names,

@@ -2027,12 +2027,13 @@ pub(crate) mod tests {
                 scale: 0.75,
             };
         world.insert_resource(BoardReview::reading());
-        world.insert_resource(PendingReviewTransition(Some(
+        world.insert_resource(PendingReviewTransition(Some((
             awvm::semantic::ObservedTransition {
                 post: observation,
                 events: Vec::new(),
             },
-        )));
+            None,
+        ))));
         let mut snow = crate::features::CurrentWeather::default();
         snow.set(awbrn_types::Weather::Snow);
         world.insert_resource(snow);

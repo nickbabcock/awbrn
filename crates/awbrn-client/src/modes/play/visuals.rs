@@ -30,12 +30,8 @@ use bevy::prelude::*;
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// The shade over every tile the unit in hand cannot go to: the board goes
-/// dark and the reach stays as it is drawn, so terrain is never tinted where
-/// it is being read. It lies over the terrain and under every unit.
-///
-/// Both renderers blend in linear light, where an alpha darkens less than it
-/// does in sRGB: this one leaves what an ink of two fifths leaves there.
+/// The shade over every tile the unit in hand cannot go to, under every unit.
+/// Both renderers blend in linear light, so its alpha is not the sRGB one.
 const OUT_OF_REACH_COLOR: Color = Color::srgba(0.075, 0.067, 0.094, 0.65);
 
 /// The two lines around a reach: white on the inside, ink on the outside.
@@ -285,14 +281,8 @@ impl ShownReach<'_> {
             || self.drop.is_changed()
     }
 
-    /// The tiles outlined, and those lit beside them.
-    ///
-    /// While cargo is being put down, the tiles it may land on take the place
-    /// of the unit's own reach.
-    ///
-    /// The targets lit are those of everywhere the unit could go until the
-    /// player proposes a destination, and from then on only those it can fire
-    /// on from there. An indirect that moves can fire on none.
+    /// The tiles outlined, and the targets lit beside them, of the destination
+    /// once there is one. A cargo's drop tiles take their place.
     fn tiles(&self) -> (HashSet<Pos>, HashSet<Pos>) {
         let destination = self.pending.0.as_ref().map(|pending| pending.destination);
         if !self.drop.tiles.is_empty() {
@@ -324,26 +314,30 @@ pub(crate) fn sync_move_range_highlights(
     game_map: Res<GameMap>,
     reach: ShownReach,
     highlights: Query<Entity, With<MoveRangeHighlight>>,
-    mut drawn: Local<(HashSet<Pos>, HashSet<Pos>)>,
+    mut drawn: Local<(HashSet<Pos>, HashSet<Pos>, HashSet<Pos>)>,
 ) {
     if !reach.is_changed() {
         return;
     }
     // The shade goes with the board, so a reloaded board draws it again.
-    let shown = reach.tiles();
+    let (tiles, lit) = reach.tiles();
+    let passed: HashSet<Pos> = if reach.drop.tiles.is_empty() {
+        reach.move_range.pass_through.keys().copied().collect()
+    } else {
+        HashSet::new()
+    };
+    let shown = (tiles, lit, passed);
     if *drawn == shown && highlights.is_empty() == shown.0.is_empty() {
         return;
     }
     for entity in &highlights {
         commands.entity(entity).try_despawn();
     }
-    let (tiles, lit) = &shown;
+    let (tiles, lit, passed) = &shown;
     spawn_reach(&mut commands, MoveRangeHighlight, tiles, lit, &game_map);
-    if reach.drop.tiles.is_empty() {
-        for tile in reach.move_range.pass_through.keys() {
-            let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
-            spawn_hatching(&mut commands, center);
-        }
+    for tile in passed {
+        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
+        spawn_hatching(&mut commands, center);
     }
     *drawn = shown;
 }
@@ -680,9 +674,10 @@ pub(crate) fn sync_attack_target_reticle(
     ui_atlas: UiAtlas,
     board: Option<Res<BoardIndex>>,
     healths: Query<(&GraphicalHp, &VisualFootprint), With<Unit>>,
+    changed_healths: Query<(), (Changed<GraphicalHp>, With<Unit>)>,
     reticles: Query<Entity, With<AttackTargetReticle>>,
 ) {
-    if !proposed.is_changed() {
+    if !proposed.is_changed() && changed_healths.is_empty() {
         return;
     }
     for entity in &reticles {
@@ -1637,6 +1632,29 @@ mod tests {
         digits.sort_by(f32::total_cmp);
         assert_eq!(digits.len(), 2);
         assert_eq!(digits[1] - digits[0], TILE_SIZE, "fired from beside it");
+
+        let drawn = |app: &mut App| {
+            app.world_mut()
+                .query::<(&Transform, &Sprite, &AttackTargetReticle)>()
+                .iter(app.world())
+                .filter(|(at, ..)| at.translation.z == AIMED_HP_Z)
+                .map(|(_, sprite, _)| sprite.texture_atlas.as_ref().unwrap().index)
+                .collect::<HashSet<_>>()
+        };
+        let before = drawn(&mut app);
+        let units: Vec<_> = app
+            .world_mut()
+            .query_filtered::<Entity, With<GraphicalHp>>()
+            .iter(app.world())
+            .collect();
+        for unit in units {
+            app.world_mut()
+                .entity_mut(unit)
+                .insert(GraphicalHp::from(awbrn_types::ExactHp::new(70)));
+        }
+        app.update();
+        let after = drawn(&mut app);
+        assert!(!after.is_empty() && after.is_disjoint(&before), "a new HP");
     }
 
     fn count<M: Component>(app: &mut App) -> usize {

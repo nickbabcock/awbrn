@@ -6,8 +6,9 @@ import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { CoArt } from "#/components/CoArt.tsx";
 import { PortraitSprite } from "#/components/CoFace.tsx";
-import { getCoPortrait } from "#/components/co_portraits.ts";
+import { DEFAULT_CO_PORTRAIT_KEY, getCoPortrait } from "#/components/co_portraits.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
+import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getCoAbilities } from "#/co_abilities.ts";
 import type { MatchArmy } from "#/matches/match_armies.ts";
 import { teamFromId, teamLetter } from "#/matches/teams.ts";
@@ -134,11 +135,7 @@ function Star({
 
 const STAR = "M8 1l2.1 4.6 5 .6-3.7 3.4 1 5L8 12.1l-4.4 2.5 1-5L.9 6.2l5-.6z";
 
-/**
- * The CO power in stars: the stars that buy the power, a gap, then the rest
- * of the super power. Nothing until the engine reports it. `size` is a star's
- * where there is room for it.
- */
+/** The CO power in stars, those of the power first. Nothing until the engine reports it. */
 export function PowerStars({
   entry,
   gain,
@@ -231,7 +228,12 @@ export function ArmyFace({
         xstyle,
       ]}
     >
-      {portrait ? <PortraitSprite portrait={portrait} scale={scale} /> : null}
+      {portrait?.key === DEFAULT_CO_PORTRAIT_KEY ? (
+        // The "no CO" portrait is a red X, which reads as an army that is out.
+        <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28 * scale} />
+      ) : portrait ? (
+        <PortraitSprite portrait={portrait} scale={scale} />
+      ) : null}
     </HStack>
   );
 }

@@ -24,12 +24,8 @@ export interface FrontMotion {
 }
 
 /**
- * Ground on the move: a white edge, a dark rank, then the army's own color
- * with what stands on it, which shows only where the ground is taken. The
- * area stays whole once the motion is over, or as the last stop leaves it
- * until whoever put it up takes it away.
- *
- * `onMotion` hands over the running animations, for a press that ends them.
+ * Ground on the move, drawn whole once the motion is over. `onMotion` hands over the running
+ * animations, for a press that ends them.
  */
 export function Ground({
   children,

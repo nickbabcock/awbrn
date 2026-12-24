@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { getCoById } from "#/co_roster.ts";
 import { getFactionById } from "#/factions.ts";
 import { hiddenOpponentUserId } from "#/matches/match_visibility.ts";
@@ -21,18 +22,27 @@ export const HIDDEN_ARMY: FrontArmy = { coKey: null, factionCode: null };
 
 /**
  * The two armies a match is shown as. The enemy comes from the match's record,
- * which the list of matches does not carry; a lobby still filling has none.
+ * which the list of matches does not carry. A lobby's is read only on request.
  */
-export function useTable(match: MyMatchSummary): {
+export function useTable(
+  match: MyMatchSummary,
+  { readsLobby = false }: { readsLobby?: boolean } = {},
+): {
   near: FrontArmy;
   far: (FrontArmy & { name: string }) | null;
   others: FrontArmy[];
 } {
-  const isFilling = match.phase === "lobby" || match.phase === "draft";
-  const { data: detail } = useQuery({
-    ...matchDetailQueryOptions(match.matchId, null),
-    enabled: !isFilling,
-  });
+  const isRead = readsLobby || (match.phase !== "lobby" && match.phase !== "draft");
+  const queryClient = useQueryClient();
+  const detailOptions = matchDetailQueryOptions(match.matchId, null);
+  const { data: detail } = useQuery({ ...detailOptions, enabled: isRead });
+  // The list hears of a match's start; its record, which names the enemy, does not.
+  const isOutdated = isRead && detail !== undefined && detail.phase !== match.phase;
+  useEffect(() => {
+    if (!isOutdated) return;
+    const { queryKey } = matchDetailQueryOptions(match.matchId, null);
+    void queryClient.invalidateQueries({ queryKey });
+  }, [isOutdated, match.matchId, queryClient]);
   const own =
     match.viewerParticipants.find((seat) => seat.slotIndex === match.activeSlotIndex) ??
     match.viewerParticipants[0];
@@ -51,7 +61,7 @@ export function useTable(match: MyMatchSummary): {
               ?.key ?? null,
         }
       : seated;
-  if (isFilling || !detail) return { near, far: null, others: [] };
+  if (!isRead || !detail) return { near, far: null, others: [] };
 
   const table = facing({
     activeSlot: match.activeSlotIndex,

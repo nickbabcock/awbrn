@@ -1157,9 +1157,14 @@ export class GameRunner {
     return this.reviewStep(board, (game) => game.reviewExit(ticket));
   }
 
-  /** Show a position the host answered a review request with. */
-  applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void> {
-    return this.reviewStep(board, (game) => game.reviewShow(ticket, transition));
+  /** Show a position the host answered a review request with, and the tile `at` it, if any. */
+  applyReviewState(
+    board: MatchBoardKey,
+    ticket: number,
+    transition: unknown,
+    at: { x: number; y: number } | null,
+  ): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewShow(ticket, transition, at));
   }
 
   /** A reading's last step forward: the newest action plays out on the way back to live. */

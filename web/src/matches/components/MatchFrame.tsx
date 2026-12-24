@@ -35,9 +35,8 @@ const MIDDLE_MIN = 560;
 
 /**
  * How the match screen is laid out: `desk`, the board between two armies;
- * `side`, the same on a phone held sideways, with the phone's keys under the
- * far army; `phone`, a scoreline, the board and the dock. Null until the page
- * has read it (on the server, and in the first paint that hydrates it).
+ * `side`, the same on a phone held sideways; `phone`, a scoreline, the board and the dock.
+ * Null until the page has read it.
  */
 export type MatchMode = "desk" | "side" | "phone";
 

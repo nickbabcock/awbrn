@@ -2,13 +2,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import {
-  borderVars,
-  colorVars,
-  radiusVars,
-  shadowVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { type ReactNode, type SVGProps } from "react";
 import { LabLine, type LabReadout } from "#/matches/components/UnitRules.tsx";
@@ -113,135 +107,12 @@ function SpriteImage(props: SVGProps<SVGSVGElement>) {
 }
 
 const styles = stylex.create({
-  // A window the game opened on the battlefield: the standard outlined panel,
-  // docked to a bottom corner of the board and never in the way of a pointer.
-  window: {
-    position: "absolute",
-    insetBlockEnd: spacingVars["--spacing-2"],
-    insetInlineStart: spacingVars["--spacing-2"],
-    minInlineSize: "96px",
-    // A long terrain name shortens rather than widening the window. The board
-    // underneath is what the player is reading; a readout that grows to hold
-    // "Missile Silo" would take three quarters of a phone's battlefield to do
-    // it.
-    maxInlineSize: `min(15rem, calc(100% - ${spacingVars["--spacing-4"]}))`,
-    borderWidth: borderVars["--border-width"],
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border-emphasized"],
-    borderRadius: radiusVars["--radius-container"],
-    backgroundColor: colorVars["--color-background-surface"],
-    boxShadow: shadowVars["--shadow-med"],
-    color: colorVars["--color-text-primary"],
-    pointerEvents: "none",
-    userSelect: "none",
-    overflow: "hidden",
-    zIndex: 1,
-  },
-  // The hop is instant. The readout is a window being redrawn where it is now
-  // needed, not an object sliding across the board.
-  windowEnd: {
-    insetInlineStart: "auto",
-    insetInlineEnd: spacingVars["--spacing-2"],
-  },
-  // With nothing to report the window shrinks to the one instruction a finger
-  // is owed, and a mouse is shown nothing at all.
-  hint: {
-    minInlineSize: 0,
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-  },
-  absent: {
-    display: "none",
-  },
-  hintText: {
-    color: colorVars["--color-text-secondary"],
-  },
-  line: {
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-  },
-  // The second line of the same readout, so it divides with the soft rule
-  // rather than with the panel outline.
-  unitLine: {
-    borderBlockStartWidth: borderVars["--border-width"],
-    borderBlockStartStyle: "solid",
-    borderBlockStartColor: awbrnVars.rule,
-  },
-  // The readings beside the art, in both blocks.
-  details: {
-    flex: "0 1 auto",
-    minInlineSize: 0,
-  },
-  // Three readings in a column, set tight enough to read as one block of
-  // stock rather than three separate facts.
-  statLine: {
-    minBlockSize: 0,
-  },
-  // The three icons are drawn the same width in the game's own atlas, so the
-  // numbers beside them line up down the column with nothing to correct. The
-  // box is never widened: each icon is a window onto the atlas, and a wider
-  // window would show the sprite next to it.
-  statIcon: {
-    display: "block",
-    flex: "0 0 auto",
-  },
   readout: {
     lineHeight: 1.2,
     whiteSpace: "nowrap",
   },
-  name: {
-    flex: "0 1 auto",
-    minInlineSize: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  // Health that a single shot can end is the one number in the readout that
-  // changes a decision, so it is the one number that changes color.
-  critical: {
-    color: colorVars["--color-text-red"],
-  },
-  low: {
-    color: awbrnVars.warn,
-  },
-  // The three readings divide from the stock above them with the same soft
-  // rule the blocks already use, and never with a second outline.
-  reach: {
-    alignItems: "stretch",
-  },
-  reachLabel: {
-    flex: "0 0 auto",
-    color: colorVars["--color-text-secondary"],
-  },
-  // The answer sits at the end of the line so the column of digits lines up
-  // under itself, whatever the label beside it is called. Any mark on the
-  // reading travels inside that group, ahead of the number, so it moves the
-  // mark into the line rather than moving the digits out of the column.
-  reachAnswer: {
-    flex: "0 0 auto",
-    marginInlineStart: "auto",
-  },
-  glyph: {
-    display: "block",
-    flex: "0 0 auto",
-  },
-  // Each mark wears its own field's color, so the legend and the board agree
-  // on both counts: the same form and the same hue.
-  glyphGlass: {
-    color: colorVars["--color-icon-cyan"],
-  },
-  glyphBand: {
-    color: colorVars["--color-icon-red"],
-  },
-  glyphSight: {
-    color: colorVars["--color-icon-yellow"],
-  },
   stars: {
     flex: "0 0 auto",
-  },
-  coordinates: {
-    flex: "0 0 auto",
-    color: colorVars["--color-text-secondary"],
   },
   sprite: {
     display: "block",

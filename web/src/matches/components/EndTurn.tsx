@@ -10,6 +10,7 @@ import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { endTurnAnswer } from "#/matches/turn_residue.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /**
  * End turn: a raised key in one fixed place. It sinks flat when it is not yours to press, and turns white when nothing is
@@ -161,7 +162,10 @@ const styles = stylex.create({
   keyColors: (ground: string, edge: string) => ({
     backgroundColor: {
       default: ground,
-      ":hover:not([aria-disabled='true'])": `color-mix(in oklab, ${ground}, white 10%)`,
+      ":hover:not([aria-disabled='true'])": {
+        default: null,
+        [pageLayout.hoverMedia]: `color-mix(in oklab, ${ground}, white 10%)`,
+      },
     },
     borderColor: edge,
     boxShadow: { default: `inset 0 -5px 0 ${edge}`, ":active": "none" },

@@ -35,10 +35,8 @@ export function useCpuMatch({
   const [isStarting, setIsStarting] = useState(false);
 
   /**
-   * Creates the match with the CPU seated, then takes and readies the other
-   * seat, which starts it. A failure after the match exists opens its lobby,
-   * where the seat can be finished by hand, rather than leaving a second
-   * match behind a retry.
+   * Creates the match with the CPU seated, then readies the other seat, which starts it. A
+   * failure after that opens its lobby rather than leaving a second match behind a retry.
    */
   async function start(): Promise<void> {
     setHasStartFailed(false);
@@ -76,13 +74,12 @@ export function useCpuMatch({
       await seat({ action: "join", slotIndex: PLAYER_SLOT, factionId, joinSlug });
       await seat({ action: "updateParticipant", slotIndex: PLAYER_SLOT, coId, joinSlug });
       await seat({ action: "updateParticipant", slotIndex: PLAYER_SLOT, ready: true, joinSlug });
-      await Promise.all([
-        refreshLists(),
-        queryClient.invalidateQueries({
-          queryKey: matchDetailQueryOptions(matchId, null).queryKey,
-        }),
-      ]);
+      await queryClient.invalidateQueries({
+        queryKey: matchDetailQueryOptions(matchId, null).queryKey,
+      });
       await navigate({ to: "/matches/$matchId", params: { matchId } });
+      // After leaving: home would show the new match for a moment first.
+      void refreshLists();
     } catch {
       setIsStarting(false);
       if (matchId !== null) {

@@ -3,9 +3,8 @@ import type { MatchParticipantSnapshot } from "#/matches/schemas.ts";
 type Seat = Pick<MatchParticipantSnapshot, "outcome" | "slotIndex">;
 
 /**
- * Who the viewer faces: their own seat, on the move when they hold several,
- * and the enemy whose turn it is or whose turn comes next. An army already out
- * of the match is no one to face; on one device, the next seat is.
+ * Who the viewer faces: their own seat, on the move when they hold several, and the enemy
+ * whose turn it is or comes next, passing over armies that are out.
  */
 export function facing<T extends Seat>({
   activeSlot,

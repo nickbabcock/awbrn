@@ -17,7 +17,7 @@ export function MatchHistoryPage() {
   }
 
   return (
-    <Page width="narrow">
+    <Page>
       <PageHeader title="My games" />
 
       {matches.length === 0 ? (

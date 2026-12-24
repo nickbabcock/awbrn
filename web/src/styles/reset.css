@@ -45,15 +45,13 @@
     list-style: none;
   }
 
-  /* Set core body defaults. Ink is the ground; the fallback face is scaled
-     to Archivo's x-height so text holds its size while the font loads. */
+  /* Set core body defaults. */
   body {
     min-height: 100dvh;
     line-height: 1.5;
     background-color: var(--color-background-body, #131118);
     color: var(--color-text-primary, #ffffff);
     font-family: var(--font-family-body, "Archivo Variable", ui-sans-serif, system-ui, sans-serif);
-    font-size-adjust: from-font;
     -webkit-font-smoothing: antialiased;
   }
 

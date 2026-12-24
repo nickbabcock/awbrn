@@ -18,9 +18,8 @@ export function byRank(maps: readonly MapCatalogEntry[]): MapCatalogEntry[] {
 }
 
 /**
- * The maps a match against one CPU can be played on, the one offered first
- * leading: of the strongest rank, the one nearest 20 by 20. A map for more
- * armies or with no rank is never offered.
+ * The ranked duel maps a CPU match can be played on, the one offered first leading: of the
+ * strongest rank, the one nearest 20 by 20.
  */
 export function duelMaps(maps: readonly MapCatalogEntry[]): MapCatalogEntry[] {
   const duels = byRank(maps).filter((map) => map.playerCount === 2);

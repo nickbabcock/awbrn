@@ -9,6 +9,7 @@ import {
   leadingOwedPairingId,
   ladderScore,
   readTimeDeviation,
+  unlistedMatchIds,
 } from "./ranked_display.ts";
 import { formatCompactDuration } from "#/utils/time.ts";
 
@@ -121,5 +122,14 @@ describe("leadingOwedPairingId", () => {
     ];
     expect(leadingOwedPairingId(owed)).toBe("first-owed");
     expect(leadingOwedPairingId([ready])).toBeNull();
+  });
+});
+
+describe("unlistedMatchIds", () => {
+  it("names a new pairing until the player's list holds it", () => {
+    const game = (matchId: string) => ({ matchId }) as never;
+    const pool = { inPlay: [game("old")], pending: [game("new")] };
+    expect(unlistedMatchIds(pool, [{ matchId: "old" }])).toEqual(["new"]);
+    expect(unlistedMatchIds(pool, [{ matchId: "old" }, { matchId: "new" }])).toEqual([]);
   });
 });

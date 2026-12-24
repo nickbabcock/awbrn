@@ -205,6 +205,8 @@ const styles = stylex.create({
   against: {
     display: "flex",
     columnGap: "4px",
+    // An upright phone gives a long name the line under "against".
+    flexWrap: { default: "nowrap", [pageLayout.uprightPhoneMedia]: "wrap" },
     fontSize: awbrnVars.text15,
     lineHeight: 1.25,
   },

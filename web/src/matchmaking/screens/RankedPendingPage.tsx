@@ -45,6 +45,7 @@ import { IconCheck } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
+import { ordinal } from "#/matches/match_history.ts";
 
 /** How often the page asks whether the other player has readied. */
 const CONFIRMATION_POLL_INTERVAL_MS = 15_000;
@@ -249,7 +250,7 @@ export function RankedPendingPage({
         }}
         facts={
           <>
-            <span>{seat.slotIndex === 0 ? "You move first" : "You move second"}</span>
+            <span>You move {ordinal(seat.slotIndex + 1)}</span>
             {match.settings.fogEnabled ? <span>Fog</span> : null}
           </>
         }

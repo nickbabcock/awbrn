@@ -416,7 +416,13 @@ export type SessionEffect =
    */
   | { type: "applyLive"; index: number; transition: ObservedTransition }
   /** Show a moment of a reading. */
-  | { type: "showMoment"; ticket: number; transition: SeenAction }
+  | {
+      type: "showMoment";
+      ticket: number;
+      transition: SeenAction;
+      /** The tile of an action gone to rather than played, for the camera. */
+      at: { x: number; y: number } | null;
+    }
   /** Take the board out of play, and close the menus spelled against it. */
   | { type: "enterReading"; ticket: number }
   /**
@@ -667,7 +673,7 @@ function onBoard(
     | { type: "enterReading" }
     | { type: "exitReading" }
     | { type: "landReading"; transition: SeenAction }
-    | { type: "showMoment"; transition: SeenAction },
+    | Omit<Extract<SessionEffect, { type: "showMoment" }>, "ticket">,
 ): SessionEffect[] {
   const { ticket } = state.boardAsk;
   return ticket === null ? [] : [{ ...effect, ticket }];
@@ -911,10 +917,18 @@ function reviewAnswered(
       ...onBoard(state, {
         type: "showMoment",
         transition: transition ?? { post: observation, events: [] },
+        // A drag passes too many to chase, and a step played is followed.
+        at: message.isScrub || transition !== null ? null : actionTile(state, message.index),
       }),
       { type: "settleSeek", seek: message.seek },
     ],
   };
+}
+
+/** Where the log says the action that reached moment `index` took place. */
+function actionTile(state: MatchSessionState, index: number): { x: number; y: number } | null {
+  const line = sessionTurnLog(state)?.[index]?.summary;
+  return line && "tile" in line ? line.tile : null;
 }
 
 /**

@@ -515,15 +515,6 @@ export const awbrnTheme = {
       "color:danger": {
         color: "#ff9a94",
       },
-      "color:tertiary": {
-        color: "#aaa6b4",
-      },
-      "color:on-ink": {
-        color: "#f1eff5",
-      },
-      "color:on-ink-secondary": {
-        color: "#cdc8d6",
-      },
     },
     item: {
       selected: {
@@ -740,69 +731,6 @@ export const awbrnTheme = {
         borderColor: "transparent",
         boxShadow: "none",
       },
-      "variant:ink": {
-        backgroundColor: "#131118",
-      },
-      "variant:faction-os": {
-        backgroundColor: "color-mix(in oklab, #ff4f4e 30%, #0c0a12)",
-      },
-      "variant:faction-bm": {
-        backgroundColor: "color-mix(in oklab, #708cfe 30%, #0c0a12)",
-      },
-      "variant:faction-ge": {
-        backgroundColor: "color-mix(in oklab, #61d05a 30%, #0c0a12)",
-      },
-      "variant:faction-yc": {
-        backgroundColor: "color-mix(in oklab, #f0d204 30%, #0c0a12)",
-      },
-      "variant:faction-bh": {
-        backgroundColor: "color-mix(in oklab, #74598a 30%, #0c0a12)",
-      },
-      "variant:faction-rf": {
-        backgroundColor: "color-mix(in oklab, #c27184 30%, #0c0a12)",
-      },
-      "variant:faction-gs": {
-        backgroundColor: "color-mix(in oklab, #979797 30%, #0c0a12)",
-      },
-      "variant:faction-bd": {
-        backgroundColor: "color-mix(in oklab, #ad7e5f 30%, #0c0a12)",
-      },
-      "variant:faction-ab": {
-        backgroundColor: "color-mix(in oklab, #fec078 30%, #0c0a12)",
-      },
-      "variant:faction-js": {
-        backgroundColor: "color-mix(in oklab, #c4d7b4 30%, #0c0a12)",
-      },
-      "variant:faction-ci": {
-        backgroundColor: "color-mix(in oklab, #2342ba 30%, #0c0a12)",
-      },
-      "variant:faction-pc": {
-        backgroundColor: "color-mix(in oklab, #ff99cc 30%, #0c0a12)",
-      },
-      "variant:faction-tg": {
-        backgroundColor: "color-mix(in oklab, #6cd9d0 30%, #0c0a12)",
-      },
-      "variant:faction-pl": {
-        backgroundColor: "color-mix(in oklab, #a447d3 30%, #0c0a12)",
-      },
-      "variant:faction-ar": {
-        backgroundColor: "color-mix(in oklab, #7a9d11 30%, #0c0a12)",
-      },
-      "variant:faction-wn": {
-        backgroundColor: "color-mix(in oklab, #d4bf9f 30%, #0c0a12)",
-      },
-      "variant:faction-aa": {
-        backgroundColor: "color-mix(in oklab, #84dfe8 30%, #0c0a12)",
-      },
-      "variant:faction-ne": {
-        backgroundColor: "color-mix(in oklab, #6e6060 30%, #0c0a12)",
-      },
-      "variant:faction-sc": {
-        backgroundColor: "color-mix(in oklab, #8cacbc 30%, #0c0a12)",
-      },
-      "variant:faction-uw": {
-        backgroundColor: "color-mix(in oklab, #d47700 30%, #0c0a12)",
-      },
     },
     section: {
       base: {
@@ -843,34 +771,6 @@ export const awbrnTheme = {
         backgroundColor: "var(--color-paper-well)",
         opacity: "1",
         animationName: "none",
-      },
-    },
-    "selectable-card": {
-      base: {
-        transitionTimingFunction: "steps(2, jump-start)",
-        transitionDuration: "90ms",
-        backgroundColor: "transparent",
-        borderColor: "var(--color-rule-strong)",
-        borderStyle: "solid",
-        borderWidth: "2px",
-        borderRadius: "var(--radius-element)",
-        boxShadow: "none",
-      },
-      "selected:true": {
-        backgroundColor: "#3b3646",
-        borderColor: "#ffffff",
-      },
-    },
-    "clickable-card": {
-      base: {
-        transitionTimingFunction: "steps(2, jump-start)",
-        transitionDuration: "90ms",
-        backgroundColor: "#1f1c26",
-        borderColor: "transparent",
-        borderStyle: "solid",
-        borderWidth: "1px",
-        borderRadius: "var(--radius-container)",
-        boxShadow: "none",
       },
     },
     banner: {
@@ -940,30 +840,10 @@ export const awbrnTheme = {
         fontWeight: "700",
       },
     },
-    code: {
-      base: {
-        backgroundColor: "var(--color-paper-well)",
-        borderStyle: "none",
-        borderRadius: "var(--radius-inner)",
-        fontFamily: "var(--font-family-code)",
-        fontStretch: "87.5%",
-        fontSize: "var(--text-13-5-size)",
-      },
-    },
     link: {
       base: {
         textUnderlineOffset: "3px",
         textDecorationThickness: "1px",
-      },
-    },
-    "metadata-list": {
-      base: {
-        borderTop: "1px solid var(--color-rule)",
-      },
-    },
-    "metadata-list-item": {
-      base: {
-        borderBottom: "1px solid var(--color-rule)",
       },
     },
     list: {
@@ -980,15 +860,6 @@ export const awbrnTheme = {
     "list-item": {
       base: {
         borderBottom: "1px solid var(--color-rule)",
-      },
-    },
-    "table-header-cell": {
-      base: {
-        fontFamily: "var(--font-family-body)",
-        fontSize: "var(--text-13-size)",
-        fontWeight: "750",
-        lineHeight: "1.2",
-        color: "var(--color-text-secondary)",
       },
     },
     "toggle-button": {
@@ -1020,126 +891,6 @@ export const awbrnTheme = {
       "color:default": {
         backgroundColor: "var(--color-paper-well)",
         color: "#cdc8d6",
-      },
-      "color:faction-os": {
-        backgroundColor: "color-mix(in oklab, #ff4f4e 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #ff4f4e 34%, #ffffff)",
-      },
-      "color:faction-bm": {
-        backgroundColor: "color-mix(in oklab, #708cfe 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #708cfe 34%, #ffffff)",
-      },
-      "color:faction-ge": {
-        backgroundColor: "color-mix(in oklab, #61d05a 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #61d05a 34%, #ffffff)",
-      },
-      "color:faction-yc": {
-        backgroundColor: "color-mix(in oklab, #f0d204 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #f0d204 34%, #ffffff)",
-      },
-      "color:faction-bh": {
-        backgroundColor: "color-mix(in oklab, #74598a 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #74598a 34%, #ffffff)",
-      },
-      "color:faction-rf": {
-        backgroundColor: "color-mix(in oklab, #c27184 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #c27184 34%, #ffffff)",
-      },
-      "color:faction-gs": {
-        backgroundColor: "color-mix(in oklab, #979797 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #979797 34%, #ffffff)",
-      },
-      "color:faction-bd": {
-        backgroundColor: "color-mix(in oklab, #ad7e5f 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #ad7e5f 34%, #ffffff)",
-      },
-      "color:faction-ab": {
-        backgroundColor: "color-mix(in oklab, #fec078 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #fec078 34%, #ffffff)",
-      },
-      "color:faction-js": {
-        backgroundColor: "color-mix(in oklab, #c4d7b4 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #c4d7b4 34%, #ffffff)",
-      },
-      "color:faction-ci": {
-        backgroundColor: "color-mix(in oklab, #2342ba 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #2342ba 34%, #ffffff)",
-      },
-      "color:faction-pc": {
-        backgroundColor: "color-mix(in oklab, #ff99cc 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #ff99cc 34%, #ffffff)",
-      },
-      "color:faction-tg": {
-        backgroundColor: "color-mix(in oklab, #6cd9d0 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #6cd9d0 34%, #ffffff)",
-      },
-      "color:faction-pl": {
-        backgroundColor: "color-mix(in oklab, #a447d3 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #a447d3 34%, #ffffff)",
-      },
-      "color:faction-ar": {
-        backgroundColor: "color-mix(in oklab, #7a9d11 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #7a9d11 34%, #ffffff)",
-      },
-      "color:faction-wn": {
-        backgroundColor: "color-mix(in oklab, #d4bf9f 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #d4bf9f 34%, #ffffff)",
-      },
-      "color:faction-aa": {
-        backgroundColor: "color-mix(in oklab, #84dfe8 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #84dfe8 34%, #ffffff)",
-      },
-      "color:faction-ne": {
-        backgroundColor: "color-mix(in oklab, #6e6060 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #6e6060 34%, #ffffff)",
-      },
-      "color:faction-sc": {
-        backgroundColor: "color-mix(in oklab, #8cacbc 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #8cacbc 34%, #ffffff)",
-      },
-      "color:faction-uw": {
-        backgroundColor: "color-mix(in oklab, #d47700 42%, #0c0a12)",
-        borderColor: "transparent",
-        color: "color-mix(in oklab, #d47700 34%, #ffffff)",
-      },
-    },
-    "status-dot": {
-      base: {
-        borderStyle: "none",
-      },
-    },
-    avatar: {
-      base: {
-        borderStyle: "none",
-        imageRendering: "pixelated",
-      },
-    },
-    thumbnail: {
-      base: {
-        backgroundColor: "#131118",
-        borderStyle: "none",
-        borderRadius: "var(--radius-element)",
-        boxShadow: "inset 0 0 0 1px #3b3646",
-        imageRendering: "pixelated",
       },
     },
     "field-label": {

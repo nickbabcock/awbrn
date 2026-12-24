@@ -11,6 +11,7 @@ import { Button } from "#/ui/Button.tsx";
 import { IconFlag } from "#/ui/icons.tsx";
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Terms } from "#/ui/Terms.tsx";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /**
  * What a player can do to the match itself rather than to a unit on it: the
@@ -161,9 +162,13 @@ const styles = stylex.create({
     paddingInline: awbrnVars.spacing4_5,
     fontSize: awbrnVars.text15_5,
   },
+  // Under the pointer the row's ground is too light for the red.
   resign: {
     display: "block",
-    color: awbrnVars.danger,
+    color: {
+      default: awbrnVars.danger,
+      ":hover": { default: null, [pageLayout.hoverMedia]: "inherit" },
+    },
   },
   confirm: {
     display: "grid",

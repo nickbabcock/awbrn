@@ -38,6 +38,7 @@ import { SessionMomentAnnouncer } from "#/matches/components/SessionMomentAnnoun
 import { reviewSaying } from "#/matches/components/session_moment.ts";
 import { useTapGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { clockTerms } from "#/play/terms.ts";
 import { useYourTurnTitle } from "#/players/player_notifications.ts";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { useAppSession } from "#/auth/useAppSession.ts";
@@ -84,11 +85,9 @@ import {
 } from "#/matches/match_session_slices.ts";
 import {
   clockPressure,
-  findClockPreset,
   formatClockCountdown,
   formatClockDuration,
   formatClockFace,
-  formatClockTerms,
   seatRemainingMs,
 } from "#/matches/match_clock.ts";
 import { useArmedPower } from "#/matches/components/useArmedPower.ts";
@@ -147,7 +146,7 @@ import {
   WholeMapKey,
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
-import { TurnLog } from "#/matches/components/TurnLog.tsx";
+import { LogMoment, TurnLog } from "#/matches/components/TurnLog.tsx";
 import { whiteKey } from "#/matches/components/white_key.ts";
 import { matchPlayers } from "#/matches/seat_armies.ts";
 import { actionDay, dayStarts, reviewHeading } from "#/matches/components/turn_log.ts";
@@ -637,9 +636,8 @@ export function MatchActivePage({
 }
 
 /**
- * Marks a turn that begins by handing the table to another seat of the same
- * viewer, as in hotseat. The seat gets a board of its own, already in its
- * turn, so the engine has no turn's end to tell it by.
+ * Marks a turn that begins by handing the table to another seat of the same viewer. That seat
+ * gets its own board, already in its turn, so the engine cannot tell.
  */
 function useHandedTurns(isHotseat: boolean, seat: number | null) {
   const day = useGameStore((state) => state.playerRoster?.day ?? null);
@@ -731,13 +729,30 @@ const SessionReviewFoot = memo(function SessionReviewFoot({
 
 /** The review keys a phone docks while it reads. */
 const SessionPhoneReviewBar = memo(function SessionPhoneReviewBar({
+  armies,
   exit,
   matchSession,
+  viewer,
 }: {
+  armies: readonly MatchArmy[];
   exit: LiveExit;
   matchSession: MatchSession;
+  viewer: Viewer;
 }) {
-  return <PhoneReviewBar review={useReviewModel(matchSession, exit)} />;
+  const read = useSession(matchSession, readingLog);
+  return (
+    <PhoneReviewBar
+      review={useReviewModel(matchSession, exit)}
+      said={
+        <LogMoment
+          armies={armies}
+          boundaries={read?.boundaries ?? []}
+          currentIndex={read?.currentIndex ?? 0}
+          viewer={viewer}
+        />
+      }
+    />
+  );
 });
 
 /** Escape's way out of a review ({@link useReviewEscape}), rendered first. */
@@ -877,13 +892,6 @@ const SessionTurnLog = memo(function SessionTurnLog({
 function withCallName(army: MatchArmy, armies: readonly MatchArmy[]): MatchArmy {
   const name = callName(army, armies);
   return name === army.name ? army : { ...army, name };
-}
-
-/** The clock as terms: `Live 5m +2m`, `Async 7d +2d`, or the terms alone. */
-function clockTerms(clock: MatchSnapshot["settings"]["clock"]): string {
-  const preset = findClockPreset(clock);
-  const terms = formatClockTerms(clock);
-  return preset ? `${preset.name} ${terms}` : terms;
 }
 
 /**
@@ -1242,7 +1250,7 @@ function ActiveMatchScreen({
   const endTurnTooltip = !isConnected
     ? "Reconnect to the match before ending your turn."
     : !isViewerTurn
-      ? "You can end the turn when your army is active."
+      ? undefined
       : isReviewing
         ? "Reviewing the past: back to live to end your turn."
         : !isTurnReadinessKnown
@@ -1636,13 +1644,13 @@ function ActiveMatchScreen({
       foot={
         isPhone ? null : isReviewOffered ? (
           <SessionFlankReviewKeys exit={liveExit} matchSession={matchSession}>
-            <WholeMapKey isWide={!isReviewing} runner={runner} />
             {calculatorKey}
+            <WholeMapKey isWide={!isReviewing} runner={runner} />
           </SessionFlankReviewKeys>
         ) : (
           <HStack gap={1.5}>
-            <WholeMapKey isWide runner={runner} />
             {calculatorKey}
+            <WholeMapKey isWide runner={runner} />
           </HStack>
         )
       }
@@ -1679,6 +1687,7 @@ function ActiveMatchScreen({
       isTimed={!isOver}
       onOpen={openArmySheet}
       say={flanks.far ? sayFor(flanks.far) : null}
+      isCrowded={flanks.others.length > 0}
       side="far"
       view={flanks.far}
       viewerTeam={viewerTeam}
@@ -1729,7 +1738,12 @@ function ActiveMatchScreen({
   const dock =
     isReviewing && isReviewOffered ? (
       mode === "side" ? null : (
-        <SessionPhoneReviewBar exit={liveExit} matchSession={matchSession} />
+        <SessionPhoneReviewBar
+          armies={armies}
+          exit={liveExit}
+          matchSession={matchSession}
+          viewer={lineViewer}
+        />
       )
     ) : isDockBare ? null : (
       <PhoneDock factionCode={viewerEntry ? factionCode : null}>
@@ -1837,7 +1851,13 @@ function ActiveMatchScreen({
         near={near}
         orders={isPhone ? ordersMenu : null}
         scoreline={
-          <Scoreline flanks={flanks} isLit={isLit} onOpen={openArmySheet} viewerTeam={viewerTeam} />
+          <Scoreline
+            flanks={flanks}
+            isLit={isLit}
+            isOver={isOver}
+            onOpen={openArmySheet}
+            viewerTeam={viewerTeam}
+          />
         }
         surfaceRef={surfaceRef}
         table={

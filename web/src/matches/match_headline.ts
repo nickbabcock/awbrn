@@ -28,9 +28,8 @@ export function matchHeadline(
 }
 
 /**
- * A finished match's result, at its largest: to a seat, its own; to anybody
- * else, who won. `winnerSlot` is the army it is told with: the viewer's own
- * when it won, else the best placed winner, or null when nobody won.
+ * A finished match's result: to a seat its own, else who won. `winnerSlot` is the army it is
+ * told with, or null when nobody won.
  */
 export function matchVerdict(
   seats: readonly (SeatOutcomeRow & { teamId?: string | null })[],

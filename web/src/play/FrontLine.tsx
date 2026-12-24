@@ -49,9 +49,8 @@ const REACH = {
 } as const;
 
 /**
- * The map between two armies: the ground each holds in its own color, taken in
- * steps of a tile, and its commander. What to do next stands on ink at its
- * foot. Pointing at the key in it moves the near front up.
+ * The map between two armies and their commanders, with what to do next at its foot. Pointing
+ * at the key there moves the near front up.
  */
 export function FrontLine({
   call,
@@ -60,6 +59,7 @@ export function FrontLine({
   isCallFitted = false,
   isCallHiddenOnPhone = false,
   isShort = false,
+  isTall = false,
   map,
   near,
   over,
@@ -74,6 +74,8 @@ export function FrontLine({
   isCallHiddenOnPhone?: boolean;
   /** Half the height, over a page with work of its own. */
   isShort?: boolean;
+  /** Room for a form on a desktop, whose errors grow it up toward the title. */
+  isTall?: boolean;
   map: Pick<MapCatalogEntry, "height" | "screenshot" | "width"> | null;
   near: FrontArmy;
   /** Under the title, on the near army's ground. */
@@ -82,7 +84,10 @@ export function FrontLine({
 }) {
   return (
     <VStack gap={0} xstyle={[styles.stage, stylex.defaultMarker()]}>
-      <VStack gap={0} xstyle={[styles.field, isShort && styles.fieldShort]}>
+      <VStack
+        gap={0}
+        xstyle={[styles.field, isShort && styles.fieldShort, isTall && styles.fieldTall]}
+      >
         {map ? <FrontMap map={map} /> : null}
         {far ? <Ground army={far} side="far" /> : null}
         <Ground army={near} side="near" />
@@ -264,6 +269,9 @@ const styles = stylex.create({
       [pageLayout.sidewaysWidePhoneMedia]: "200px",
     },
     backgroundColor: awbrnVars.ink800,
+  },
+  fieldTall: {
+    minBlockSize: { default: null, "@media (min-width: 1400px)": "640px" },
   },
   fieldShort: {
     blockSize: { default: "336px", [pageLayout.sidewaysMedia]: "200px" },

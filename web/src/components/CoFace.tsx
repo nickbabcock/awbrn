@@ -10,12 +10,8 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 
 /**
- * A commander's face on their army's color, at 32px or 64px so the portrait is
- * never resampled. Larger pictures are `CoArt`.
- *
- * `isOpenSeat` is only for a seat someone can still take. A seat whose
- * commander is unknown draws a question mark instead, so it never reads as a
- * seat to take.
+ * A commander's face on their army's color, at 32px or 64px so it is never resampled.
+ * `isOpenSeat` is only for a seat someone can still take.
  */
 export function CoFace({
   coKey,
@@ -74,11 +70,7 @@ export function CoFace({
   );
 }
 
-/**
- * A commander's portrait cell from the sheet, drawn at `scale`. Scaling the
- * background box keeps the cell on whole pixels, so the art stays crisp
- * instead of being resampled by a transform.
- */
+/** A commander's portrait cell, scaled by its background box so the art stays crisp. */
 export function PortraitSprite({
   portrait,
   scale,
