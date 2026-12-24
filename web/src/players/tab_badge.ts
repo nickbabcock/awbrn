@@ -39,8 +39,7 @@ const GRASS = "#c0e030";
 
 /** The tank on a 16-pixel grid: hull, turret and gun, then the gaps in its tracks. */
 const TANK =
-  "M7 3h6v1h1v3h1v5h-1v1H2v-1H1V9h1V8h2V7h3V6H1V4h6z" +
-  "M3 10h2v2H3zM7 10h2v2H7zM11 10h2v2h-2z";
+  "M7 3h6v1h1v3h1v5h-1v1H2v-1H1V9h1V8h2V7h3V6H1V4h6zM3 10h2v2H3zM7 10h2v2H7zM11 10h2v2h-2z";
 
 /**
  * The brand mark: a tank on the board's grass.
