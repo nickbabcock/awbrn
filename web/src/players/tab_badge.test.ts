@@ -56,8 +56,8 @@ describe("faviconDataUrl", () => {
     const many = decodeURIComponent(faviconDataUrl(12));
     const few = decodeURIComponent(faviconDataUrl(2));
     expect(many).toContain(">9+<");
-    expect(many).toContain('font-size="10"');
-    expect(few).toContain('font-size="13"');
+    expect(many).toContain('font-size="11"');
+    expect(few).toContain('font-size="14"');
   });
 
   it("matches the static icon the page carries before it runs", () => {
