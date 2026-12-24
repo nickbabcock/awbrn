@@ -251,7 +251,7 @@ describe("the frames that open a connection", () => {
     const { state } = after([opening(board(3, [{ status: "timed-out" }, {}]))]);
     expect(state.livePost?.turn.day).toBe(3);
     expect(state.activeSlot).toBe(0);
-    expect(state.falls.get(0)).toEqual({ day: null, reason: "Clock ran out" });
+    expect(state.falls.get(0)).toEqual({ day: null, reason: "Timed out" });
   });
 
   it("show a watcher of a fogged match no turn", () => {

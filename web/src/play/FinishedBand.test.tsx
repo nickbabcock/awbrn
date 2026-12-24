@@ -19,8 +19,8 @@ vi.mock("#/maps/maps.queries.ts", () => ({
 const seat = (slotIndex: number, userId: string | null) =>
   ({ slotIndex, userId, userName: `Name ${slotIndex}`, factionId: 1, coId: 1 }) as MatchHistorySeat;
 
-/** Where the links of a finished match lead, in the order Tab takes them. */
-async function linksOf(seats: MatchHistorySeat[], playerSlotIndexes: number[]) {
+/** A finished match's markup, and where its links lead, in the order Tab takes them. */
+async function bandOf(seats: MatchHistorySeat[], playerSlotIndexes: number[]) {
   const entry = {
     matchId: "m1",
     mapId: "map1",
@@ -43,12 +43,19 @@ async function linksOf(seats: MatchHistorySeat[], playerSlotIndexes: number[]) {
   // A link opened inside another would show here as two openings in a row.
   const tags = html.match(/<a\b|<\/a>/g) ?? [];
   expect(tags.every((tag, index) => tag === (index % 2 === 0 ? "<a" : "</a>"))).toBe(true);
-  return Array.from(html.matchAll(/<a\b[^>]*\shref="([^"]*)"/g), ([, href]) => href);
+  const links = Array.from(html.matchAll(/<a\b[^>]*\shref="([^"]*)"/g), ([, href]) => href);
+  return { html, links };
 }
 
 it("links a finished match to its replay, then each opponent with an account", async () => {
   const seats = [seat(0, "me"), seat(1, "u1"), seat(2, null), seat(3, "u3")];
-  expect(await linksOf(seats, [0])).toEqual(["/matches/m1", "/players/u1", "/players/u3"]);
-  // A hotseat player faced themselves.
-  expect(await linksOf([seat(0, "me"), seat(1, "me")], [0, 1])).toEqual(["/matches/m1"]);
+  const { links } = await bandOf(seats, [0]);
+  expect(links).toEqual(["/matches/m1", "/players/u1", "/players/u3"]);
+});
+
+it("names no opponent of a hotseat match", async () => {
+  const { html, links } = await bandOf([seat(0, "me"), seat(1, "me")], [0, 1]);
+  expect(links).toEqual(["/matches/m1"]);
+  expect(html).toContain('aria-label="Hotseat, Isle"');
+  expect(html).not.toMatch(/against|Name 0/);
 });

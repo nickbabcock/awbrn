@@ -45,8 +45,7 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
   // A winner's own record says nothing of how the other army went.
   const reason = own[0]?.reason ?? (enemies.length === 1 ? enemies[0]!.reason : null);
   const rating = isHotseat ? null : ratingMove(own[0]);
-  const named = enemies.length > 0 ? enemies : own;
-  const isCrowd = named.length > 1;
+  const isCrowd = enemies.length > 1;
   return (
     <HStack
       xstyle={[
@@ -59,7 +58,12 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
       <VStack gap={0} xstyle={styles.words}>
         <Heading level={3} xstyle={[styles.result, !isWin && styles.notWon]}>
           <Link
-            aria-label={`${label} against ${named.map((seat) => seat.userName).join(", ")}, ${entry.mapName}`}
+            aria-label={[
+              enemies.length > 0
+                ? `${label} against ${enemies.map((seat) => seat.userName).join(", ")}`
+                : label,
+              entry.mapName,
+            ].join(", ")}
             params={{ matchId: entry.matchId }}
             to="/matches/$matchId"
             {...stylex.props(rowLinkStyles.stretch, styles.replay)}
@@ -67,22 +71,24 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
             {label}
           </Link>
         </Heading>
-        <b {...stylex.props(styles.against, isCrowd && styles.crowd)}>
-          against
-          {named.map((seat, index) => (
-            <span key={seat.slotIndex} {...stylex.props(styles.opponent)}>
-              {seat.userId && enemies.length > 0 ? (
-                <PlayerLink reach={isCrowd ? "line" : "target"} userId={seat.userId}>
+        {enemies.length === 0 ? null : (
+          <b {...stylex.props(styles.against, isCrowd && styles.crowd)}>
+            against
+            {enemies.map((seat, index) => (
+              <span key={seat.slotIndex} {...stylex.props(styles.opponent)}>
+                {seat.userId ? (
+                  <PlayerLink reach={isCrowd ? "line" : "target"} userId={seat.userId}>
+                    <span {...stylex.props(styles.name)}>{seat.userName}</span>
+                  </PlayerLink>
+                ) : (
                   <span {...stylex.props(styles.name)}>{seat.userName}</span>
-                </PlayerLink>
-              ) : (
-                <span {...stylex.props(styles.name)}>{seat.userName}</span>
-              )}
-              {index < named.length - 1 ? "," : null}
-            </span>
-          ))}
-          <VisuallyHidden>{armyWords(enemy)}</VisuallyHidden>
-        </b>
+                )}
+                {index < enemies.length - 1 ? "," : null}
+              </span>
+            ))}
+            <VisuallyHidden>{armyWords(enemy)}</VisuallyHidden>
+          </b>
+        )}
         <span {...stylex.props(styles.quiet)}>
           {reason ? `${formatSeatResultReason(null, reason)}, ` : null}
           {entry.mapName}, <LocalDay at={entry.completedAt} />

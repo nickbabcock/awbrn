@@ -764,9 +764,9 @@ const styles = stylex.create({
     minInlineSize: 0,
     lineHeight: 1.1,
   },
-  // Held sideways there is room for it only once the power is chosen.
+  // In a small window there is room for it only once the power is chosen.
   effect: {
-    display: { default: "block", [flankSize.side]: "none" },
+    display: { default: "block", [flankSize.shorter]: "none", [flankSize.side]: "none" },
     fontStretch: "100%",
     letterSpacing: 0,
   },
@@ -806,12 +806,13 @@ const styles = stylex.create({
     inlineSize: "100%",
   },
   // The one part that gives way: what stands under the army at its head, and
-  // its lists at its foot over the keys.
+  // its lists at its foot. It is cut short before it can cover the keys.
   rest: {
     flexGrow: 1,
     flexShrink: 1,
     gap: "10px",
     minBlockSize: 0,
+    overflowY: "clip",
   },
   foot: {
     flexShrink: 0,

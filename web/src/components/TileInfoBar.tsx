@@ -335,36 +335,30 @@ function Coordinates({ tile }: { tile: HoveredTile }) {
 
 /**
  * What the board does not show of the tile under the cursor: its shelter, what
- * is left of a capture, and the unit's cargo, ammo and fuel. Its room is held
- * while the cursor is on nothing, so what stands around it stays put.
+ * is left of a capture, and the unit's cargo, ammo and fuel.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
-  const unit = tile?.unit;
+  if (tile === null) return null;
+  const unit = tile.unit;
   const stock = unit === undefined ? null : stockWords(unit);
   return (
     <section aria-label="Tile under the cursor" {...stylex.props(docked.window)}>
-      {tile === null ? null : (
+      <HStack align="center" as="span" gap={2}>
+        <b {...stylex.props(docked.windowName)}>{tile.terrainName}</b>
+        <DefenseStars count={tile.defenseStars} />
+      </HStack>
+      {tile.captureRemaining === undefined ? null : <span>{tile.captureRemaining} to capture</span>}
+      {stock === null || unit === undefined ? null : (
         <>
-          <HStack align="center" as="span" gap={2}>
-            <b {...stylex.props(docked.windowName)}>{tile.terrainName}</b>
-            <DefenseStars count={tile.defenseStars} />
+          <HStack align="center" as="span" gap={2} xstyle={docked.windowUnit}>
+            <b {...stylex.props(docked.windowName)}>{unit.name}</b>
+            <Cargo units={unit.loadedUnits} />
           </HStack>
-          {tile.captureRemaining === undefined ? null : (
-            <span>{tile.captureRemaining} to capture</span>
-          )}
-          {stock === null || unit === undefined ? null : (
-            <>
-              <HStack align="center" as="span" gap={2} xstyle={docked.windowUnit}>
-                <b {...stylex.props(docked.windowName)}>{unit.name}</b>
-                <Cargo units={unit.loadedUnits} />
-              </HStack>
-              <span>{stock}</span>
-            </>
-          )}
-          {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
+          <span>{stock}</span>
         </>
       )}
+      {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
     </section>
   );
 }
