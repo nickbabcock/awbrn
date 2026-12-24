@@ -35,13 +35,13 @@ const NO_PLATE = "@media (max-width: 1399px)";
 /** How far each row of ground reaches, in tiles, at each width. */
 const REACH = {
   near: {
-    desk: [15, 15, 14, 11, 9, 10, 11, 9, 11, 10, 9, 8],
+    desk: [15, 15, 14, 11, 9, 10, 11, 9, 11, 10, 9, 8, 9, 8],
     tablet: [9, 9, 8, 7, 6, 7, 7, 6, 7, 6, 6, 5],
     phone: [20, 20, 3, 4, 3, 4, 4, 3],
     sideways: [9, 9, 6, 5, 5],
   },
   far: {
-    desk: [7, 7, 7, 7, 6, 5, 7, 6, 5, 6, 7, 5],
+    desk: [7, 7, 7, 7, 6, 5, 7, 6, 5, 6, 7, 5, 6, 7],
     tablet: [5, 5, 5, 5, 4, 3, 5, 4, 3, 4, 5, 3],
     phone: [0, 0, 4, 4, 3, 3, 4, 3],
     sideways: [4, 4, 3, 3, 3],

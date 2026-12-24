@@ -416,10 +416,11 @@ const styles = stylex.create({
     gap: "3px",
     marginBlockStart: "auto",
   },
-  // About three rows stay in sight, or as many as there are.
+  // About three rows stay in sight, two in the smallest window, or as many as there are.
   logRoom: (rows: number) => ({
     minBlockSize: {
       default: `${rows * 26}px`,
+      [flankSize.shorterNarrow]: `${Math.min(rows, 2) * 26}px`,
       [pageLayout.coarseMedia]: `${rows * 44}px`,
     },
   }),

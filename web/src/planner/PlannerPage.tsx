@@ -363,26 +363,12 @@ export function PlannerPage() {
 
         <StandbyBoard runner={runner} />
         <Grid align="start" gap={4} xstyle={styles.layout}>
-          {planner ? (
-            <Grid aria-label="Army to plan" gap={2} role="group" xstyle={styles.armies}>
-              {planner.summary.players.map((player) => (
-                <ArmyRow
-                  isPlanned={firstPlayerId === String(player.playerId)}
-                  key={player.playerId}
-                  onChange={(change) => updateSeat(player.playerId, change)}
-                  onChangeCo={(coId) => changeCo(player.playerId, coId)}
-                  onPlan={() => setFirstPlayerId(String(player.playerId))}
-                  player={player}
-                  seat={seatFor(player.playerId)}
-                />
-              ))}
-            </Grid>
-          ) : (
+          {planner ? null : (
             <Stack xstyle={styles.stage}>
               <BothSides />
             </Stack>
           )}
-          <VStack as="section" aria-label="Planner setup" gap={4}>
+          <VStack as="section" aria-label="Planner setup" gap={4} xstyle={styles.setup}>
             <Card padding={4}>
               <VStack gap={4}>
                 <VStack gap={2}>
@@ -457,6 +443,21 @@ export function PlannerPage() {
               </VStack>
             </Card>
           </VStack>
+          {planner ? (
+            <Grid aria-label="Army to plan" gap={2} role="group" xstyle={styles.armies}>
+              {planner.summary.players.map((player) => (
+                <ArmyRow
+                  isPlanned={firstPlayerId === String(player.playerId)}
+                  key={player.playerId}
+                  onChange={(change) => updateSeat(player.playerId, change)}
+                  onChangeCo={(coId) => changeCo(player.playerId, coId)}
+                  onPlan={() => setFirstPlayerId(String(player.playerId))}
+                  player={player}
+                  seat={seatFor(player.playerId)}
+                />
+              ))}
+            </Grid>
+          ) : null}
         </Grid>
       </VStack>
     </Page>
@@ -629,6 +630,11 @@ const styles = stylex.create({
   stage: {
     position: "relative",
     aspectRatio: "3 / 2",
+  },
+  // Beside the armies on a desk, and before them on a phone.
+  setup: {
+    gridColumn: { default: null, [pageLayout.desktopMedia]: "2" },
+    gridRow: { default: null, [pageLayout.desktopMedia]: "1" },
   },
   armies: {
     gridTemplateColumns: "repeat(auto-fill, minmax(min(280px, 100%), 1fr))",

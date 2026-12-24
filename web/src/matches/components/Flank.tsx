@@ -534,7 +534,7 @@ const styles = stylex.create({
   },
   standCrowded: {
     blockSize: {
-      default: "132px",
+      default: "148px",
       [flankSize.wide]: "206px",
       [flankSize.short]: "132px",
       [flankSize.shorterNarrow]: "120px",
