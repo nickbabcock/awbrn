@@ -1236,6 +1236,26 @@ describe("an attack whose defender's commander fired first", () => {
   });
 });
 
+describe("a power used", () => {
+  it.each([
+    ["cop", "Double Time", "cop"],
+    ["scop", "Victory March", "scop"],
+    // One already spent as the board was read has no name to give.
+    ["none", null, null],
+  ])("is named as the commander on turn names it: %s", (type, name, level) => {
+    const post = {
+      units: [],
+      turn: { active_player: "p1" },
+      players: [
+        { id: "p0", commanders: [{ id: "andy" }], power_state: { type: "cop", commander_slot: 0 } },
+        { id: "p1", commanders: [{ id: "sami" }], power_state: { type, commander_slot: 0 } },
+      ],
+    } as unknown as Observation;
+    const events: ObservedEvent[] = [{ type: "public-event", kind: "power-activated" }];
+    expect(seenLogLine({ post, events })).toEqual({ kind: "usedPower", name, level });
+  });
+});
+
 describe("a seat leaving the match", () => {
   const STATUS: ObservedEvent = { type: "public-event", kind: "player-status-changed" };
   const seats = (...statuses: string[]) =>

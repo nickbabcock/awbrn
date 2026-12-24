@@ -17,6 +17,7 @@ import {
 } from "./match_clock.ts";
 import { advanceClockProgress, readClockProgress, startClockProgress } from "./match_clock.ts";
 import type { ClockAction } from "./match_clock.ts";
+import { timeLeftLabel } from "#/play/terms.ts";
 import type { MatchClock } from "./schemas.ts";
 
 const MINUTE = 60_000;
@@ -246,6 +247,7 @@ describe("clock formatting", () => {
   it("reads a spent clock as no time at all", () => {
     expect(formatClockDuration(0)).toBe("0s");
     expect(formatClockDuration(-5_000)).toBe("0s");
+    expect([-1, 0, 90_000].map(timeLeftLabel)).toEqual(["Overdue", "Overdue", "1m 30s left"]);
   });
 
   it("shows less than an hour as a face, and the two largest units over it", () => {

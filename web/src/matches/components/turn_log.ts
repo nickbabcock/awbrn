@@ -219,6 +219,12 @@ export function logRuns(lines: readonly DayLine[]): DayLine[][] {
   return runs;
 }
 
+/** Where a press on a row of the log goes: the line after the one being read, or its first. */
+export function nextOfRun(run: readonly DayLine[], currentIndex: number): number {
+  const now = run.findIndex(({ index }) => index === currentIndex);
+  return (run[now + 1] ?? run[0]!).index;
+}
+
 /** The days the outline holds actions on, first to last. */
 export function logDays(boundaries: readonly LogBoundary[]): number[] {
   const days: number[] = [];

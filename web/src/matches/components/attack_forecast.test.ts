@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aimedAttack,
   dealFigure,
   engagementLabel,
   healthBoxes,
@@ -9,7 +10,7 @@ import {
   span,
   takeFigure,
 } from "#/matches/components/attack_forecast.ts";
-import type { AttackForecast, Reply } from "#/wasm/awbrn_wasm.js";
+import type { AttackForecast, AttackPreview, Reply } from "#/wasm/awbrn_wasm.js";
 
 function reply(overrides: Partial<Reply> = {}): Reply {
   return { damage: { low: 18, high: 22 }, first: false, attacker: "survives", ...overrides };
@@ -25,6 +26,13 @@ function forecast(overrides: Partial<AttackForecast> = {}): AttackForecast {
     ...overrides,
   };
 }
+
+it("finds the target aimed at, and none before one is", () => {
+  const targets = [0, 1].map((x) => ({ forecast: forecast(), target: { x, y: 0 } }));
+  const preview = { targets } as unknown as AttackPreview;
+  expect(aimedAttack({ ...preview, aimed: 1 })).toBe(targets[1]);
+  expect(aimedAttack(preview)).toBeNull();
+});
 
 describe("span", () => {
   it("reads a spread as a range, and a bracket of one value as one figure", () => {

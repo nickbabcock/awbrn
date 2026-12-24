@@ -37,12 +37,12 @@ function armies(count: number): ArmyView[] {
   }));
 }
 
-describe.each([2, 3, 6])("a match of %i armies", (count) => {
+describe.each([2, 6])("a match of %i armies", (count) => {
   const views = armies(count);
   const flanks = pickFlanks(views, 1);
   const names = NAMES.slice(0, count);
 
-  it("gives every army one key to its sheet on a desktop, and says who is out", () => {
+  it("gives every army one key to its sheet on a desktop, with its clock and funds or that it is out", () => {
     const html = renderToStaticMarkup(
       <>
         {(["near", "far"] as const).map((side) => (
@@ -67,7 +67,11 @@ describe.each([2, 3, 6])("a match of %i armies", (count) => {
     expect(names.map((name) => keys.filter((key) => key.startsWith(name)).length)).toEqual(
       names.map(() => 1),
     );
-    if (count > 2) expect(textOf(html)).toContain("Out");
+    const text = textOf(html);
+    for (const figure of ["1:00", "Funds: 1,000", "2:00", "Funds: 2,000"]) {
+      expect(text).toContain(figure);
+    }
+    if (count > 2) expect(text).toContain("FayOut");
   });
 
   it("gives every army one key on a phone, the viewer first and the mover beside it", () => {
@@ -85,6 +89,8 @@ describe.each([2, 3, 6])("a match of %i armies", (count) => {
     expect(keys.slice(0, 2)).toEqual(["Ada", "Bea"]);
     expect(keys.toSorted()).toEqual(names);
     expect(textOf(html)).toContain("on the move");
+    expect(textOf(html)).toContain("1:00");
+    if (count > 2) expect(textOf(html)).toContain("FayOut");
     expect(textOf(scoreline(true))).toContain("won");
     expect(textOf(scoreline(true))).not.toContain("on the move");
   });

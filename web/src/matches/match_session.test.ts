@@ -1227,7 +1227,7 @@ describe("an answer to a reading", () => {
     const tile = { x: 4, y: 2 };
     let state: MatchSessionState = {
       ...reading(seated(4), 3),
-      told: new Map([[1, { kind: "waited", unit: null, tile }]]),
+      told: new Map([1, 2, 3].map((index) => [index, { kind: "waited", unit: null, tile }])),
     };
     const shown: [string, SessionEvent, number, ObservedEvent[]][] = [
       ["a jump back", jumpTo(1), 1, []],
@@ -1524,10 +1524,24 @@ describe("a match session over its socket", () => {
     expect(run.asked("reviewOutline")).toHaveLength(3);
   });
 
-  it("joining late, asks the host for the last turn's lines it was not open for", async () => {
+  it("joining late, asks the host for the last turn's lines, and goes to where they were", async () => {
     const run = harness();
     await connect(run, 4);
     expect(run.asked("reviewSummaries")).toEqual([{ type: "reviewSummaries", first: 1, last: 3 }]);
+
+    // A jump to one of them takes the camera to it.
+    const tile = { x: 3, y: 4 };
+    run.session.receive({
+      type: "reviewSummaries",
+      slotIndex: 0,
+      outcome: "said",
+      first: 1,
+      last: 3,
+      lines: [{ index: 1, summary: { kind: "waited", unit: "tank", tile } }],
+    });
+    run.session.seek({ index: 1, isScrub: false });
+    run.answer({ index: 1, latestIndex: 3, arrival: { kind: "jump", observation: board() } });
+    expect(run.cameras).toEqual([tile]);
   });
 
   it("holds a step until the outline comes, then takes it", async () => {
@@ -2158,5 +2172,19 @@ describe("a match session over its socket", () => {
     run.session.receive(update(1, { active: 1 }));
     expect(run.session.endTurn()).toBe(false);
     expect(run.asked("endTurn")).toHaveLength(1);
+  });
+
+  it("sends the power that was chosen, once, and only on the seat's own turn", async () => {
+    const run = harness();
+    await connect(run, 1);
+    expect(run.session.activatePower("scop")).toBe(true);
+    expect(run.session.activatePower("cop")).toBe(false);
+    expect(run.asked("activatePower")).toEqual([{ type: "activatePower", level: "scop" }]);
+
+    const waiting = harness();
+    await connect(waiting, 1);
+    waiting.session.receive(update(1, { active: 1 }));
+    expect(waiting.session.activatePower("cop")).toBe(false);
+    expect(waiting.asked("activatePower")).toEqual([]);
   });
 });

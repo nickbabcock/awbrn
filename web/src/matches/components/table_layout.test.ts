@@ -37,6 +37,9 @@ describe("openingScale", () => {
 
   it("never opens under 2x, and draws each map pixel on whole device pixels", () => {
     expect(openingScale({ width: 300, height: 300 }, map, 1)).toBe(2);
+    // 5.25 device pixels for 2x is the nearest, 5; 10.5 for 4x is what fits in it, 10.
+    expect(openingScale({ width: 300, height: 300 }, map, 2.625)).toBe(5 / 2.625);
+    expect(openingScale({ width: 9999, height: 9999 }, map, 2.625)).toBe(10 / 2.625);
     for (const ratio of [1.25, 1.5, 1.75, 2, 2.625]) {
       deviceCount(openingScale({ width: 1100, height: 900 }, map, ratio), ratio);
     }

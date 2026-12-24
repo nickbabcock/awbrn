@@ -23,6 +23,7 @@ import {
   dayLines,
   logDays,
   logRuns,
+  nextOfRun,
   turnLines,
   type DayLine,
   type LogBoundary,
@@ -257,8 +258,7 @@ function LogList({
         const row = (
           <LogRow
             factionCode={army?.entry.displayFactionCode ?? null}
-            // A run is stepped through, press by press.
-            index={(run[now + 1] ?? line).index}
+            index={nextOfRun(run, currentIndex)}
             isDisabled={isDisabled}
             isLater={line.index > currentIndex}
             isNow={now >= 0}

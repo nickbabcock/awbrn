@@ -84,10 +84,28 @@ describe("placeLabels", () => {
     }
   });
 
-  it("covers the route before it covers a unit", () => {
-    const units = [tile(5, 3), tile(5, 5), tile(4, 3), tile(6, 3), tile(4, 5), tile(6, 5)];
-    const [label] = placeLabels([tile(5, 4)], [LABEL], undefined, SURFACE, units, [tile(6, 4)]);
-    for (const unit of units) expect(isApart(label!, asBox(unit))).toBe(true);
+  it("covers the route before it covers a unit, and neither where a spot is free", () => {
+    const route = tile(6, 4);
+    const corner = tile(6, 5);
+    const units = [tile(4, 3), tile(5, 3), tile(6, 3), tile(4, 4), tile(4, 5), tile(5, 5)];
+    const place = (friends: typeof units) =>
+      placeLabels([tile(5, 4)], [LABEL], undefined, SURFACE, friends, [route])[0]!;
+    const crowded = [...units, corner];
+    for (const unit of crowded) expect(isApart(place(crowded), asBox(unit))).toBe(true);
+    for (const taken of [...units, route]) {
+      expect(isApart(place(units), asBox(taken))).toBe(true);
+    }
+  });
+
+  it("gives the target aimed at the spot two of them want", () => {
+    // Each fits best between the two: above the lower, and below the upper.
+    const rivals = [tile(5, 2), tile(5, 0)];
+    const best = rivals.map((rival) => placeLabels([rival], [LABEL], 0, SURFACE, rivals)[0]);
+    for (const aimed of [0, 1]) {
+      const labels = placeLabels(rivals, [LABEL, LABEL], aimed, SURFACE, []);
+      expect(labels[aimed]).toEqual(best[aimed]);
+      expect(labels[1 - aimed]).not.toEqual(best[1 - aimed]);
+    }
   });
 
   it("gives every target on the board a place, however crowded", () => {

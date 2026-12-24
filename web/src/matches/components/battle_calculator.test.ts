@@ -190,7 +190,14 @@ describe("side context", () => {
     const colin = { ...hidden, commander: "colin" as const, power: "scop" as const };
     expect(missingFigures(colin)).toEqual(["funds"]);
     expect(completeSide(colin)).toBeNull();
-    expect(missingFigures({ ...colin, commander: "kindle" })).toEqual(["properties"]);
+    const rich = { ...colin, funds: 5000 };
+    expect(completeSide(rich)).toMatchObject({ funds: 5000 });
+    expect(completeSide({ ...rich, power: "cop" })).toMatchObject({ funds: 0 });
+
+    const kindle = { ...hidden, commander: "kindle" as const, power: "scop" as const };
+    expect(missingFigures(kindle)).toEqual(["properties"]);
+    // A tower is a property, so its two are the fewest there can be.
+    expect(completeSide({ ...kindle, properties: 1 })).toMatchObject({ properties: 2 });
     expect(missingFigures(sideFrom(entry()))).toEqual(["com towers"]);
   });
 

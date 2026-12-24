@@ -5,6 +5,7 @@ import {
   dayStarts,
   logDays,
   logRuns,
+  nextOfRun,
   reviewHeading,
   turnLines,
   turnLogBoundaries,
@@ -91,6 +92,12 @@ describe("turn log", () => {
       property: "city",
       tile,
     });
+    const struck = (owner: string, isDestroyed = false): LogLine => ({
+      kind: "struck",
+      victim: { isOwn: false, unit: "tank", owner },
+      isDestroyed,
+      tile,
+    });
     const built: LogLine = { kind: "built", unit: "tank", tile };
     const acts: [number, LogLine | null][] = [
       [0, null],
@@ -106,6 +113,10 @@ describe("turn log", () => {
       [0, { kind: "endedTurn" }],
       [1, built],
       [1, built],
+      [1, struck("0")],
+      [1, struck("0")],
+      [1, struck("2")],
+      [1, struck("2", true)],
     ];
     const day = [
       { day: 1, actingSlot: null },
@@ -120,7 +131,15 @@ describe("turn log", () => {
       [9],
       [10],
       [12, 13],
+      [14, 15],
+      [16],
+      [17],
     ]);
+  });
+
+  it("steps through a row press by press, from its first line", () => {
+    const run = dayLines(outline, 1).slice(1, 4);
+    expect([1, 2, 3, 4].map((index) => nextOfRun(run, index))).toEqual([2, 3, 4, 2]);
   });
 
   it("lists the days that hold actions", () => {

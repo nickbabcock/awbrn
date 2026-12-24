@@ -43,5 +43,9 @@ describe("a board moment's words", () => {
       coKey: "sami",
       announcement: "Ash's Super CO Power, Victory March.",
     });
+    const normal = { ...turn, kind: "power" } as const;
+    expect(momentWords(normal, roster, { nameOf, names: "none" }).announcement).toBe(
+      "Ash's CO Power, Double Time.",
+    );
   });
 });

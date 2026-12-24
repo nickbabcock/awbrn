@@ -107,7 +107,10 @@ describe("formatReportResult", () => {
       label: "Won",
       isWin: true,
     });
-    expect(formatReportResult({ ...result, outcome: "draw" }).label).toBe("Draw");
+    expect(formatReportResult({ ...result, outcome: "draw" })).toEqual({
+      label: "Draw",
+      isWin: false,
+    });
     expect(formatReportResult({ ...result, outcome: null }).label).toBe("No result");
   });
 
