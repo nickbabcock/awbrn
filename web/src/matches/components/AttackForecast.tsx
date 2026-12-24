@@ -264,7 +264,7 @@ function BoardLabels({
         return index === aimed ? (
           <Plate aim={aim} entry={entry} isSmall={isSmall} key={key} preview={preview} />
         ) : (
-          <span key={key} {...stylex.props(styles.label)}>
+          <span key={key} {...stylex.props(styles.label, aimed !== -1 && styles.labelQuiet)}>
             <Exchange forecast={aim.forecast} />
           </span>
         );
@@ -516,6 +516,11 @@ const styles = stylex.create({
     fontWeight: 600,
     lineHeight: 1.35,
     whiteSpace: "nowrap",
+  },
+  // Another target is aimed at. The ground stays whole, so the figures still read.
+  labelQuiet: {
+    outlineColor: awbrnVars.ink600,
+    color: awbrnVars.ink600,
   },
   // Three tiles wide, on the ground beside the target.
   plate: {
