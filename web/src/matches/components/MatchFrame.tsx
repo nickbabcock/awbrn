@@ -18,8 +18,7 @@ import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import { SIDEWAYS_QUERY, UPRIGHT_PHONE_QUERY } from "#/ui/layout.ts";
-import { useDockSettle } from "#/matches/components/dock_settle.ts";
-import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { useDockSettle, type DockSettle } from "#/matches/components/dock_settle.ts";
 import { useQuietTip } from "#/components/tip_quiet.ts";
 
 const INSET_TOP = "env(safe-area-inset-top, 0px)";
@@ -320,34 +319,25 @@ export function SignInKey({ size }: { size: "notice" | "dock" }) {
   );
 }
 
-/**
- * An icon key in the color of the ground it stands on. With `href` it is a
- * link to a file (Download the replay archive) rather than a command.
- */
+/** An icon key in the color of the ground it stands on. */
 export function InkIconKey({
-  href,
   icon,
   isDisabled,
-  isPressed,
   label,
   onPress,
   xstyle,
 }: {
   icon: typeof IconEye;
   isDisabled?: boolean;
-  /** Set for a key that stays down. */
-  isPressed?: boolean;
   label: string;
+  onPress: () => void;
   xstyle?: stylex.StyleXStyles;
-} & ({ href: string; onPress?: never } | { href?: never; onPress: () => void })) {
-  const link = href === undefined ? {} : ({ as: "a", href } as const);
+}) {
   // A key a closing sheet hands the focus back to keeps its tooltip shut.
   const { ref, tip } = useQuietTip(label, label);
   return (
     <>
       <Button
-        {...link}
-        aria-pressed={isPressed}
         icon={<Icon icon={icon} />}
         isDisabled={isDisabled}
         isIconOnly
@@ -355,31 +345,15 @@ export function InkIconKey({
         onClick={onPress}
         ref={ref}
         variant="secondary"
-        xstyle={[
-          quietKey.outline,
-          matchKeyStyles.square,
-          isPressed && matchKeyStyles.pressed,
-          xstyle,
-        ]}
+        xstyle={[quietKey.outline, matchKeyStyles.square, xstyle]}
       />
       {tip}
     </>
   );
 }
 
-export function DockRow({
-  children,
-  guard = null,
-  onEndTurnAsk = () => {},
-  returns = 0,
-}: {
-  children: ReactNode;
-  /** The page's {@link TapGuard}, with what it is told ({@link useDockSettle}). */
-  guard?: { current: TapGuard } | null;
-  onEndTurnAsk?: () => void;
-  returns?: number;
-}) {
-  const { settleMs, onClickCapture } = useDockSettle(guard, returns, onEndTurnAsk);
+export function DockRow({ children, settle }: { children: ReactNode; settle?: DockSettle }) {
+  const { settleMs, onClickCapture } = useDockSettle(settle);
   return (
     <HStack
       align="stretch"
@@ -407,12 +381,6 @@ const dockFadeIn = stylex.keyframes({
 
 const PHONE = pageLayout.uprightPhoneMedia;
 const SIDE = pageLayout.sidewaysMedia;
-
-const place = stylex.create({
-  overBoard: { gridArea: "table" },
-});
-/** Where what stands over the board goes in the frame's grid. */
-export const overBoard = place.overBoard;
 
 const styles = stylex.create({
   screen: {

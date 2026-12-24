@@ -7,7 +7,7 @@ import { FactionLogo } from "#/components/FactionLogo.tsx";
 import {
   ArmyFace,
   coName,
-  formatFigure,
+  fundsOf,
   powerName,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
@@ -24,16 +24,16 @@ import { factionColorVar } from "#/ui/faction_colors.ts";
  */
 export function Scoreline({
   flanks,
-  isLit = ({ army }) => army.isActive,
-  isOver = false,
+  isLit,
+  isOver,
   onOpen,
   viewerTeam = null,
 }: {
   flanks: Flanks;
-  /** Which side wears the full color: the army on the move, unless said. */
-  isLit?: (view: ArmyView) => boolean;
+  /** Which side wears the full color: the army on the move, or the winner. */
+  isLit: (view: ArmyView) => boolean;
   /** The match has ended: the lit side won, and nobody is on the move. */
-  isOver?: boolean;
+  isOver: boolean;
   onOpen: (playerId: number) => void;
   viewerTeam?: number | null;
 }) {
@@ -114,11 +114,6 @@ export function Scoreline({
       )}
     </>
   );
-}
-
-function fundsOf({ army, isRecordOnly }: ArmyView): string | null {
-  const funds = army.entry.stats.funds;
-  return isRecordOnly || funds === undefined ? null : formatFigure(funds);
 }
 
 function Half({

@@ -85,20 +85,25 @@ export function pressGuard(
   return tell(guard, { type: "press", key, detail: event.detail, pointerId });
 }
 
+/** What a dock that takes a review bar's place is told of the review. */
+export interface DockSettle {
+  guard: { current: TapGuard };
+  /** The session's count of returns to live. */
+  returns: number;
+  /** Put the end-turn question for a press the guard held. */
+  onEndTurnAsk: () => void;
+}
+
 /**
- * The dock's side of the {@link TapGuard}: `returns` is the session's count
- * of returns to live. `settleMs` is what is left of the window, which the
- * dock fades in over; under reduced motion the dock is there at once, and
- * the window still holds.
+ * The dock's side of the {@link TapGuard}. `settleMs` is what is left of the
+ * window, which the dock fades in over; under reduced motion the dock is there
+ * at once, and the window still holds.
  */
-export function useDockSettle(
-  guard: { current: TapGuard } | null,
-  returns: number,
-  onEndTurnAsk: () => void,
-) {
+export function useDockSettle(settle: DockSettle | undefined) {
+  const { guard, returns = 0 } = settle ?? {};
   const [settleMs, setSettleMs] = useState(0);
   useLayoutEffect(() => {
-    if (guard === null) return;
+    if (guard === undefined) return;
     const now = performance.now();
     tell(guard, { type: "returned", returns }, now);
     setSettleMs(Math.max(guard.current.until - now, 0));
@@ -109,7 +114,7 @@ export function useDockSettle(
     return () => window.clearTimeout(timer);
   }, [settleMs]);
   const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
-    if (guard === null) return;
+    if (settle === undefined) return;
     const target = event.target instanceof Element ? event.target : null;
     const key: GuardedKey =
       target?.closest('[aria-disabled="true"]') != null
@@ -117,11 +122,11 @@ export function useDockSettle(
         : target?.closest(`[${END_TURN_KEY}]`) != null
           ? "dockEndTurn"
           : "dock";
-    const press = pressGuard(guard, key, event);
+    const press = pressGuard(settle.guard, key, event);
     if (press === "act") return;
     event.preventDefault();
     event.stopPropagation();
-    if (press === "ask") onEndTurnAsk();
+    if (press === "ask") settle.onEndTurnAsk();
   };
   return { settleMs, onClickCapture };
 }

@@ -156,24 +156,6 @@ function ReachFigure({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ReachGrid({
-  reach,
-  xstyle,
-}: {
-  reach: InspectedUnitReadout;
-  xstyle?: stylex.StyleXStyles;
-}) {
-  return (
-    <Stack as="span" xstyle={[docked.reach, xstyle]}>
-      {reachFigures(reach).map((figure) => (
-        <Stack as="span" key={figure.label} xstyle={docked.reachCell}>
-          <ReachFigure {...figure} />
-        </Stack>
-      ))}
-    </Stack>
-  );
-}
-
 /**
  * The reach of the unit being read, under the tile's own figures. Off that
  * unit's tile it is headed by the unit: unnamed, its figures would read as
@@ -182,13 +164,9 @@ function ReachGrid({
 export function ReachBlock({
   reach,
   tile,
-  headStyle,
-  xstyle,
 }: {
   reach: InspectedUnitReadout;
   tile: HoveredTile | null;
-  headStyle?: stylex.StyleXStyles;
-  xstyle?: stylex.StyleXStyles;
 }) {
   const isUnderPointer = tile?.x === reach.position.x && tile.y === reach.position.y;
   return (
@@ -197,10 +175,16 @@ export function ReachBlock({
         <ArtBlock
           art={<UnitArt factionCode={reach.factionCode} unit={reach.unit} />}
           name={reach.name}
-          xstyle={headStyle}
+          xstyle={docked.sheetLine}
         />
       )}
-      <ReachGrid reach={reach} xstyle={xstyle} />
+      <Stack as="span" xstyle={docked.reach}>
+        {reachFigures(reach).map((figure) => (
+          <Stack as="span" key={figure.label} xstyle={docked.reachCell}>
+            <ReachFigure {...figure} />
+          </Stack>
+        ))}
+      </Stack>
     </>
   );
 }
@@ -490,14 +474,7 @@ export function TileDetails() {
           )}
         </ArtBlock>
       )}
-      {reach === null ? null : (
-        <ReachBlock
-          headStyle={docked.sheetLine}
-          reach={reach}
-          tile={tile}
-          xstyle={docked.sheetReach}
-        />
-      )}
+      {reach === null ? null : <ReachBlock reach={reach} tile={tile} />}
     </VStack>
   );
 }
@@ -590,9 +567,6 @@ const docked = stylex.create({
     display: "grid",
     gridAutoFlow: "column",
     gridAutoColumns: "minmax(0, 1fr)",
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
   },
   reachCell: {
     display: "grid",
@@ -663,8 +637,5 @@ const docked = stylex.create({
     borderBlockEndColor: awbrnVars.rule,
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: borderVars["--border-width"],
-  },
-  sheetReach: {
-    borderBlockStartWidth: 0,
   },
 });

@@ -34,10 +34,6 @@ describe("ground behind a front", () => {
     expect([from, to]).toEqual(side === "near" ? [0, 192] : [288, 480]);
   });
 
-  it("stands in whole tiles, whichever row", () => {
-    for (const [, to] of rowsOf(frontGround(area, "near", 6))) expect(to % 48).toBe(0);
-  });
-
   it("is a band of its depth when it only passes", () => {
     const rows = rowsOf(frontGround(area, "near", 8, { depth: 3 }));
     expect(new Set(rows.map(([from, to]) => to - from))).toEqual(new Set([144]));

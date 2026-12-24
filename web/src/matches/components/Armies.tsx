@@ -53,21 +53,15 @@ export interface ArmyView {
    * figures that are not coming.
    */
   isRecordOnly?: boolean;
-  /**
-   * The army is drawn from the live match, so a power going on lands with
-   * motion. Loading, a replay and a review only ever cut.
-   */
-  isLive?: boolean;
 }
 
-export interface PowerControl {
-  activating: ActivatablePowerLevel | undefined;
-  /** Set only for the viewer's army on the viewer's turn. */
-  onActivate?: (level: ActivatablePowerLevel) => void;
-}
+export const formatFigure = (value: number) => value.toLocaleString("en-US");
 
-export const formatFigure = (value: number | undefined) =>
-  value === undefined ? "--" : value.toLocaleString("en-US");
+/** An army's funds, or null where the viewer is not told them. */
+export function fundsOf({ army, isRecordOnly }: ArmyView): string | null {
+  const { funds } = army.entry.stats;
+  return isRecordOnly || funds === undefined ? null : formatFigure(funds);
+}
 
 /** `Out · Day 11`, or `Out` when the day is not known. */
 export function outMark(fall: ArmyFall | null | undefined): string {
@@ -209,11 +203,9 @@ export function formatStars(charged: number): string {
 /** A commander's face from the portrait sheet, on the army's color. */
 export function ArmyFace({
   entry,
-  scale = 1,
   xstyle,
 }: {
   entry: PlayerRosterEntry;
-  scale?: 1 | 2;
   xstyle?: stylex.StyleXStyles;
 }) {
   const portrait = getCoPortrait(entry.coKey);
@@ -230,9 +222,9 @@ export function ArmyFace({
     >
       {portrait?.key === DEFAULT_CO_PORTRAIT_KEY ? (
         // The "no CO" portrait is a red X, which reads as an army that is out.
-        <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28 * scale} />
+        <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28} />
       ) : portrait ? (
-        <PortraitSprite portrait={portrait} scale={scale} />
+        <PortraitSprite portrait={portrait} scale={1} />
       ) : null}
     </HStack>
   );
@@ -278,15 +270,16 @@ export function armyFigures(entry: PlayerRosterEntry): { label: string; value: s
 export function ArmySheet({
   hasMoney,
   isOpen,
+  onActivate,
   onOpenChange,
-  power,
   view,
 }: {
   /** The funds and the income, where the screen has no room for them. */
   hasMoney: boolean;
   isOpen: boolean;
+  /** Set while this army's power is the viewer's to use. */
+  onActivate?: (level: ActivatablePowerLevel) => void;
   onOpenChange: (isOpen: boolean) => void;
-  power?: PowerControl;
   view: ArmyView | null;
 }) {
   // No army has been opened yet. Once one has, it stays while the sheet closes.
@@ -358,11 +351,9 @@ export function ArmySheet({
                 key={level}
                 level={level}
                 onPress={
-                  power?.onActivate &&
-                  power.activating === undefined &&
-                  canActivatePower(entry, level)
+                  onActivate && canActivatePower(entry, level)
                     ? () => {
-                        power.onActivate?.(level);
+                        onActivate(level);
                         onOpenChange(false);
                       }
                     : undefined

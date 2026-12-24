@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 
 /**
@@ -54,6 +54,23 @@ export function useBoardCover(runner: GameRunner): (ordersTop: number | null) =>
     };
   }, [runner]);
   return coverBoard;
+}
+
+/** {@link useBoardCover} for the targets in reach, and how far they rise over the board's foot. */
+export function useTargetsCover(
+  board: RefObject<HTMLElement | null>,
+  coverBoard: (top: number | null) => void,
+): { coverByTargets: (top: number | null) => void; targetsRise: number } {
+  const [targetsRise, setTargetsRise] = useState(0);
+  const coverByTargets = useCallback(
+    (top: number | null) => {
+      const foot = board.current?.getBoundingClientRect().bottom;
+      setTargetsRise(top === null || foot === undefined ? 0 : Math.max(0, foot - top));
+      coverBoard(top);
+    },
+    [board, coverBoard],
+  );
+  return { coverByTargets, targetsRise };
 }
 
 /**

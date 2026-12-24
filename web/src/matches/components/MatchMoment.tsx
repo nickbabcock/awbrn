@@ -1,13 +1,12 @@
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Stack, VStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { getCoFullArt, standingHeight } from "#/components/co_full_art.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { readyPowers } from "#/matches/components/Armies.tsx";
 import {
-  freshMoment,
   momentWords,
   type MomentNames,
   type MomentWords,
@@ -37,7 +36,6 @@ export function MatchMoment({
   names,
   nameOf,
   nearSeat,
-  wordsStyle,
   yourSeat = null,
 }: {
   /** Whose turn is named as it begins, where the page does not say it large. */
@@ -46,7 +44,6 @@ export function MatchMoment({
   nameOf?: (playerId: number) => string | null;
   /** The seat on the near side, whose ground comes from there. */
   nearSeat: number | null;
-  wordsStyle?: stylex.StyleXStyles;
   /** The viewer's own seat. */
   yourSeat?: number | null;
 }) {
@@ -59,10 +56,11 @@ export function MatchMoment({
   const [seenBefore] = useState(() => useGameStore.getState().momentCount);
   const [shown, setShown] = useState<{ count: number; area: FrontArea } | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const fresh = freshMoment(moment, seenBefore);
+  const fresh = moment !== null && moment.count > seenBefore ? moment.count : null;
   const words = moment === null ? null : momentWords(moment, roster, { nameOf, names, yourSeat });
-  const latest = useRef(words);
-  latest.current = words;
+  const say = useEffectEvent(() => {
+    if (words?.announcement) announce(words.announcement);
+  });
 
   // A new moment is shown from the start, over any still showing, and said
   // once.
@@ -76,9 +74,8 @@ export function MatchMoment({
         tile: frontTile(useGameStore.getState().boardView?.scale ?? null),
       },
     });
-    const said = latest.current?.announcement ?? null;
-    if (said !== null) announce(said);
-  }, [announce, fresh]);
+    say();
+  }, [fresh]);
 
   const lastsMs = (moment?.lastsMs ?? 0) * (isStill ? 1 : WORDS_LAST);
   const isShown = shown !== null && shown.count === fresh;
@@ -120,7 +117,6 @@ export function MatchMoment({
           lastsMs={lastsMs}
           side={side}
           words={words}
-          wordsStyle={wordsStyle}
         />
       ) : null}
     </>
@@ -213,14 +209,12 @@ function Words({
   lastsMs,
   side,
   words,
-  wordsStyle,
 }: {
   area: FrontArea;
   isStill: boolean;
   lastsMs: number;
   side: FrontSide;
   words: MomentWords;
-  wordsStyle?: stylex.StyleXStyles;
 }) {
   const { coKey, day, title } = words;
   if (title === null && day === null) return null;
@@ -242,7 +236,6 @@ function Words({
         styles.words,
         side === "far" && styles.wordsFar,
         styles.wordsBox(own.width, own.height),
-        wordsStyle,
       ]}
     >
       <Ground
@@ -330,6 +323,7 @@ const styles = stylex.create({
     fontSize: `${size}px`,
   }),
   words: {
+    gridArea: "table",
     position: "relative",
     zIndex: 6,
     alignSelf: "start",

@@ -41,7 +41,7 @@ import {
   useTableLayout,
   WholeMapKey,
 } from "#/matches/components/BoardControls.tsx";
-import { BoardTable } from "#/matches/components/BoardTable.tsx";
+import { BoardTable, boardCanvasClass } from "#/matches/components/BoardTable.tsx";
 import { LogMoment, TurnLog, TurnLogSheet } from "#/matches/components/TurnLog.tsx";
 import { dayStarts, type LogBoundary } from "#/matches/components/turn_log.ts";
 import {
@@ -50,7 +50,6 @@ import {
   FullscreenKey,
   InkIconKey,
   MatchFrame,
-  overBoard,
   useFullscreenEnabled,
   useMatchMode,
   WaitCell,
@@ -130,7 +129,7 @@ export function ReplayScreen({
     surfaceRef,
   } = useCanvasCourierSurface({
     host: runner.host,
-    canvasClassName: stylex.props(styles.gameCanvas).className ?? "",
+    canvasClassName: boardCanvasClass,
   });
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
   // The board takes the keys once an archive opens, so the arrows step it
@@ -253,7 +252,6 @@ export function ReplayScreen({
           canStepForward: position.index < position.total,
           canStepTurnBack: position.previousTurnIndex !== undefined,
           canStepTurnForward: position.nextTurnIndex !== undefined,
-          latestLabel: "End",
           // The keys wait while the archive is still being opened.
           isBusy: false,
           isOffline: replayPosition === null,
@@ -269,7 +267,6 @@ export function ReplayScreen({
             setIsLanding(true);
           },
           dayStarts: boundaries === null ? undefined : dayStarts(boundaries),
-          hasLastKey: true,
           playback: {
             isPlaying: replayPosition?.playing ?? false,
             // The engine's own until it reports one.
@@ -488,7 +485,6 @@ export function ReplayScreen({
             names="none"
             nameOf={nameOf}
             nearSeat={flanks.near?.army.entry.playerId ?? null}
-            wordsStyle={overBoard}
           />
         }
         near={near}
@@ -599,19 +595,6 @@ export function ReplayScreen({
 }
 
 const styles = stylex.create({
-  // While a resize waits for the engine's next frame, the last frame keeps
-  // its shape, cropped about the middle, rather than being squashed to the
-  // new box. (`none` would draw it a device pixel per CSS pixel.)
-  gameCanvas: {
-    display: "block",
-    width: "100%",
-    height: "100%",
-    objectFit: "cover",
-    objectPosition: "center",
-    imageRendering: "pixelated",
-    outline: "none",
-    touchAction: "none",
-  },
   tools: {
     marginInlineStart: "auto",
   },

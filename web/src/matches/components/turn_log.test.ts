@@ -163,14 +163,13 @@ describe("a review's heading", () => {
   const nameOf = (slot: number) => ["Misty", "Ash"][slot] ?? null;
 
   it("names the day, the army whose action is read, and how far in", () => {
-    expect(reviewHeading(boundaries, 2, nameOf)).toBe("Reviewing · Day 1 · Ash · 2/3");
+    expect(reviewHeading(boundaries, 2, nameOf, 3)).toBe("Reviewing · Day 1 · Ash · 2/3");
     // The action that ends a day was taken on it.
-    expect(reviewHeading(boundaries, 3, nameOf)).toBe("Reviewing · Day 1 · Ash · 3/3");
+    expect(reviewHeading(boundaries, 3, nameOf, 3)).toBe("Reviewing · Day 1 · Ash · 3/3");
   });
 
   it("names no army at the opening", () => {
-    expect(reviewHeading(boundaries, 0, nameOf)).toBe("Reviewing · Day 1 · 0/3");
-    expect(reviewHeading(boundaries, 1, nameOf, false)).toBe("Reviewing · Day 1 · Misty");
+    expect(reviewHeading(boundaries, 0, nameOf, 3)).toBe("Reviewing · Day 1 · 0/3");
   });
 });
 

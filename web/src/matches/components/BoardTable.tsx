@@ -18,7 +18,8 @@ import {
 } from "#/matches/components/matchLayout.stylex.ts";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
-import { useHasBoardView, type TableLayout } from "#/matches/components/BoardControls.tsx";
+import { useHasBoardView } from "#/matches/components/BoardControls.tsx";
+import type { TableLayout } from "#/matches/components/table_layout.ts";
 
 /**
  * The ink table the board sits on, and the canvas box on it.
@@ -173,6 +174,19 @@ const waitingPulse = stylex.keyframes({
 });
 
 const styles = stylex.create({
+  // While a resize waits for the engine's next frame, the last frame keeps
+  // its shape, cropped about the middle, rather than being squashed to the
+  // new box. (`none` would draw it a device pixel per CSS pixel.)
+  canvas: {
+    display: "block",
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    objectPosition: "center",
+    imageRendering: "pixelated",
+    outline: "none",
+    touchAction: "none",
+  },
   table: {
     position: "relative",
     display: "grid",
@@ -274,3 +288,6 @@ const styles = stylex.create({
     animationTimingFunction: awbrnVars.easeStep,
   },
 });
+
+/** The class of a canvas that stands on a {@link BoardTable}. */
+export const boardCanvasClass = stylex.props(styles.canvas).className ?? "";

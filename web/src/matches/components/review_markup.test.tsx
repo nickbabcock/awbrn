@@ -4,6 +4,7 @@ import { END_TURN_KEY } from "#/matches/components/dock_settle.ts";
 import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
+import { tapGuard } from "#/matches/components/tap_guard.ts";
 import { attr, button, buttons, textOf } from "../../../test/markup.ts";
 
 const ignore = () => {};
@@ -16,6 +17,7 @@ function question(isPhone: boolean): string {
   compactTouch.mockReturnValue(isPhone);
   return renderToStaticMarkup(
     <EndTurnDialog
+      guard={{ current: tapGuard(0) }}
       isEnding={false}
       isOpen
       onConfirm={ignore}
@@ -25,25 +27,15 @@ function question(isPhone: boolean): string {
   );
 }
 
-/** The opening tag of the question's foot. */
-const footOf = (html: string) =>
-  /<(\w+)\b[^>]*>(?=<button\b[^>]*data-autofocus)/.exec(html)?.[0] ?? "";
-
 describe("the end-turn question the dock asks", () => {
   it("says what is left", () => {
     expect(textOf(question(false))).toContain("2 units and your CO power unused");
   });
 
-  it("lays Keep playing across a phone's foot, under the thumb, first for the keyboard", () => {
+  it("opens on Keep playing, first for the keyboard, on a phone too", () => {
     const phone = question(true);
-    // Keep playing comes first, for the keyboard and the focus the question
-    // opens on, and is drawn last, at the foot.
     expect(buttons(phone).map((key) => key.name)).toEqual(["Keep playing", "End turn"]);
     expect(attr(button(phone, "Keep playing").tag, "data-autofocus")).toBe("true");
-    expect(attr(footOf(phone), "class")).not.toBe(attr(footOf(question(false)), "class"));
-    expect(attr(button(phone, "Keep playing").tag, "class")).not.toBe(
-      attr(button(question(false), "Keep playing").tag, "class"),
-    );
   });
 });
 

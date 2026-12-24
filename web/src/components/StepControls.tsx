@@ -47,8 +47,6 @@ export interface ReviewModel {
   canStepForward: boolean;
   canStepTurnBack: boolean;
   canStepTurnForward: boolean;
-  /** `Live` for a match still being played, `End` for an archive. */
-  latestLabel: string;
   /** True while the game is answering; the keys stay live, each press newest wins. */
   isBusy: boolean;
   /** True while there is nothing to read with: no connection, or no board. */
@@ -69,13 +67,14 @@ export interface ReviewModel {
   isSeeking: boolean;
   /** Where each day begins, as action indexes. */
   dayStarts?: number[];
-  /** An archive has an end to jump to; a live match ends at Live. */
-  hasLastKey: boolean;
   /** A live match's way back to live, the last key of the row; absent for an archive. */
   exit?: LiveExit;
   /** An archive can play itself; a live match cannot. */
   playback?: PlaybackModel;
 }
+
+/** A live match's review, which always has its way back. */
+export type LiveReviewModel = ReviewModel & { exit: LiveExit };
 
 /** The way back to live, as the keys show it. */
 export interface LiveExit {
@@ -171,7 +170,11 @@ function Scrubber({
       <input
         aria-label="Moment of the match"
         aria-valuetext={
-          review.isAtLatest && held === null ? review.latestLabel : `${shown} of ${total}`
+          !review.isAtLatest || held !== null
+            ? `${shown} of ${total}`
+            : review.exit
+              ? "Live"
+              : "End"
         }
         disabled={isLive}
         max={Math.max(total, 1)}
@@ -358,7 +361,7 @@ export function FlankReviewKeys({
   review,
 }: {
   children?: ReactNode;
-  review: ReviewModel;
+  review: LiveReviewModel;
 }) {
   const scrub = useScrubDraft(review);
   return (
@@ -380,7 +383,7 @@ export function FlankReviewKeys({
         </HStack>
       ) : null}
       <HStack as="span" xstyle={styles.flankKeys}>
-        {review.exit && !review.isAtLatest ? <LiveKey exit={review.exit} isInFlank /> : null}
+        {review.isAtLatest ? null : <LiveKey exit={review.exit} isInFlank />}
         {children}
       </HStack>
     </section>
@@ -413,16 +416,17 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
           size="foot"
         />
         <TurnAndActionKeys review={review} size="foot" />
-        {review.exit ? <LiveKey exit={review.exit} /> : null}
-        {review.hasLastKey ? (
+        {review.exit ? (
+          <LiveKey exit={review.exit} />
+        ) : (
           <StepKey
             icon={IconLast}
             isDisabled={off || review.isAtLatest}
-            label={`Go to the ${review.latestLabel.toLowerCase()}`}
+            label="Go to the end"
             onPress={review.onSeekLatest}
             size="foot"
           />
-        ) : null}
+        )}
       </HStack>
       {review.playback ? (
         <HStack
@@ -486,8 +490,8 @@ function PhoneBar({
 }
 
 /** Reviewing a live match on a phone, in place of the dock. */
-export function PhoneReviewBar({ review, said }: { review: ReviewModel; said?: ReactNode }) {
-  const isYourTurn = review.exit?.isYourTurn ?? false;
+export function PhoneReviewBar({ review, said }: { review: LiveReviewModel; said?: ReactNode }) {
+  const { isYourTurn, onExit } = review.exit;
   // The key that began the review goes as the bar comes, and takes the focus
   // with it: the bar takes it instead, so the next Tab is among its keys.
   const barRef = useRef<HTMLElement>(null);
@@ -499,7 +503,7 @@ export function PhoneReviewBar({ review, said }: { review: ReviewModel; said?: R
     <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review} top={said}>
       <Button
         label={isYourTurn ? "Your turn: back to live" : "Back to live"}
-        onClick={review.exit?.onExit ?? review.onSeekLatest}
+        onClick={onExit}
         variant="secondary"
         xstyle={[styles.dockWide, isYourTurn && styles.litKey]}
       >

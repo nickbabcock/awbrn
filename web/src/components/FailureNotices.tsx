@@ -87,15 +87,31 @@ export function BoardFailedNotice({
   );
 }
 
-/** The server stopped the match page's socket: its engine crashed, or a moderator voided the match. */
+/** The match page's connection stopped for good. A stale page's stop is said by the site's new version. */
 export function MatchStoppedNotice({
   stopped,
   onRetry,
 }: {
-  stopped: MatchSocketStop | null;
+  stopped: Exclude<MatchSocketStop, "stale">;
   onRetry: () => void;
 }) {
   switch (stopped) {
+    case "superseded":
+      return (
+        <MatchNotice
+          action={<TryAgainKey onPress={onRetry} />}
+          description="It was closed here because it is open in too many other tabs."
+          title="The match is open elsewhere"
+        />
+      );
+    case "failed":
+      return (
+        <MatchNotice
+          action={<TryAgainKey onPress={onRetry} />}
+          description="The page could not show the match's last update."
+          title="The match stopped updating"
+        />
+      );
     case "crashed":
       return (
         <MatchNotice
@@ -120,7 +136,7 @@ export function MatchStoppedNotice({
         />
       );
     default:
-      return null;
+      return stopped satisfies never;
   }
 }
 

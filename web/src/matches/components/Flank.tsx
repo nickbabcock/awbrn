@@ -12,34 +12,30 @@ import {
   coName,
   coPower,
   formatFigure,
+  fundsOf,
   outMark,
   powerName,
   PowerStars,
-  readyPowers,
   teamName,
   type ArmyClock,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
-import { Kbd, OutlineKey } from "#/matches/components/MatchKeys.tsx";
+import { Kbd } from "#/matches/components/MatchKeys.tsx";
 import { TeamTag } from "#/matches/components/Teams.tsx";
 import { teamFromId } from "#/matches/teams.ts";
-import { readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
+import type { ArmedPowerState } from "#/matches/components/useArmedPower.ts";
+import { readPowerMeter } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { quietKey } from "#/ui/quietKey.ts";
 import type { ChargeRange, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 /** Which side of the board an army stands on. Its commander faces the board. */
 export type FlankSide = "near" | "far";
-
-/** A power chosen but not yet used, and the presses that choose and let go of it. */
-export interface PowerArming {
-  armed: ActivatablePowerLevel | null;
-  onArm: (level: ActivatablePowerLevel) => void;
-  onCancel: () => void;
-}
 
 /**
  * One army's side of the match screen, the brighter for being on the move. `children` stand
@@ -73,8 +69,8 @@ export function ArmyFlank({
   isTimed: boolean;
   /** Opens the army sheet (the CO, the powers, the faction picker). */
   onOpen: () => void;
-  /** Set while the viewer may use this army's power. */
-  power?: PowerArming;
+  /** The viewer's hold on this army's power. */
+  power?: ArmedPowerState;
   /** What heads the side: "Your turn". */
   say?: string | null;
   side: FlankSide;
@@ -86,7 +82,8 @@ export function ArmyFlank({
   const code = entry.displayFactionCode;
   const isOn = isLit ?? army.isActive;
   const team = teamFromId(entry.team);
-  const { funds, income } = view.isRecordOnly ? {} : entry.stats;
+  const funds = fundsOf(view);
+  const income = view.isRecordOnly ? undefined : entry.stats.income;
   return (
     <section
       aria-label={army.name}
@@ -171,23 +168,23 @@ export function ArmyFlank({
           </Text>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
-        ) : funds !== undefined ? (
+        ) : funds !== null ? (
           <Text
             color="inherit"
             type="inherit"
             xstyle={[styles.clock, isOn ? styles.clockLong : styles.clockLongOff]}
           >
             <VisuallyHidden>Funds: </VisuallyHidden>
-            {formatFigure(funds)}
+            {funds}
           </Text>
         ) : null}
       </VStack>
-      {funds === undefined || entry.eliminated ? null : (
+      {funds === null || entry.eliminated ? null : (
         <HStack as="span" xstyle={styles.money}>
           {isTimed ? (
             <b key={funds} {...stylex.props(styles.figure)}>
               <VisuallyHidden>Funds: </VisuallyHidden>
-              {formatFigure(funds)}
+              {funds}
             </b>
           ) : null}
           {income === undefined ? null : (
@@ -281,7 +278,7 @@ function PowerBlock({
 }: {
   entry: PlayerRosterEntry;
   gain?: ChargeRange;
-  power?: PowerArming;
+  power?: ArmedPowerState;
 }) {
   if (readPowerMeter(entry) === null) {
     return <Stack aria-hidden="true" xstyle={styles.powerRoom} />;
@@ -300,8 +297,8 @@ function PowerBlock({
       </b>
     );
   }
-  const armed = power?.armed ?? null;
-  const ready = power ? readyPowers(entry) : [];
+  const ready = power?.ready ?? [];
+  const armed = ready.length > 0 ? (power?.armed ?? null) : null;
   return (
     <VStack
       gap={0}
@@ -314,7 +311,12 @@ function PowerBlock({
           <Text color="inherit" type="inherit" xstyle={styles.note}>
             {coPower(entry, armed)?.effect}
           </Text>
-          <OutlineKey label="Cancel" onPress={power.onCancel} xstyle={styles.cancel} />
+          <Button
+            label="Cancel"
+            onClick={power.letGo}
+            variant="secondary"
+            xstyle={[quietKey.outline, styles.cancel]}
+          />
         </>
       ) : (
         ready.map((level, index) => (
@@ -322,7 +324,7 @@ function PowerBlock({
             aria-keyshortcuts={index === ready.length - 1 ? "P" : undefined}
             aria-label={activateLabel(entry, level)}
             key={level}
-            onClick={() => power?.onArm(level)}
+            onClick={() => power?.arm(level)}
             type="button"
             {...stylex.props(styles.arm)}
           >
@@ -355,7 +357,6 @@ export function OtherArmies({
         const { army, clock } = view;
         const entry = army.entry;
         const team = teamFromId(entry.team);
-        const funds = view.isRecordOnly ? undefined : entry.stats.funds;
         return (
           <li key={entry.playerId}>
             <button
@@ -389,11 +390,7 @@ export function OtherArmies({
                   {army.name}
                 </b>
                 <span {...stylex.props(figureStyles.figure, styles.otherFigure)}>
-                  {entry.eliminated
-                    ? "Out"
-                    : funds === undefined
-                      ? (entry.coName ?? "")
-                      : formatFigure(funds)}
+                  {entry.eliminated ? "Out" : (fundsOf(view) ?? entry.coName ?? "")}
                 </span>
               </Stack>
               {team === null ? null : (

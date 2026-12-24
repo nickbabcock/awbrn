@@ -48,6 +48,16 @@ describe("pickFlanks", () => {
     expect(slots(watched, 2)).toEqual({ near: 0, far: 2, others: [1] });
   });
 
+  it("puts an ally on the move across from you, as anybody else", () => {
+    const teams = [
+      view(0, { viewer: true, team: "team-1" }),
+      view(1, { team: "team-2" }),
+      view(2, { team: "team-1" }),
+      view(3, { team: "team-2" }),
+    ];
+    expect(slots(teams, 2)).toEqual({ near: 0, far: 2, others: [3, 1] });
+  });
+
   it("holds a page with no armies yet", () => {
     expect(slots([], null)).toEqual({ near: null, far: null, others: [] });
   });
@@ -58,5 +68,8 @@ describe("lastStanding", () => {
     expect(lastStanding([view(0, { out: true }), view(1)])).toEqual([1]);
     expect(lastStanding([view(0), view(1)])).toEqual([]);
     expect(lastStanding([view(0, { out: true }), view(1), view(2)])).toEqual([]);
+    const allies = [view(1, { team: "team-2" }), view(2, { team: "team-2" })];
+    expect(lastStanding([view(0, { out: true, team: "team-1" }), ...allies])).toEqual([1, 2]);
+    expect(lastStanding(allies)).toEqual([]);
   });
 });

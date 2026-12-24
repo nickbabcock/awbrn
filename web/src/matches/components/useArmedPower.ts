@@ -84,3 +84,5 @@ export function useArmedPower({
 
   return { arm: setArmed, armed, goKeyRef, letGo, ready, spend, strongest };
 }
+
+export type ArmedPowerState = ReturnType<typeof useArmedPower>;

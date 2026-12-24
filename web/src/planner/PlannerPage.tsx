@@ -12,9 +12,9 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
-import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
 import { EngineFailedNotice, PlannerErrorNotice } from "#/components/FailureNotices.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
+import { StandbyBoard } from "#/components/StandbyBoard.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { armyGround } from "#/ui/armyGround.ts";
 import { IconCheck } from "#/ui/icons.tsx";
@@ -41,7 +41,6 @@ import {
   setupFromAwbwGame,
   type SeatInput,
 } from "./planner_seats.ts";
-import type { GameRunner } from "#/engine/game_runner.ts";
 import type { PlannerLuck } from "#/engine/worker_module.ts";
 import type { MovePlannerSummary } from "#/wasm/awbrn_wasm.js";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -611,15 +610,6 @@ function ArmyRow({
   );
 }
 
-/** The board's canvas, held off screen so the engine is ready when a board is asked for. */
-function StandbyBoard({ runner }: { runner: GameRunner }) {
-  const { canvasContainerRef } = useCanvasCourierSurface({
-    host: runner.host,
-    canvasClassName: stylex.props(styles.standbyCanvas).className ?? "",
-  });
-  return <Stack aria-hidden="true" ref={canvasContainerRef} xstyle={styles.standby} />;
-}
-
 const styles = stylex.create({
   layout: {
     gridTemplateColumns: {
@@ -659,20 +649,6 @@ const styles = stylex.create({
   },
   planned: {
     marginInlineStart: "auto",
-  },
-  standby: {
-    position: "fixed",
-    insetBlockStart: 0,
-    insetInlineStart: "-10000px",
-    inlineSize: "960px",
-    blockSize: "640px",
-    visibility: "hidden",
-    pointerEvents: "none",
-  },
-  standbyCanvas: {
-    display: "block",
-    width: "100%",
-    height: "100%",
   },
   sides: {
     position: "absolute",

@@ -65,7 +65,7 @@ export function EndTurnKey({
 }
 
 export function EndTurnDialog({
-  guard = null,
+  guard,
   isEnding,
   isOpen,
   onConfirm,
@@ -73,7 +73,7 @@ export function EndTurnDialog({
   residue,
 }: {
   /** The page's {@link TapGuard}. */
-  guard?: { current: TapGuard } | null;
+  guard: { current: TapGuard };
   isEnding: boolean;
   isOpen: boolean;
   onConfirm: () => void;
@@ -111,7 +111,7 @@ export function EndTurnDialog({
             data-autofocus
             label="Keep playing"
             onClick={(event) => {
-              if (guard !== null) pressGuard(guard, "keepPlaying", event);
+              pressGuard(guard, "keepPlaying", event);
               onOpenChange(false);
             }}
             variant="secondary"
@@ -121,10 +121,7 @@ export function EndTurnDialog({
             isLoading={isEnding}
             label="End turn"
             onClick={(event) => {
-              if (guard !== null && pressGuard(guard, "questionEndTurn", event) !== "act") {
-                return;
-              }
-              onConfirm();
+              if (pressGuard(guard, "questionEndTurn", event) === "act") onConfirm();
             }}
             variant="primary"
             xstyle={isCompactTouch && styles.overThumb}

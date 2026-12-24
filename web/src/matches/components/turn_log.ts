@@ -66,13 +66,8 @@ export function reviewHeading(
   boundaries: readonly LogBoundary[],
   index: number,
   nameOf: (slot: number) => string | null,
-  /** Leave out `k/n` where the review's own bar says it beside the heading. */
-  isPositionShown = true,
-  /**
-   * What the count is out of: the reading's one total, which the keys and
-   * the scrubber show too. The log's own length by default.
-   */
-  total = Math.max(boundaries.length - 1, 0),
+  /** What the count is out of, as the keys and the scrubber show it. */
+  total: number,
 ): string {
   const day = actionDay(boundaries, index);
   const slot = boundaries[index]?.actingSlot ?? null;
@@ -81,7 +76,7 @@ export function reviewHeading(
     "Reviewing",
     day === null ? null : `Day ${day}`,
     name,
-    isPositionShown ? `${Math.min(Math.max(index, 0), total)}/${total}` : null,
+    `${Math.min(Math.max(index, 0), total)}/${total}`,
   ]
     .filter((part) => part !== null)
     .join(" · ");

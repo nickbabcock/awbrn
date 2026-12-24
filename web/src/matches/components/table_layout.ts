@@ -7,7 +7,7 @@ import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
 import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 
 /** `fill`: the box is the whole table, and the engine picks the opening. */
-export type TableMode = "pending" | "box" | "fill";
+type TableMode = "pending" | "box" | "fill";
 
 export interface TableLayout {
   mode: TableMode;

@@ -7,8 +7,8 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
-import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
 import { EngineFailedNotice } from "#/components/FailureNotices.tsx";
+import { StandbyBoard } from "#/components/StandbyBoard.tsx";
 import { useEngineFailure, useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
@@ -383,33 +383,7 @@ export function ReplayPage() {
   );
 }
 
-/**
- * The board's canvas, held off screen while there is no archive, so the engine
- * is ready by the time a file is chosen.
- */
-function StandbyBoard({ runner }: { runner: ReturnType<typeof useReplayRunner> }) {
-  const { canvasContainerRef } = useCanvasCourierSurface({
-    host: runner.host,
-    canvasClassName: stylex.props(styles.standbyCanvas).className ?? "",
-  });
-  return <Stack aria-hidden="true" ref={canvasContainerRef} xstyle={styles.standby} />;
-}
-
 const styles = stylex.create({
-  standby: {
-    position: "fixed",
-    insetBlockStart: 0,
-    insetInlineStart: "-10000px",
-    inlineSize: "960px",
-    blockSize: "640px",
-    visibility: "hidden",
-    pointerEvents: "none",
-  },
-  standbyCanvas: {
-    display: "block",
-    width: "100%",
-    height: "100%",
-  },
   fileInput: {
     position: "absolute",
     inlineSize: "1px",

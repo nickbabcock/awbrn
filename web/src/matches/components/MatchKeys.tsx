@@ -1,10 +1,9 @@
 import { HStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /** A keyboard key, where there is a keyboard to press it on. */
@@ -24,7 +23,6 @@ export function GoKey({
   label,
   onPress,
   ref,
-  xstyle,
 }: {
   /** How many are left to go to. */
   count?: number;
@@ -34,7 +32,6 @@ export function GoKey({
   label: string;
   onPress: () => void;
   ref?: Ref<HTMLButtonElement>;
-  xstyle?: stylex.StyleXStyles;
 }) {
   return (
     <Button
@@ -44,7 +41,7 @@ export function GoKey({
       onClick={onPress}
       ref={ref}
       variant="primary"
-      xstyle={[styles.go, xstyle]}
+      xstyle={styles.go}
     >
       <HStack align="center" as="span" gap={2}>
         {label}
@@ -52,29 +49,6 @@ export function GoKey({
         {hint ? <Kbd>{hint}</Kbd> : null}
       </HStack>
     </Button>
-  );
-}
-
-/** A quiet key in the color of the ground it stands on. */
-export function OutlineKey({
-  icon,
-  label,
-  onPress,
-  xstyle,
-}: {
-  icon?: ReactNode;
-  label: string;
-  onPress: () => void;
-  xstyle?: stylex.StyleXStyles;
-}) {
-  return (
-    <Button
-      icon={icon}
-      label={label}
-      onClick={onPress}
-      variant="secondary"
-      xstyle={[quietKey.outline, xstyle]}
-    />
   );
 }
 

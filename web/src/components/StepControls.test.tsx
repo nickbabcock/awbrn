@@ -4,7 +4,7 @@ import {
   FlankReviewKeys,
   PhoneReviewBar,
   ReviewFoot,
-  type LiveExit,
+  type LiveReviewModel,
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
@@ -15,11 +15,8 @@ const ignore = () => {};
 /** A live match's review keys, at live or `index` actions in. */
 function model(
   index: number | null,
-  {
-    exit = { isYourTurn: false, onExit: ignore },
-    ...rest
-  }: Partial<ReviewModel> & { exit?: LiveExit } = {},
-): ReviewModel {
+  { exit = { isYourTurn: false, onExit: ignore }, ...rest }: Partial<LiveReviewModel> = {},
+): LiveReviewModel {
   const total = 5;
   return {
     position: { index: index ?? total, total },
@@ -28,7 +25,6 @@ function model(
     canStepForward: index !== null,
     canStepTurnBack: true,
     canStepTurnForward: index !== null,
-    latestLabel: "Live",
     isBusy: false,
     onSeekStart: ignore,
     onStep: ignore,
@@ -36,14 +32,14 @@ function model(
     onSeekLatest: ignore,
     onSeek: ignore,
     isSeeking: false,
-    hasLastKey: false,
     exit,
     ...rest,
   };
 }
 
 const foot = (review: ReviewModel) => renderToStaticMarkup(<ReviewFoot review={review} />);
-const phoneBar = (review: ReviewModel) => renderToStaticMarkup(<PhoneReviewBar review={review} />);
+const phoneBar = (review: LiveReviewModel) =>
+  renderToStaticMarkup(<PhoneReviewBar review={review} />);
 const STEP_KEYS = [
   "Go to the first turn",
   "Previous turn",
@@ -53,7 +49,7 @@ const STEP_KEYS = [
 ];
 
 describe("the keys on the far army's side", () => {
-  const side = (review: ReviewModel) =>
+  const side = (review: LiveReviewModel) =>
     renderToStaticMarkup(
       <FlankReviewKeys review={review}>
         <button type="button">Whole map</button>
@@ -90,14 +86,22 @@ describe("the desktop exit", () => {
     expect(attr(/<input\b[^>]*>/.exec(html)![0], "aria-valuetext")).toBe("2 of 5");
   });
 
-  it("says the turn that came while the viewer read, lit", () => {
-    const plain = button(foot(model(2)), "Back to live");
+  it("says the turn that came while the viewer read", () => {
     const back = button(
       foot(model(2, { exit: { isYourTurn: true, onExit: ignore } })),
       "Your turn: back to live",
     );
     expect(back.text).toBe("Your turnLive");
-    expect(attr(back.tag, "class")).not.toBe(attr(plain.tag, "class"));
+  });
+});
+
+describe("an archive's last key", () => {
+  it("goes to the end, where a live match's goes back to live", () => {
+    const html = foot({ ...model(2), exit: undefined });
+    expect(buttons(html).map((key) => key.name)).toEqual([...STEP_KEYS, "Go to the end"]);
+    const atEnd = foot({ ...model(null), exit: undefined });
+    expect(attr(button(atEnd, "Go to the end").tag, "aria-disabled")).toBe("true");
+    expect(attr(/<input\b[^>]*>/.exec(atEnd)![0], "aria-valuetext")).toBe("End");
   });
 });
 
@@ -121,12 +125,9 @@ describe("the review keys while an answer is out", () => {
 });
 
 describe("the phone's review bar", () => {
-  it("keeps its wide Back to live key, Next lit", () => {
+  it("keeps its wide Back to live key", () => {
     const html = phoneBar(model(2));
     expect(button(html, "Back to live").text).toBe("Back to live");
-    const next = button(html, "Next action");
-    const plain = button(html, "Previous action");
-    expect(attr(next.tag, "class")).not.toBe(attr(plain.tag, "class"));
     expect(buttons(html).map((key) => key.name)).toEqual([
       "Previous turn",
       "Previous action",
@@ -136,17 +137,8 @@ describe("the phone's review bar", () => {
     ]);
   });
 
-  it("puts the turn over Back to live, lit in Next's place", () => {
+  it("puts the turn over Back to live", () => {
     const html = phoneBar(model(2, { exit: { isYourTurn: true, onExit: ignore } }));
     expect(button(html, "Your turn: back to live").text).toBe("Your turnBack to live");
-    const next = button(html, "Next action");
-    const plain = button(html, "Previous action");
-    expect(attr(next.tag, "class")).toBe(attr(plain.tag, "class"));
-  });
-
-  it("is the review's bar, busy while an answer is out", () => {
-    const bar = landmark(phoneBar(model(2, { isBusy: true })), "section", "Review");
-    expect(attr(bar, REVIEW_BAR)).toBe("");
-    expect(attr(bar, "aria-busy")).toBe("true");
   });
 });

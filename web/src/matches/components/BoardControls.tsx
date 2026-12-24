@@ -24,10 +24,8 @@ import {
   type TableLayout,
   type TableMeasure,
 } from "#/matches/components/table_layout.ts";
-import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
+import { OPENING_SCALE } from "#/matches/components/tile_anchor.ts";
 import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
-
-export { OPENING_SCALE, TILE_PX };
 
 /** The scale the board shows, or null before the engine reports a view. */
 export function useBoardScale(): number | null {
@@ -226,8 +224,6 @@ export function WholeMapKey({
     </Button>
   );
 }
-
-export type { TableLayout, TableMode } from "#/matches/components/table_layout.ts";
 
 const gridsByRatio = new Map<number, DeviceGrid>();
 

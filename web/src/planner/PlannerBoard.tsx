@@ -5,6 +5,7 @@ import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  isField,
   pressBoardKey,
   useCanvasCourierSurface,
   usePageBoardKeys,
@@ -27,7 +28,7 @@ import {
   useTableLayout,
   WholeMapKey,
 } from "#/matches/components/BoardControls.tsx";
-import { BoardTable } from "#/matches/components/BoardTable.tsx";
+import { BoardTable, boardCanvasClass } from "#/matches/components/BoardTable.tsx";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { EndTurnKey } from "#/matches/components/EndTurn.tsx";
 import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
@@ -41,7 +42,6 @@ import {
   InkIconKey,
   MatchFrame,
   MatchNotice,
-  overBoard,
   useFullscreenEnabled,
   useMatchMode,
   WaitCell,
@@ -61,7 +61,7 @@ import { Scoreline } from "#/matches/components/Scoreline.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { useArmedPower } from "#/matches/components/useArmedPower.ts";
-import { useBoardCover } from "#/matches/components/useBoardCover.ts";
+import { useBoardCover, useTargetsCover } from "#/matches/components/useBoardCover.ts";
 import { useLeaving } from "#/matches/components/useLeaving.ts";
 import { whiteKey } from "#/matches/components/white_key.ts";
 import { teamFromId } from "#/matches/teams.ts";
@@ -136,7 +136,7 @@ export function PlannerBoard({
     surfaceRef,
   } = useCanvasCourierSurface({
     host: runner.host,
-    canvasClassName: stylex.props(styles.gameCanvas).className ?? "",
+    canvasClassName: boardCanvasClass,
   });
   usePageBoardKeys(() => runner.host.canvas, layerOpen);
   const roster = useGameStore((state) => state.playerRoster);
@@ -162,15 +162,7 @@ export function PlannerBoard({
   });
   useOpeningView(runner, layout, boardCount);
   const coverBoard = useBoardCover(runner);
-  const [targetsRise, setTargetsRise] = useState(0);
-  const coverByTargets = useCallback(
-    (top: number | null) => {
-      const foot = canvasContainerRef.current?.getBoundingClientRect().bottom;
-      setTargetsRise(top === null || foot === undefined ? 0 : Math.max(0, foot - top));
-      coverBoard(top);
-    },
-    [canvasContainerRef, coverBoard],
-  );
+  const { coverByTargets, targetsRise } = useTargetsCover(canvasContainerRef, coverBoard);
   const [error, setError] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
@@ -228,8 +220,7 @@ export function PlannerBoard({
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (isField(event.target)) return;
       const key = event.key.toLowerCase();
       if (key !== "z" && key !== "y") return;
       event.preventDefault();
@@ -252,7 +243,6 @@ export function PlannerBoard({
             userId: null,
           },
           clock: null,
-          isLive: true,
           isViewer: isActive,
         };
       }),
@@ -262,16 +252,6 @@ export function PlannerBoard({
   const active = flanks.near?.army.isActive ? flanks.near.army.entry : null;
   const viewerTeam = teamFromId(active?.team);
   const factionCode = active?.displayFactionCode ?? "os";
-  const nameOf = useCallback(
-    (playerId: number | null) =>
-      views.find((view) => view.army.entry.playerId === playerId)?.army.name ?? null,
-    [views],
-  );
-  const ownerOf = useCallback(
-    (code: string) =>
-      views.find((view) => view.army.entry.actualFactionCode === code)?.army.name ?? null,
-    [views],
-  );
 
   const activate = (level: ActivatablePowerLevel) => {
     order({ type: "activatePower", level });
@@ -434,11 +414,7 @@ export function PlannerBoard({
       head={<DayHead back={back} day={roster?.day ?? null} />}
       isTimed={false}
       onOpen={openArmySheet}
-      power={
-        power.ready.length > 0
-          ? { armed: power.armed, onArm: power.arm, onCancel: power.letGo }
-          : undefined
-      }
+      power={power}
       side="near"
       view={flanks.near}
       viewerTeam={viewerTeam}
@@ -529,7 +505,6 @@ export function PlannerBoard({
       onRestoreFocus={focus}
       opensWithCaret={unitActions.opensWithCaret}
       options={unitActions.options}
-      ownerOf={ownerOf}
       preselected={unitActions.preselected ?? undefined}
       presentation={isPhone ? "dock" : "board"}
     />
@@ -568,7 +543,6 @@ export function PlannerBoard({
           key={mode}
           onAim={nameTarget}
           onCover={mode === "side" ? undefined : coverByTargets}
-          ownerOf={ownerOf}
           preview={attackPreview}
         />
       ) : null}
@@ -646,20 +620,14 @@ export function PlannerBoard({
         heading={active ? `${active.displayFactionName}'s turn` : title}
         label={title}
         mode={mode}
-        moment={
-          <MatchMoment
-            names="all"
-            nameOf={nameOf}
-            nearSeat={flanks.near?.army.entry.playerId ?? null}
-            wordsStyle={overBoard}
-          />
-        }
+        moment={<MatchMoment names="all" nearSeat={flanks.near?.army.entry.playerId ?? null} />}
         near={near}
         orders={isPhone ? ordersMenu : null}
         scoreline={
           <Scoreline
             flanks={flanks}
             isLit={(view) => view.army.isActive}
+            isOver={false}
             onOpen={openArmySheet}
             viewerTeam={viewerTeam}
           />
@@ -674,8 +642,8 @@ export function PlannerBoard({
               isPhone ? null : (
                 <>
                   {ordersMenu}
-                  {production && site ? renderBuildMenu(production, "board") : null}
-                  <BoardForecast entry={active} ownerOf={ownerOf} />
+                  {production ? renderBuildMenu(production, "board") : null}
+                  <BoardForecast entry={active} />
                 </>
               )
             }
@@ -684,9 +652,7 @@ export function PlannerBoard({
           />
         }
       />
-      {buildSheet.value?.site
-        ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen)
-        : null}
+      {buildSheet.value ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen) : null}
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
         <Stack xstyle={styles.menuTools}>{tools}</Stack>
         <MenuRow
@@ -712,8 +678,8 @@ export function PlannerBoard({
       <ArmySheet
         hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}
         isOpen={isArmySheetOpen && sheetView !== null}
+        onActivate={sheetView?.isViewer ? activate : undefined}
         onOpenChange={setIsArmySheetOpen}
-        power={sheetView?.isViewer ? { activating: undefined, onActivate: activate } : undefined}
         view={sheetView}
       />
       <TileSheet isOpen={isTileSheetOpen} onOpenChange={setIsTileSheetOpen} />
@@ -723,18 +689,6 @@ export function PlannerBoard({
 }
 
 const styles = stylex.create({
-  // While a resize waits for the engine's next frame, the last frame keeps
-  // its shape, cropped about the middle, rather than being squashed.
-  gameCanvas: {
-    display: "block",
-    width: "100%",
-    height: "100%",
-    objectFit: "cover",
-    objectPosition: "center",
-    imageRendering: "pixelated",
-    outline: "none",
-    touchAction: "none",
-  },
   back: {
     inlineSize: "44px",
     minInlineSize: "44px",
