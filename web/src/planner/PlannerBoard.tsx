@@ -444,11 +444,13 @@ export function PlannerBoard({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
-      <IdleUnits
-        factionCode={factionCode}
-        idle={idle}
-        onShow={(tile) => ask(runner.centerOn(tile), "The unit could not be shown.")}
-      />
+      {power.armed === null ? (
+        <IdleUnits
+          factionCode={factionCode}
+          idle={idle}
+          onShow={(tile) => ask(runner.centerOn(tile), "The unit could not be shown.")}
+        />
+      ) : null}
     </ArmySide>
   );
   const far = (

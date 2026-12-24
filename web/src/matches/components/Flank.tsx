@@ -326,12 +326,7 @@ function PowerBlock({
             type="button"
             {...stylex.props(styles.arm)}
           >
-            <span {...stylex.props(styles.armText)}>
-              {powerName(entry, level)}
-              <span {...stylex.props(styles.note, styles.effect)}>
-                {coPower(entry, level)?.effect}
-              </span>
-            </span>
+            <span {...stylex.props(styles.armText)}>{powerName(entry, level)}</span>
             {index === ready.length - 1 ? <Kbd>P</Kbd> : null}
           </button>
         ))
@@ -699,7 +694,13 @@ const styles = stylex.create({
     flexShrink: 0,
   },
   figure: {
-    fontSize: { default: "36px", [flankSize.wide]: "46px", [flankSize.side]: "24px" },
+    fontSize: {
+      default: "36px",
+      [flankSize.wide]: "46px",
+      [flankSize.short]: "30px",
+      [flankSize.shorter]: "30px",
+      [flankSize.side]: "24px",
+    },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
     fontWeight: 900,
@@ -710,7 +711,13 @@ const styles = stylex.create({
     animationTimingFunction: "cubic-bezier(.2, .8, .2, 1)",
   },
   income: {
-    fontSize: { default: "24px", [flankSize.wide]: "30px", [flankSize.side]: "17px" },
+    fontSize: {
+      default: "24px",
+      [flankSize.wide]: "30px",
+      [flankSize.short]: "20px",
+      [flankSize.shorter]: "20px",
+      [flankSize.side]: "17px",
+    },
     fontWeight: 700,
   },
   // Yours to use: the block turns to ink and stands out from the ground.
@@ -763,12 +770,6 @@ const styles = stylex.create({
   armText: {
     minInlineSize: 0,
     lineHeight: 1.1,
-  },
-  // In a small window there is room for it only once the power is chosen.
-  effect: {
-    display: { default: "block", [flankSize.shorter]: "none", [flankSize.side]: "none" },
-    fontStretch: "100%",
-    letterSpacing: 0,
   },
   arm: {
     display: "flex",

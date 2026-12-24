@@ -1636,7 +1636,9 @@ function ActiveMatchScreen({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
-      <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
+      {armedPower === null ? (
+        <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
+      ) : null}
     </ArmySide>
   );
   const far = (
