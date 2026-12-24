@@ -50,8 +50,9 @@ function matchId(): string {
  */
 async function signedIn(role?: string): Promise<{ userId: string; cookie: string }> {
   const auth = await getAuth().$context;
+  const id = crypto.randomUUID();
   const user = await auth.internalAdapter.createUser(
-    { email: `socket-${crypto.randomUUID()}@example.com`, name: "Socket" },
+    { email: `socket-${id}@example.com`, name: `Socket ${id.slice(0, 8)}` },
     { method: "test" },
   );
   if (role !== undefined) {

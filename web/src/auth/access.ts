@@ -15,6 +15,8 @@ import { adminAc, defaultStatements } from "better-auth/plugins/admin/access";
  */
 export const statement = {
   ...defaultStatements,
+  /** `rename` is ours. The plugin's `update` also reaches email and the rest. */
+  user: [...defaultStatements.user, "rename"],
   map: ["import", "write", "tag", "rank", "edit-any"],
   match: ["void", "view-any"],
   moderation: ["read-log"],
@@ -46,7 +48,7 @@ const userRole = ac.newRole({
  * email, IP and user agent, and no screen of ours needs them.
  */
 const moderatorRole = ac.newRole({
-  user: ["ban"],
+  user: ["ban", "rename"],
   session: [],
   map: ["import", "write", "tag", "rank", "edit-any"],
   match: ["void", "view-any"],
@@ -56,6 +58,7 @@ const moderatorRole = ac.newRole({
 /** Everything a moderator holds, plus the rest of the admin plugin. */
 const adminRole = ac.newRole({
   ...adminAc.statements,
+  user: [...adminAc.statements.user, "rename"],
   map: ["import", "write", "tag", "rank", "edit-any"],
   match: ["void", "view-any"],
   moderation: ["read-log"],

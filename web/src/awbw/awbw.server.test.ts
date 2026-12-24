@@ -28,8 +28,9 @@ function cacheKeyUrl(mock: ReturnType<typeof vi.fn>, call = 0): string {
 /** The Cookie header of a user who is signed in. */
 async function signedInCookie(): Promise<{ userId: string; cookie: string }> {
   const auth = await getAuth().$context;
+  const id = crypto.randomUUID();
   const user = await auth.internalAdapter.createUser(
-    { email: `awbw-${crypto.randomUUID()}@example.com`, name: "Awbw" },
+    { email: `awbw-${id}@example.com`, name: `Awbw ${id.slice(0, 8)}` },
     { method: "test" },
   );
   const { token } = await auth.internalAdapter.createSession(user.id);

@@ -17,6 +17,7 @@ export async function insertMatchRow(
         [...new Set(setup.players.flatMap((player) => player.userId ?? []))].map((id) => ({
           id,
           name: id,
+          nameKey: id,
           email: `${id}@example.com`,
           emailVerified: true,
           updatedAt: now,

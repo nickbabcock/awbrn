@@ -24,8 +24,9 @@ async function signedIn(
   { banned = false }: { banned?: boolean } = {},
 ): Promise<{ userId: string; cookie: string }> {
   const auth = await getAuth().$context;
+  const id = crypto.randomUUID();
   const user = await auth.internalAdapter.createUser(
-    { email: `replay-${crypto.randomUUID()}@example.com`, name: "Replay" },
+    { email: `replay-${id}@example.com`, name: `Replay ${id.slice(0, 8)}` },
     { method: "test" },
   );
   if (role !== undefined) {
