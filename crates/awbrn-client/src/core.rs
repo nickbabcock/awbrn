@@ -33,6 +33,8 @@ impl DrawLayer {
     /// The marks an action is shown with: a traveling reticle, the flash a
     /// shot lands with, an explosion, a capture count.
     pub const ACTION_EFFECT: i8 = 7;
+    /// Falling snow and rain.
+    pub const WEATHER: i8 = 8;
     pub const CURSOR: i8 = 10;
 }
 

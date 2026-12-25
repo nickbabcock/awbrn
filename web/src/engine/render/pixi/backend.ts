@@ -5,6 +5,7 @@
 import {
   Container,
   DOMAdapter,
+  GlProgram,
   Matrix,
   Sprite,
   Texture,
@@ -230,6 +231,9 @@ export class PixiBackend implements DrawBackend {
     // once the renderer adds them. `render` drives it from the frame loop's.
     Ticker.system.autoStart = false;
     Ticker.system.stop();
+    // A tiled sprite counts its repeats across the whole board, which a phone's
+    // 16-bit floats are too coarse for.
+    GlProgram.defaultOptions.preferredFragmentPrecision = "highp";
     const renderer = new WebGLRenderer();
     await renderer.init({
       preferWebGLVersion: 2,
