@@ -15,7 +15,7 @@ export const Route = createFileRoute("/")({
     const { queryClient } = context;
     const session = await queryClient.ensureQueryData(sessionQueryOptions());
     const [browse, mine, maps, ranked] = await Promise.all([
-      queryClient.ensureInfiniteQueryData(matchesBrowseQueryOptions()),
+      session ? queryClient.ensureInfiniteQueryData(matchesBrowseQueryOptions()) : null,
       session ? queryClient.ensureQueryData(myMatchesQueryOptions()) : null,
       // The catalog only decorates home, so a failed read leaves it bare
       // rather than failing the page.
@@ -30,7 +30,7 @@ export const Route = createFileRoute("/")({
     const [duel] = duelMaps(maps?.pages.flatMap((page) => page.maps) ?? []);
     // What waits on the player leads the screen, so its rows arrive whole.
     // Open lobbies follow it (the rail, or the first match's rows).
-    const lobbies = (browse.pages[0]?.matches ?? []).filter(
+    const lobbies = (browse?.pages[0]?.matches ?? []).filter(
       (lobby) => !mine?.matches.some((match) => match.matchId === lobby.matchId),
     );
     await Promise.all([

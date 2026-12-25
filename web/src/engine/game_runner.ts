@@ -102,6 +102,8 @@ export interface GameRunnerOptions {
    * runner draws with Pixi alone.
    */
   compareView?: () => Promise<CompareView>;
+  /** The board is only watched, so it opens at any scale, however small for a finger. */
+  isWatched?: boolean;
 }
 
 /**
@@ -267,7 +269,7 @@ export class GameRunner {
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
   };
-  private readonly pointerQuery = coarsePointerQuery();
+  private readonly pointerQuery: MediaQueryList | undefined;
   /**
    * A screen that becomes a finger's, such as a tablet folding its keyboard
    * away. The engine latches a touch session, so only the change to a finger
@@ -286,6 +288,7 @@ export class GameRunner {
       Object.defineProperty(this, key, { enumerable: false, writable: true, value: undefined });
     }
     this.motionQuery?.addEventListener?.("change", this.forwardMotionPreference);
+    this.pointerQuery = this.options.isWatched ? undefined : coarsePointerQuery();
     this.pointerQuery?.addEventListener?.("change", this.forwardCoarsePointer);
   }
 
