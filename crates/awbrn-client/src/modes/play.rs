@@ -945,6 +945,26 @@ fn pick_up(
     }
 }
 
+/// Whether a press on `position` picks up a unit there. It is cheap enough to
+/// ask of every frame, which [`selectable_unit_at`] is not.
+fn has_selectable_unit(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, '_>) -> bool {
+    (unit_selection
+        .board_index
+        .unit_entity(position)
+        .ok()
+        .flatten())
+    .and_then(|entity| unit_selection.units.get(entity).ok())
+    .is_some_and(|(_, faction, _, _, is_active, is_carried, has_cargo)| {
+        unit_is_selectable(
+            *faction,
+            is_active,
+            is_carried,
+            has_cargo,
+            &unit_selection.friendly_factions,
+        )
+    })
+}
+
 /// The unit a press on this tile would pick up, with the range it would show.
 fn selectable_unit_at(
     position: Pos,
@@ -953,21 +973,10 @@ fn selectable_unit_at(
     let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position) else {
         return None;
     };
-    let Ok((_, faction, map_position, _, is_active, is_carried, has_cargo)) =
-        unit_selection.units.get(entity)
-    else {
-        return None;
-    };
-    if !unit_is_selectable(
-        *faction,
-        is_active,
-        is_carried,
-        has_cargo,
-        &unit_selection.friendly_factions,
-    ) {
+    if !has_selectable_unit(position, unit_selection) {
         return None;
     }
-
+    let (_, _, map_position, _, is_active, ..) = unit_selection.units.get(entity).ok()?;
     let origin = map_position.position();
     let (session, index) = unit_session(entity, unit_selection)?;
     let field = is_active

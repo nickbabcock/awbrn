@@ -1515,15 +1515,17 @@ fn attack_aim_app() -> App {
     app
 }
 
-/// Orange Star's Recon among its own Infantry, one of them spent: the badge a press on a tile it
-/// can only pass flashes in that tile's corner, and a route to the next such
-/// tile, faded, with the badge in its tip's corner. Only the route and the
+/// Orange Star's Recon among its own spent Infantry: the badge a press on a
+/// tile it can only pass flashes in that tile's corner, and a route to the next
+/// such tile, faded, with the badge in its tip's corner. Only the route and the
 /// badges are kept: the reach and the board around them are other scenes'.
 #[test]
 fn planner_dead_end() {
     let mut app = planner_app(PlayerFaction::OrangeStar, false, |planner| {
-        // Ready, the press would pick it up.
-        planner["unitsState"]["199054635"]["units_moved"] = 1.into();
+        // Ready, a press would pick them up.
+        for unit in ["199054635", "198860445"] {
+            planner["unitsState"][unit]["units_moved"] = 1.into();
+        }
     });
     frames(&mut app, 2);
     tap(&mut app, Pos::new(12, 10));

@@ -1,8 +1,9 @@
 use super::production::BuildableSites;
 use super::{
     AttackTargets, CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, MoveRange,
-    OfferedActions, PendingMoveDestination, PlaySelectionState, PlayUiPhase, ProposedMovePath,
-    SelectedUnit, return_to_unit_selected,
+    OfferedActions, PendingMoveDestination, PlaySelectionState, PlayUiPhase,
+    PlayUnitSelectionParams, ProposedMovePath, SelectedUnit, has_selectable_unit,
+    return_to_unit_selected,
 };
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{DrawLayer, GameMode, VisualFootprint};
@@ -500,6 +501,7 @@ pub(crate) fn sync_proposed_path_arrows(
     route: ShownRoute,
     arrows: Query<Entity, With<ProposedPathArrow>>,
     flashes: RefusalFlashes,
+    unit_selection: PlayUnitSelectionParams,
     mut drawn: Local<(Vec<Pos>, bool, bool, Option<Pos>)>,
 ) {
     let ShownRoute {
@@ -522,12 +524,14 @@ pub(crate) fn sync_proposed_path_arrows(
     } else {
         &proposed.path
     };
-    // A route to a tile the unit can only pass is not one it can take.
-    let refused = committed.is_none()
-        && path.len() >= 2
-        && path
-            .last()
-            .is_some_and(|tip| move_range.pass_through.contains_key(tip));
+    // The tip, where the unit can only pass it.
+    let passed = (path.last()).filter(|tip| {
+        committed.is_none() && path.len() >= 2 && move_range.pass_through.contains_key(tip)
+    });
+    // A press on a ready unit there picks it up, so the route is not offered.
+    let is_switch = passed.is_some_and(|tip| has_selectable_unit(*tip, &unit_selection));
+    let path = if is_switch { &[] } else { path };
+    let refused = passed.is_some() && !is_switch;
     // A press on the tip flashes its own badge in the same corner, which
     // blinks only if this one steps aside for it. It comes back in the frame
     // the flash ends, before the flash is taken away later in the frame.
@@ -2145,7 +2149,8 @@ mod tests {
 
     /// The route to a tile the unit can only pass lies under the unit there,
     /// gray, with the refusal badge in its tip's corner over that unit; a
-    /// route to a tile it can stop on is drawn whole, and has no badge.
+    /// route to a tile it can stop on is drawn whole, and has no badge. A
+    /// press on a ready unit picks it up, so no route is drawn to one.
     #[test]
     fn a_route_to_a_dead_end_is_gray_and_crossed_out() {
         let mut app = friendly_board(6, 1);
@@ -2161,14 +2166,16 @@ mod tests {
             true,
             Some(99),
         );
-        spawn_unit(
-            &mut app,
-            Pos::new(1, 0),
-            awbrn_types::Unit::Recon,
-            PlayerFaction::OrangeStar,
-            true,
-            Some(99),
-        );
+        for (at, is_ready) in [(Pos::new(1, 0), false), (Pos::new(3, 0), true)] {
+            spawn_unit(
+                &mut app,
+                at,
+                awbrn_types::Unit::Recon,
+                PlayerFaction::OrangeStar,
+                is_ready,
+                Some(99),
+            );
+        }
         click_tile(&mut app, Pos::new(0, 0));
         let route = |app: &mut App, path: Vec<Pos>| {
             app.world_mut().resource_mut::<ProposedMovePath>().path = path;
@@ -2205,6 +2212,9 @@ mod tests {
                 .all(|(_, z)| *z > f32::from(DrawLayer::UNIT) + 1.0 && *z < REFUSAL_Z - 0.2),
             "over the unit and its marks, under a refusal's badge"
         );
+
+        let switch = route(&mut app, (0..=3).map(|x| Pos::new(x, 0)).collect());
+        assert!(switch.is_empty(), "a press there picks that unit up");
     }
 
     #[test]
