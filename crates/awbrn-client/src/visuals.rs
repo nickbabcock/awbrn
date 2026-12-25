@@ -6,6 +6,7 @@ pub mod fog_overlay;
 pub mod map;
 pub(crate) mod outline;
 pub mod units;
+pub(crate) mod weather;
 
 use awbrn_content::UiFrame;
 use bevy::ecs::system::SystemParam;
@@ -88,6 +89,7 @@ impl Plugin for VisualsPlugin {
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,
             effects::EffectsPlugin,
+            weather::WeatherVisualsPlugin,
         ))
         .add_systems(Startup, setup_unit_atlas);
     }
