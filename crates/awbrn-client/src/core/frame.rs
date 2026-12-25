@@ -79,6 +79,8 @@ pub(crate) enum AnimateSet {
     Tint,
     /// Terrain and units turn their frames.
     Frames,
+    /// Snow and rain fall.
+    Weather,
 }
 
 /// The modes' own systems, each set running only in its mode. No two run in
@@ -122,6 +124,7 @@ pub(crate) fn configure_frame(app: &mut App) -> &mut App {
             AnimateSet::Units,
             AnimateSet::Tint,
             AnimateSet::Frames,
+            AnimateSet::Weather,
         )
             .chain()
             .in_set(FrameSet::Animate),
