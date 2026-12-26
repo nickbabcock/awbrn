@@ -64,9 +64,13 @@ export function orderMatchRows(
     });
 }
 
-/** A ranked match is titled by its map; any other by the name its host gave it. */
+/**
+ * A ranked match is titled by its map; any other by the name its host gave it. One still to
+ * confirm is called ranked beside its title.
+ */
 export function rowTitle({ mapName, match }: Pick<MatchRowData, "mapName" | "match">): string {
-  return mapName === null ? match.name : `Ranked, ${mapName}`;
+  if (mapName === null) return match.name;
+  return match.phase === "pending" ? mapName : `Ranked, ${mapName}`;
 }
 
 /** The one key a match row carries. */

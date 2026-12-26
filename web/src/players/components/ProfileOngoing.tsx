@@ -22,7 +22,7 @@ export function ProfileOngoing({ matches }: { matches: readonly ProfileOngoingMa
         const opponent = match.opponents[0];
         const title = match.pool === null ? match.name : `Ranked, ${match.mapName}`;
         // The player holds every seat of some hotseat games.
-        const name = !opponent ? title : opponent.isHidden ? "Ranked pairing" : opponent.userName;
+        const name = !opponent ? title : opponent.isHidden ? "Ranked match" : opponent.userName;
         const remaining = match.deadlineAt === null ? null : match.deadlineAt - now;
         const isPrimary = index === 0 && match.isOwedPairing;
         return (
@@ -41,6 +41,7 @@ export function ProfileOngoing({ matches }: { matches: readonly ProfileOngoingMa
               remaining === null ? null : (
                 <TimeLeft
                   label={timeLeftLabel(remaining)}
+                  note={match.isOwedPairing && remaining > 0 ? "to confirm" : undefined}
                   size="tile"
                   tone={
                     !match.isOwed

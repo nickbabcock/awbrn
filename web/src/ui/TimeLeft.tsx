@@ -10,11 +10,14 @@ import { Figure, type FigureTone } from "#/ui/Figure.tsx";
  */
 export function TimeLeft({
   label,
+  note,
   size = "row",
   tone = "default",
   value,
 }: {
   label?: string;
+  /** What the time is for, in small letters after it. */
+  note?: string;
   size?: "row" | "tile" | "stage";
   tone?: "default" | "urgent" | "theirs";
   value: string;
@@ -22,7 +25,7 @@ export function TimeLeft({
   return (
     <HStack
       align="center"
-      aria-label={label}
+      aria-label={label && note ? `${label} ${note}` : label}
       as="span"
       gap={1.5}
       role={label ? "timer" : undefined}
@@ -31,6 +34,7 @@ export function TimeLeft({
       <Figure size="lg" tone={tones[tone]} xstyle={sizes[size]}>
         {value}
       </Figure>
+      {note ? <span {...stylex.props(styles.note)}>{note}</span> : null}
     </HStack>
   );
 }
@@ -44,7 +48,13 @@ const tones: Record<"default" | "urgent" | "theirs", FigureTone> = {
 const styles = stylex.create({
   root: {
     display: "inline-flex",
+    // On a narrow tile the note goes under the figure.
+    flexWrap: "wrap",
     whiteSpace: "nowrap",
+  },
+  note: {
+    fontSize: textSizeVars["--font-size-base"],
+    fontWeight: 650,
   },
 });
 

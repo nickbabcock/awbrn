@@ -154,7 +154,7 @@ export function RankedPendingPage({
       <Page>
         <ProblemBanner
           action={<BackLink label="Ranked" to="/ranked" />}
-          title="This pairing is not yours"
+          title="This match is not yours"
         />
       </Page>
     );
@@ -229,7 +229,13 @@ export function RankedPendingPage({
         line={
           // Once confirmed, the banner has the clock.
           deadlineAt && !isReady ? (
-            <Countdown deadlineAt={deadlineAt} onExpire={recheck} size="stage" tone="default" />
+            <Countdown
+              deadlineAt={deadlineAt}
+              note="to confirm"
+              onExpire={recheck}
+              size="stage"
+              tone="default"
+            />
           ) : null
         }
         mapId={match.mapId}
@@ -318,20 +324,24 @@ export function RankedPendingPage({
               </>
             }
             label="Your pick"
-            line={deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="default" /> : null}
+            line={
+              deadlineAt ? (
+                <Countdown deadlineAt={deadlineAt} note="to confirm" tone="default" />
+              ) : null
+            }
           />
         )}
 
         <ModalSheet
           footer={
             <>
-              <Button label="Keep pairing" onClick={() => setIsDeclineOpen(false)} />
+              <Button label="Keep match" onClick={() => setIsDeclineOpen(false)} />
               <Button
                 clickAction={async () => {
                   setIsDeclineOpen(false);
                   confirmation.mutate([{ action: "refuse" }]);
                 }}
-                label="Confirm decline"
+                label="Decline"
                 variant="destructive"
                 xstyle={styles.armed}
               />
@@ -340,7 +350,7 @@ export function RankedPendingPage({
           isOpen={isDeclineOpen}
           onOpenChange={setIsDeclineOpen}
           purpose="form"
-          title="Void this pairing?"
+          title="Decline this match?"
         >
           <Text as="p" color="secondary" xstyle={styles.declineBody}>
             Your rating is unchanged.
@@ -368,7 +378,7 @@ export function ClosedPairing({ match }: { match: MatchSnapshot }) {
       <ProblemBanner
         action={<RouterButton label="Ranked" size="sm" to="/ranked" />}
         status="warning"
-        title="This pairing has closed"
+        title="This match was called off"
       />
     </Page>
   );

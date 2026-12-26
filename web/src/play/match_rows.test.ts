@@ -53,5 +53,5 @@ it("lists owed matches first, by deadline, then the rest by deadline and phase",
     "lobby",
     "draft",
   ]);
-  expect(rowTitle(rows[1]!)).toBe("Ranked, Amber Valley");
+  expect(rowTitle(rows[1]!)).toBe("Amber Valley");
 });

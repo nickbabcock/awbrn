@@ -14,11 +14,14 @@ import { useListNow } from "#/utils/usePageNow.ts";
 
 export function Countdown({
   deadlineAt,
+  note,
   onExpire,
   size = "row",
   tone = "default",
 }: {
   deadlineAt: string;
+  /** What the time is for: "to confirm". */
+  note?: string;
   /** Called once when the deadline passes, so the page can ask what became of it. */
   onExpire?: () => void;
   size?: "row" | "stage";
@@ -38,6 +41,7 @@ export function Countdown({
   return (
     <TimeLeft
       label={isExpired ? "Window closed" : timeLeftLabel(remaining)}
+      note={isExpired ? undefined : note}
       size={size}
       tone={tone}
       value={timeLeftFigure(remaining)}

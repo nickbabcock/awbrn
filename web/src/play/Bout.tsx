@@ -39,10 +39,8 @@ export function MatchBout({
 }) {
   const { match } = row;
   const table = useTable(match);
-  const isPairing = match.phase === "pending";
-  // A pairing already says it is ranked.
-  const title = isPairing ? (row.mapName ?? match.name) : rowTitle(row);
-  const name = table.far?.name || (isPairing ? "Ranked pairing" : title);
+  const title = rowTitle(row);
+  const name = table.far?.name || (match.phase === "pending" ? "Ranked match" : title);
   return (
     <Bout
       action={
@@ -74,7 +72,7 @@ export function MatchBout({
   );
 }
 
-/** The time left in a turn or a pairing's window. */
+/** The time left in a turn, or to confirm a ranked match. */
 export function MatchClock({
   now,
   row,
@@ -91,6 +89,7 @@ export function MatchClock({
   return (
     <TimeLeft
       label={timeLeftLabel(remaining)}
+      note={row.isOwed && row.match.phase === "pending" && remaining > 0 ? "to confirm" : undefined}
       size={size}
       tone={isLow ? "urgent" : row.isOwed ? "default" : "theirs"}
       value={timeLeftFigure(remaining)}
@@ -331,6 +330,10 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   foot: {
+    // The clock gives way before the key does.
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    gap: "12px",
     minBlockSize: "44px",
   },
   others: {

@@ -23,7 +23,7 @@ export interface FrontArmy {
   /** Who plays it, over their ground, and their profile. */
   name?: string;
   userId?: string | null;
-  /** Its commander is still being read: nothing stands in for them. */
+  /** Its commander is still being read or picked: nothing stands in for them. */
   isAwaited?: boolean;
   /** Under the name: the rest of a crowded table. */
   under?: ReactNode;

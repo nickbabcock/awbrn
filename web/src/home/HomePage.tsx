@@ -121,15 +121,19 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
   const table = useTable(match, { readsLobby: true });
   // The far side of a lobby stands open until somebody takes it.
   const isLobby = match.phase === "lobby" || match.phase === "draft";
+  const isToConfirm = match.phase === "pending";
+  const name = (
+    <Heading level={2} xstyle={[styles.callTitle, isToConfirm && styles.underTitle]}>
+      {rowTitle(row)}
+    </Heading>
+  );
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
   return (
     <FrontLine
       call={
         <HStack xstyle={styles.call}>
           <MatchClock now={now} row={row} size="stage" />
-          <Heading level={2} xstyle={styles.callTitle}>
-            {rowTitle(row)}
-          </Heading>
+          {isToConfirm ? null : name}
           <RouterButton
             data-go=""
             label={matchKeyLabel(row)}
@@ -150,12 +154,10 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
       }
       map={map ?? null}
       near={table.near}
+      // What the clock is for takes the name's place beside it.
+      over={isToConfirm ? name : undefined}
       title={
-        match.phase === "active"
-          ? "Your turn"
-          : match.phase === "pending"
-            ? "You are paired"
-            : "Get ready"
+        match.phase === "active" ? "Your turn" : isToConfirm ? "Ranked match found" : "Get ready"
       }
     />
   );
@@ -318,6 +320,9 @@ const styles = stylex.create({
     overflowWrap: "anywhere",
     WebkitBoxOrient: "vertical",
     WebkitLineClamp: 3,
+  },
+  underTitle: {
+    marginBlockStart: "8px",
   },
   go: {
     gridColumn: { default: "3", [pageLayout.uprightPhoneMedia]: "1 / -1" },

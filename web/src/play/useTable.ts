@@ -47,13 +47,16 @@ export function useTable(
     match.viewerParticipants.find((seat) => seat.slotIndex === match.activeSlotIndex) ??
     match.viewerParticipants[0];
   const seated = own ? seatArmy(own) : HIDDEN_ARMY;
-  // Until a commander is picked, the one the seat will open on stands there.
+  // Until a commander is picked, the one the seat will open on stands there. In a ranked match
+  // that would read as a pick the player has made, so nobody does.
+  const isUnpicked = match.phase === "pending" && seated.coKey === null;
   const { data: mine } = useQuery({
     ...myMatchesQueryOptions(),
-    enabled: own !== undefined && own.coId === null,
+    enabled: own !== undefined && own.coId === null && !isUnpicked,
   });
-  const near: FrontArmy =
-    seated.coKey === null && mine
+  const near: FrontArmy = isUnpicked
+    ? { ...seated, isAwaited: true }
+    : seated.coKey === null && mine
       ? {
           ...seated,
           coKey:
