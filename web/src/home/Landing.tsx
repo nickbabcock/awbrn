@@ -57,8 +57,8 @@ const COMMANDERS = [
     coKey: "kanbei",
     code: "yc",
     name: "Kanbei",
-    everyDay: "Units cost 20% more and hit 30% harder.",
-    power: "Units strike back 50% harder.",
+    everyDay: "Units cost 20% more but hit and defend 30% better.",
+    power: "Units defend better and strike back 50% harder.",
   },
   {
     coKey: "hawke",
