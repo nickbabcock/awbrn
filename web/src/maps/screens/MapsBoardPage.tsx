@@ -1,6 +1,5 @@
 // Every narrowing lives in the address, so a filtered set is a link somebody can send.
 
-import { Icon } from "@astryxdesign/core/Icon";
 import { Stack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -23,7 +22,6 @@ import type { MapCatalogFilter } from "#/maps/schemas.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { IconRefresh } from "#/ui/icons.tsx";
 import { visibility } from "#/ui/visibility.stylex.ts";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 
@@ -109,19 +107,7 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
       </Stack>
 
       {catalogQuery.isError ? (
-        <ProblemBanner
-          action={
-            <Button
-              clickAction={async () => {
-                await catalogQuery.refetch();
-              }}
-              icon={<Icon icon={IconRefresh} />}
-              label="Retry"
-              size="sm"
-            />
-          }
-          title="Maps failed to load"
-        />
+        <ProblemBanner onRetry={() => catalogQuery.refetch()} title="Maps failed to load" />
       ) : null}
 
       {isEmpty ? (

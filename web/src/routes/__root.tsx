@@ -18,6 +18,7 @@ import { Layout } from "#/layouts/Layout.tsx";
 import { SITE_NAME, siteHeadMeta } from "#/site_head.ts";
 import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
 import { DevStyleXInject } from "#/styles/DevStyleXInject.tsx";
+import archivoUrl from "@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2?url";
 import resetCss from "#/styles/reset.css?url";
 import { awbrnTheme } from "#/themes/awbrn.js";
 
@@ -30,19 +31,26 @@ export const Route = createRootRouteWithContext<{
       // viewport-fit=cover lets the bars run under the notch and the home
       // indicator; the shell pads them with the safe-area insets.
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#101b3a" },
-      { name: "color-scheme", content: "light" },
+      { name: "theme-color", content: "#131118" },
+      { name: "color-scheme", content: "dark" },
       { title: SITE_NAME },
       ...siteHeadMeta(),
     ],
     links: [
       { rel: "stylesheet", href: resetCss },
+      {
+        rel: "preload",
+        href: archivoUrl,
+        as: "font",
+        type: "font/woff2",
+        crossOrigin: "anonymous",
+      },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
   loader: async ({ context }) => {
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
-    // The My games count paints with the first frame, on every page and width,
+    // The count on Play paints with the first frame, on every page and width,
     // rather than popping in once the client asks for it. A count already in
     // the cache stands; the shell's own query keeps it current.
     if (session) {
@@ -62,7 +70,7 @@ export const Route = createRootRouteWithContext<{
 
 function RootComponent() {
   return (
-    <Theme mode="light" theme={awbrnTheme}>
+    <Theme mode="dark" theme={awbrnTheme}>
       <LinkProvider component={RouterLink}>
         <GameRuntimeProvider>
           <Layout>

@@ -89,6 +89,17 @@ export class CanvasCourierHost {
     this.root?.remove();
   }
 
+  /** Stop drawing and hearing input where the canvas stands, until {@link wake}. */
+  rest(): void {
+    this.transport.detachSurface();
+  }
+
+  wake(): void {
+    if (this.element !== null && this.container !== null) {
+      this.transport.attachSurface({ canvas: this.element });
+    }
+  }
+
   /** Replace the canvas and its input queue for a new worker. */
   renew(): void {
     const previous = this.root;

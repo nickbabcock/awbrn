@@ -660,7 +660,9 @@ function unitRefWords(
   if (ref.isOwn) return `your ${ref.unit === null ? "unit" : unitName(ref.unit)}`;
   if (ref.unit === null) return "a unit";
   const isOwnerNamed =
-    shooter !== undefined && (reader.viewer === "watcher" || ref.unit === shooter);
+    !reader.isTwoArmies &&
+    shooter !== undefined &&
+    (reader.viewer === "watcher" || ref.unit === shooter);
   if (!isOwnerNamed) return unitName(ref.unit);
   return othersUnitName(
     unitName(ref.unit),
@@ -703,13 +705,33 @@ export function summaryWords(line: LogLine, actor: string | null, reader: LineRe
   }
 }
 
+/** A run of like actions, as one row says them all: `Capturing`, `Hit Tank`, before how many. */
+export function runWords(line: LogLine, reader: LineReader): string {
+  if (line.kind === "captured") return "Capturing";
+  if (line.kind === "attacked" || line.kind === "struck") return rowWords(line, reader);
+  return lineWords(line, reader).verb;
+}
+
 /**
  * An action as a log row shows it beside the unit's sprite: `Attacked your
  * Infantry`; beside the army's badge, where the seat did not see what fired,
  * `Hit your APC`.
  */
 export function rowWords(line: LogLine, reader: LineReader): string {
+  // Short enough to be read whole on an army's side; the row's name says it all.
+  if (line.kind === "attacked" && line.result === "lost" && line.unit !== null) {
+    return `Lost ${unitName(line.unit)}`;
+  }
+  if (line.kind === "captured") {
+    const verb = line.stage === "done" ? "Took" : "Capturing";
+    return line.property === null ? verb : `${verb} ${propertyName(line.property)}`;
+  }
+  if (line.kind === "appeared") return "Appeared";
+  if (line.kind === "vanished") return "Vanished";
   const words = lineWords(line, reader);
+  // The unit that did it is drawn beside it, so only another's is told apart.
+  const target = (words.subject ?? words.object)?.replace(/^your /, "");
+  const verb = words.verb === "Attacked" ? "Hit" : words.verb;
   // An archive's power may be named as nothing at all, which is left out.
-  return [words.verb, words.subject ?? words.object, words.by].filter((part) => part).join(" ");
+  return [verb, target, words.by].filter((part) => part).join(" ");
 }

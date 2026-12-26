@@ -44,12 +44,11 @@ describe("faviconDataUrl", () => {
   it("draws no badge when nothing is waiting", () => {
     const icon = decodeURIComponent(faviconDataUrl(0));
     expect(icon.startsWith("data:image/svg+xml,")).toBe(true);
-    expect(icon).not.toContain("circle");
+    expect(icon).not.toContain("<text");
   });
 
   it("draws the count on the icon when something is", () => {
     const icon = decodeURIComponent(faviconDataUrl(3));
-    expect(icon).toContain("circle");
     expect(icon).toContain(">3<");
   });
 
@@ -57,8 +56,8 @@ describe("faviconDataUrl", () => {
     const many = decodeURIComponent(faviconDataUrl(12));
     const few = decodeURIComponent(faviconDataUrl(2));
     expect(many).toContain(">9+<");
-    expect(many).toContain('font-size="10"');
-    expect(few).toContain('font-size="13"');
+    expect(many).toContain('font-size="11"');
+    expect(few).toContain('font-size="14"');
   });
 
   it("matches the static icon the page carries before it runs", () => {

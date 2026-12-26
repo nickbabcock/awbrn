@@ -1,39 +1,30 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
-import { needsViewerAction } from "#/matches/my_matches.ts";
 import type { MatchBrowseSummary, MyMatchSummary } from "#/matches/schemas.ts";
+import type { RankedOverview } from "#/matchmaking/ranked_overview.server.ts";
+import { orderMatchRows, rankedMatchFacts } from "#/play/match_rows.ts";
 
 /** How many match rows a screen loads whole before it draws. */
 export const ROW_PREFETCH = 8;
 
-/**
- * The rows that lead a list of the viewer's matches: what waits on them
- * first, then the rest, the order the list draws them in.
- */
-export function leadingMatches(
-  matches: readonly MyMatchSummary[],
-  { isOwedOnly = false }: { isOwedOnly?: boolean } = {},
-): MyMatchSummary[] {
-  const owed = matches.filter(needsViewerAction);
-  const lead = isOwedOnly
-    ? owed
-    : [...owed, ...matches.filter((match) => !needsViewerAction(match))];
-  return lead.slice(0, ROW_PREFETCH);
-}
+/** How many open lobbies stand beside the player's matches on home. */
+export const HOME_LOBBY_COUNT = 2;
 
 /**
- * Loads what the leading match rows draw, so they arrive whole: each map's
- * minimap and each table's opponents, not empty wells filling in. A lobby
- * still filling shows its seats, which the list already carries. A failure
- * leaves the row to fetch on its own.
+ * Loads what the leading rows of the viewer's matches draw, in the order the
+ * pages list them, so they arrive whole: each map's minimap and each table's
+ * opponents. A lobby still filling shows its seats, which the list already
+ * carries. A failure leaves the row to fetch on its own.
  */
 export async function prefetchMatchRows(
   queryClient: QueryClient,
   matches: readonly MyMatchSummary[],
+  ranked: RankedOverview | undefined,
 ): Promise<void> {
+  const rows = orderMatchRows(matches, rankedMatchFacts(ranked)).slice(0, ROW_PREFETCH);
   await Promise.all(
-    matches.flatMap((match) => [
+    rows.flatMap(({ match }) => [
       queryClient
         .ensureQueryData(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision))
         .catch(() => undefined),

@@ -10,10 +10,8 @@ import { rowLinkStyles } from "#/ui/rowLink.ts";
  * A player's name as the way to their profile. It reads as the name until
  * hovered, so a list of names stays a list rather than a column of links.
  *
- * `reach` sets what the link covers: a 44px target around the name (which
- * also lifts a seat above a row's own stretched link), or the whole
- * positioned row, which then wears the focus ring (`rowLinkStyles.row`). A
- * long name ellipsizes inside the link, never on it, or the target is clipped.
+ * `reach` sets what the link covers: a 44px target around the name, only its own `line`, or
+ * the whole positioned row. A long name ellipsizes inside the link, or the target is clipped.
  */
 export function PlayerLink({
   children,
@@ -24,7 +22,7 @@ export function PlayerLink({
 }: {
   children: ReactNode;
   onClick?: () => void;
-  reach?: "target" | "row";
+  reach?: "target" | "line" | "row";
   userId: string;
   xstyle?: stylex.StyleXStyles;
 }) {
@@ -35,7 +33,9 @@ export function PlayerLink({
       to="/players/$playerId"
       {...stylex.props(
         styles.link,
-        reach === "row" ? rowLinkStyles.stretch : [styles.ring, styles.target],
+        reach === "row"
+          ? rowLinkStyles.stretch
+          : [styles.ring, styles.raised, reach === "target" && styles.target],
         xstyle,
       )}
     >
@@ -48,31 +48,33 @@ const styles = stylex.create({
   link: {
     color: {
       default: "inherit",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.blue },
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
     },
     fontWeight: "inherit",
     textDecorationLine: {
       default: "none",
       ":hover": { default: null, [pageLayout.hoverMedia]: "underline" },
     },
-    textDecorationColor: awbrnVars.blue,
+    textDecorationColor: awbrnVars.mark,
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },
   ring: {
     borderRadius: radiusVars["--radius-inner"],
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: focusVars["--focus-outline-offset"],
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: focusVars["--focus-outline-width"],
   },
-  target: {
+  raised: {
     position: "relative",
     zIndex: 1,
     display: "block",
     inlineSize: "fit-content",
     maxInlineSize: "100%",
     minInlineSize: 0,
+  },
+  target: {
     // Centered on the name, a short handle's target is still 44px wide.
     "::before": {
       content: '""',

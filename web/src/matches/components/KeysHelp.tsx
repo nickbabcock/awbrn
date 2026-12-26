@@ -13,7 +13,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useEffect } from "react";
 import { create } from "zustand";
-import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 
 /** Which board's keys: a match or the planner, a match being reviewed, or a replay. */
@@ -36,22 +36,18 @@ export interface KeysLine {
 const BOARD_VIEW: readonly KeysLine[] = [
   { action: "Zoom in / zoom out", keys: ["=", "-"], join: "/" },
   { action: "Leave the board / back to it", keys: ["tab", "shift+tab"], join: "/" },
-  { action: "These keys", keys: ["?"] },
 ];
 
 /** The keys each board answers, in the order a new player needs them. */
 export const KEYS_LINES: Record<KeysBoard, readonly KeysLine[]> = {
   play: [
-    {
-      action: "Move the cursor (or W, A, S, D, or the number pad)",
-      keys: ["up", "down", "left", "right"],
-      join: null,
-    },
+    { action: "Move the cursor", keys: ["up", "down", "left", "right"], join: null },
     { action: "Next unit / previous unit", keys: ["e", "q"], join: "/" },
     { action: "Select, move, confirm", keys: ["enter", "space"] },
     { action: "Draw the route by hand, tile by tile", keys: ["shift"], after: "+ arrows" },
     { action: "Take back a step of the route", keys: ["backspace"] },
     { action: "Cancel", keys: ["escape"] },
+    { action: "Choose your CO power", keys: ["p"] },
     { action: "End the turn", keys: ["ctrl+enter"] },
     ...BOARD_VIEW,
   ],
@@ -109,7 +105,7 @@ export function KeysHelp({ board }: { board: KeysBoard }) {
       {/* The keys keep the width they need on one line, and the action beside
           them wraps in what is left: four arrows in a row read as the cursor's
           keys, and a key cut in half reads as some other key. */}
-      <List density="compact" xstyle={styles.list}>
+      <List density="compact" hasDividers={false} xstyle={styles.list}>
         {KEYS_LINES[board].map((line) => (
           <ListItem
             align="first-line"

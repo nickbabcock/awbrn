@@ -171,22 +171,24 @@ describe("countMatchesAwaitingViewer", () => {
 });
 
 describe("listMyMatches", () => {
-  async function mine() {
-    const result = await listMyMatches("viewer");
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  }
+  it("lists the viewer's ongoing matches, the one waiting on them first", async () => {
+    // Ties break by id, highest first, so an unordered list has "z-theirs" first.
+    await env.DB.batch([
+      insertMatch("z-theirs", "active", { activeSlotIndex: 1 }),
+      insertSeat("z-theirs", "viewer", 0, READY),
+      insertMatch("b-mine", "active", { activeSlotIndex: 0 }),
+      insertSeat("b-mine", "viewer", 0, READY),
+      insertMatch("done", "completed", { activeSlotIndex: 0 }),
+      insertSeat("done", "viewer", 0, READY),
+      insertMatch("closed", "cancelled"),
+      insertSeat("closed", "viewer", 0, READY),
+      insertMatch("elsewhere", "active", { activeSlotIndex: 0 }),
+      insertSeat("elsewhere", "rival", 0, READY),
+    ]);
 
-  it("reports a player with no seat anywhere as new", async () => {
-    expect(await mine()).toEqual({ matches: [], hasPlayed: false });
-  });
-
-  // Home greets a player with no history as new, and finished matches are
-  // history even though the list leaves them out.
-  it("counts a finished match as played", async () => {
-    await env.DB.batch([insertMatch("done", "completed"), insertSeat("done", "viewer", 0, READY)]);
-
-    expect(await mine()).toEqual({ matches: [], hasPlayed: true });
+    const mine = await listMyMatches("viewer");
+    if (!mine.ok) throw new Error(mine.error.message);
+    expect(mine.value.matches.map(({ matchId }) => matchId)).toEqual(["b-mine", "z-theirs"]);
   });
 });
 

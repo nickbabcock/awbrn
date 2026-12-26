@@ -53,14 +53,7 @@ import {
   type ModerationPlayerDetail,
 } from "#/moderation/schemas.ts";
 import { parseLookup, type PastedSubject } from "#/moderation/subject_link.ts";
-import {
-  dayKey,
-  formatDay,
-  formatShortDay,
-  formatTime,
-  formatWhen,
-  formatMonthWord,
-} from "#/moderation/when.ts";
+import { dayKey, formatDay, formatShortDay, formatTime, formatWhen } from "#/moderation/when.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -69,7 +62,6 @@ import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { RouterListRow } from "#/ui/ListRow.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark } from "#/ui/Postmark.tsx";
 import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 import { UserFacingError } from "#/user_facing_error.ts";
@@ -244,7 +236,7 @@ function Lookup({ query }: { query: string | null }) {
           width="100%"
         />
       </StackItem>
-      <Button label="Find" type="submit" variant="ink" xstyle={styles.noShrink} />
+      <Button label="Find" type="submit" variant="secondary" xstyle={styles.noShrink} />
     </HStack>
   );
 }
@@ -332,17 +324,7 @@ function LinkedPlayer({
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void linked.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The search didn't run"
-      />
+      <ProblemBanner onRetry={() => linked.refetch()} title="The search didn't run" />
     );
   }
   if (linked.isPending) return <SkeletonSheet rows={1} />;
@@ -377,19 +359,7 @@ function PlayerResults({
   const listRef = useRefocusPicked(lastPicked, picked, results.data);
 
   if (results.isError) {
-    return (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void results.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The search didn't run"
-      />
-    );
+    return <ProblemBanner onRetry={() => results.refetch()} title="The search didn't run" />;
   }
   if (results.isPending) return <SkeletonSheet rows={3} />;
   const players = results.data.players;
@@ -476,17 +446,7 @@ function MatchPlayers({
         <EmptySheet headingLevel={3} title="No match has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void match.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The match didn't load"
-      />
+      <ProblemBanner onRetry={() => match.refetch()} title="The match didn't load" />
     );
   }
   if (match.isPending) return <SkeletonSheet rows={2} />;
@@ -575,17 +535,7 @@ function PlayerPanel({ userId }: { userId: string }) {
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner
-        action={
-          <Button
-            label="Try again"
-            onClick={() => void detailQuery.refetch()}
-            size="sm"
-            variant="secondary"
-          />
-        }
-        title="The player didn't load"
-      />
+      <ProblemBanner onRetry={() => detailQuery.refetch()} title="The player didn't load" />
     );
   }
 
@@ -602,7 +552,6 @@ function PlayerPanel({ userId }: { userId: string }) {
       <SheetHead>
         <section {...stylex.props(styles.panelHead)}>
           <HStack align="center" gap={3} xstyle={styles.identity}>
-            {player.banned ? <BanStamp player={player} /> : null}
             <VStack gap={2} xstyle={styles.minZero}>
               <HStack align="center" gap={2} wrap="wrap">
                 <Heading
@@ -678,26 +627,6 @@ function PlayerPanel({ userId }: { userId: string }) {
       <PlayerContent detail={detail} onReload={reload} />
       <PlayerRecord player={player} />
     </Sheet>
-  );
-}
-
-/** The ban as a postmark: the day it ends, or that it has none. */
-function BanStamp({ player }: { player: ModerationPlayer }) {
-  // The standing token says the same in words, so the stamp is not read out.
-  return (
-    <span aria-hidden="true" {...stylex.props(styles.stamp)}>
-      {player.banExpires ? (
-        <Postmark
-          figure={new Date(player.banExpires).getUTCDate()}
-          label={`Banned until ${formatShortDay(player.banExpires)}`}
-          ringText="BANNED UNTIL"
-          size={56}
-          word={formatMonthWord(player.banExpires)}
-        />
-      ) : (
-        <Postmark figure="∞" label="Banned with no end" ringText="BANNED" size={56} word="NO END" />
-      )}
-    </span>
   );
 }
 
@@ -1021,17 +950,7 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
       {record.isError ? (
         <SheetRow>
           <section {...stylex.props(styles.pad)}>
-            <ProblemBanner
-              action={
-                <Button
-                  label="Try again"
-                  onClick={() => void record.refetch()}
-                  size="sm"
-                  variant="secondary"
-                />
-              }
-              title="The record didn't load"
-            />
+            <ProblemBanner onRetry={() => record.refetch()} title="The record didn't load" />
           </section>
         </SheetRow>
       ) : record.isPending ? (
@@ -1093,7 +1012,7 @@ function RecentActs() {
         </Heading>
       </SheetHead>
       <LogBody
-        emptyText="Nothing on record yet. Every act a moderator takes lands here, with its reason."
+        emptyText="No acts yet"
         entries={log.data?.actions}
         isFailed={log.isError}
         onRetry={() => void log.refetch()}
@@ -1131,11 +1050,7 @@ function LogView({ by }: { by: string | null }) {
       )}
       <Sheet aria-label={byName ? `Acts by ${byName}` : "Moderation log"}>
         <LogBody
-          emptyText={
-            by === null
-              ? "Nothing on record yet. Every act a moderator takes lands here, with its reason."
-              : "No acts by this moderator."
-          }
+          emptyText={by === null ? "No acts yet" : "No acts by this moderator."}
           entries={entries}
           isFailed={log.isError}
           onRetry={() => void log.refetch()}
@@ -1176,10 +1091,7 @@ function LogBody({
   if (isFailed) {
     return (
       <SheetBody>
-        <ProblemBanner
-          action={<Button label="Try again" onClick={onRetry} size="sm" variant="secondary" />}
-          title="The log didn't load"
-        />
+        <ProblemBanner onRetry={onRetry} title="The log didn't load" />
       </SheetBody>
     );
   }
@@ -1539,7 +1451,7 @@ const styles = stylex.create({
   // Paper and an outline, so the pick never rides on color alone.
   picked: {
     backgroundColor: awbrnVars.paper,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.blue}`,
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
   },
   panelHead: {
     display: "flex",
@@ -1553,10 +1465,6 @@ const styles = stylex.create({
     flexGrow: 1,
     flexBasis: "280px",
     minInlineSize: 0,
-  },
-  stamp: {
-    display: "inline-flex",
-    flexShrink: 0,
   },
   name: {
     overflowWrap: "anywhere",
@@ -1581,7 +1489,7 @@ const styles = stylex.create({
     alignItems: "center",
     minBlockSize: { default: "28px", [pageLayout.coarseMedia]: "44px" },
     marginBlock: { default: "-4px", [pageLayout.coarseMedia]: "-12px" },
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     fontSize: awbrnVars.text13_5,
     fontWeight: 600,
     textDecorationLine: "underline",
@@ -1609,7 +1517,7 @@ const styles = stylex.create({
     fontWeight: 600,
   },
   subjectLink: {
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     textDecorationLine: { default: "none", ":hover": "underline", ":focus-visible": "underline" },
   },
   actor: {
@@ -1661,7 +1569,6 @@ const styles = stylex.create({
   },
   skeletonLine: {
     display: "block",
-    borderRadius: "4px",
     backgroundColor: awbrnVars.paperWell,
   },
   skeletonTitle: {

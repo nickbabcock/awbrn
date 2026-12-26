@@ -159,6 +159,8 @@ export function harness({
   const liveIndices: number[] = [];
   /** What each moment of a reading was shown with. */
   const shown: unknown[] = [];
+  /** The tile the camera was sent to with each, or null. */
+  const cameras: unknown[] = [];
   /** Boards asked for, actions handed over and readings left, in order. */
   const sequence: string[] = [];
   /** The board each step of a reading named, in order. */
@@ -220,9 +222,10 @@ export function harness({
       liveIndices.push(index);
       liveDays.push(transition.post.turn.day);
     },
-    applyReviewState: (_board, ticket, transition) => {
+    applyReviewState: (_board, ticket, transition, at) => {
       if (!reviewStep("applyReview", ticket)) return refused();
       shown.push(transition);
+      cameras.push(at);
       return Promise.resolve();
     },
     enterBoardReview: (_board, ticket) =>
@@ -262,6 +265,7 @@ export function harness({
     liveDays,
     liveIndices,
     shown,
+    cameras,
     tickets,
     sequence,
     boards,
@@ -321,7 +325,7 @@ export async function connect(run: ReturnType<typeof harness>, length: number) {
   run.session.receive({ type: "connected", slotIndex: 0 });
   run.session.receive({
     type: "reviewOutline",
-    boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+    boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 1, 0)),
   });
   // The engine takes the board, and the keys are free.
   await settled();

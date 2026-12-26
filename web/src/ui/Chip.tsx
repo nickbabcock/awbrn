@@ -1,14 +1,13 @@
 import { Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
-import { radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconCheck } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
-/** A pill that toggles one filter. Pressed, it shows a check, so the state never rides on color alone. */
+/** A key that toggles one filter. Pressed, it shows a check, so the state never rides on color alone. */
 export function Chip({
   isPressed,
   label,
@@ -53,7 +52,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "14px",
     },
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: radiusVars["--radius-full"],
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
@@ -61,9 +59,9 @@ const styles = stylex.create({
     fontWeight: 600,
   },
   pressed: {
-    borderColor: awbrnVars.ink900,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   group: {
     display: "flex",

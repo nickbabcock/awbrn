@@ -124,6 +124,11 @@ export type OwnerNames = (owner: PlayerId) => string | null;
 export interface LineReader {
   viewer: Viewer;
   names: OwnerNames;
+  /**
+   * Set by the turn log's rows, which stand among their armies and are kept short. What is
+   * announced leaves it out, and names the owner between two armies too.
+   */
+  isTwoArmies?: boolean;
 }
 
 /** The unit a line says acted, where it names one. */

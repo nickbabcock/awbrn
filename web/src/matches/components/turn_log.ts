@@ -33,11 +33,11 @@ export function propertyName(terrain: Terrain): string {
   return PROPERTY_NAMES[terrain] ?? "property";
 }
 
-/** One action as the log lists it: a row of its day. */
+/** One action as the log lists it: a row of its day, or of its turn. */
 export interface DayLine {
   /** The boundary the action reached, which is where reading it lands. */
   index: number;
-  /** Its number within its day, from 1. */
+  /** Its number within its day or turn, from 1. */
   number: number;
   day: number;
   actingSlot: number | null;
@@ -66,13 +66,8 @@ export function reviewHeading(
   boundaries: readonly LogBoundary[],
   index: number,
   nameOf: (slot: number) => string | null,
-  /** Leave out `k/n` where the review's own bar says it beside the heading. */
-  isPositionShown = true,
-  /**
-   * What the count is out of: the reading's one total, which the keys and
-   * the scrubber show too. The log's own length by default.
-   */
-  total = Math.max(boundaries.length - 1, 0),
+  /** What the count is out of, as the keys and the scrubber show it. */
+  total: number,
 ): string {
   const day = actionDay(boundaries, index);
   const slot = boundaries[index]?.actingSlot ?? null;
@@ -81,7 +76,7 @@ export function reviewHeading(
     "Reviewing",
     day === null ? null : `Day ${day}`,
     name,
-    isPositionShown ? `${Math.min(Math.max(index, 0), total)}/${total}` : null,
+    `${Math.min(Math.max(index, 0), total)}/${total}`,
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -151,6 +146,83 @@ export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLi
     });
   }
   return lines;
+}
+
+/**
+ * The turn action `index` is part of, in order. Given `skipSlot`, every turn since that seat's
+ * last one, its own actions passed over.
+ */
+export function turnLines(
+  boundaries: readonly LogBoundary[],
+  index: number,
+  skipSlot: number | null = null,
+): DayLine[] {
+  const slotAt = (at: number) => boundaries[at]?.actingSlot ?? null;
+  let at = Math.min(index, boundaries.length - 1);
+  while (at > 0 && skipSlot !== null && slotAt(at) === skipSlot) at -= 1;
+  const slot = slotAt(at);
+  if (at <= 0 || slot === null) return [];
+  let from = at;
+  const isListed = (of: number | null) => (skipSlot === null ? of === slot : of !== skipSlot);
+  while (from > 1 && isListed(slotAt(from - 1))) from -= 1;
+  let to = at;
+  while (slotAt(to + 1) === slot) to += 1;
+  return Array.from({ length: to - from + 1 }, (_, offset) => ({
+    index: from + offset,
+    number: offset + 1,
+    day: boundaries[from + offset - 1]!.day,
+    actingSlot: slotAt(from + offset),
+    summary: boundaries[from + offset]!.summary ?? null,
+  }));
+}
+
+/** The kinds one line can say many of; a kill, a loss or a power keeps its own. */
+const RUN_KINDS: ReadonlySet<LogLine["kind"]> = new Set([
+  "moved",
+  "waited",
+  "built",
+  "captured",
+  "loaded",
+  "unloaded",
+  "resupplied",
+  "appeared",
+  "vanished",
+]);
+
+function runKind({ actingSlot, summary }: DayLine): string | null {
+  if (summary === null) return `${actingSlot} acted`;
+  if (summary.kind === "captured" && summary.stage === "done") return null;
+  // Hits fold where they are on the same kind of unit of the same army.
+  const hit =
+    summary.kind === "attacked" && summary.result === "damaged"
+      ? summary.target
+      : summary.kind === "struck" && !summary.isDestroyed
+        ? summary.victim
+        : null;
+  if (hit) return `${actingSlot} ${summary.kind} ${hit.owner} ${hit.unit}`;
+  return RUN_KINDS.has(summary.kind) ? `${actingSlot} ${summary.kind}` : null;
+}
+
+/**
+ * The lines as the log lists them: like actions one after another as one row,
+ * and a turn's end, which the turn under it shows, as none.
+ */
+export function logRuns(lines: readonly DayLine[]): DayLine[][] {
+  const runs: DayLine[][] = [];
+  for (const line of lines) {
+    if (line.summary?.kind === "endedTurn") continue;
+    const run = runs.at(-1);
+    const kind = runKind(line);
+    if (run && kind !== null && kind === runKind(run[0]!)) run.push(line);
+    else runs.push([line]);
+  }
+  return runs;
+}
+
+/** Where a press on a row of the log goes: the line after the one being read, or its first. */
+export function nextOfRun(run: readonly DayLine[], currentIndex: number): number {
+  const now = run.findIndex(({ index }) => index === currentIndex);
+  return (run[now + 1] ?? run[0]!).index;
 }
 
 /** The days the outline holds actions on, first to last. */

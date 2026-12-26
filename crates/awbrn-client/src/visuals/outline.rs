@@ -21,21 +21,14 @@ pub(crate) const OUTLINE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
 };
 
 pub(crate) const OUTLINE_WIDTH: f32 = 1.0;
-/// The ink every field boundary is drawn on.
-///
-/// The board underneath is pixel art in every hue the tileset owns, and a
-/// colored hairline laid straight onto it disappears — amber over grass, red
-/// over a road, and either one over the cyan glass the movement field already
-/// put there. Sprite art has always solved this by outlining a shape in dark
-/// ink before coloring it, so the fields do the same: a boundary reads against
-/// the map rather than against luck.
+/// The dark ink under every field boundary, so a colored line reads over any
+/// terrain.
 pub(crate) const OUTLINE_CASING_COLOR: Color = Color::srgba(0.05, 0.06, 0.08, 0.6);
 /// How far the casing stands out past its line, across both axes. Half a world
 /// unit a side, which is the one pixel the art itself would have used.
 pub(crate) const OUTLINE_CASING_BLEED: f32 = 1.0;
 
-/// Where the outlines sit: above the movement glass and below the units, so a
-/// field never covers the sprite it describes.
+/// Where the outlines sit: above the shade and below the units.
 pub(crate) const OUTLINE_Z: f32 = 0.02;
 /// How far under its own line a casing sits.
 pub(crate) const CASING_Z: f32 = 0.005;

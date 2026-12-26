@@ -28,7 +28,6 @@ draw-list = []
 awbrn-client = { path = "../awbrn-client" }
 awbrn-content = { path = "../awbrn-content" }
 awbrn-game = { path = "../awbrn-game" }
-awbrn-image = { path = "../awbrn-image", default-features = false }
 awbrn-map = { path = "../awbrn-map", features = ["typescript"] }
 awbrn-types = { path = "../awbrn-types", features = ["bevy", "typescript"] }
 awbw-types = { path = "../awbw-types" }
@@ -43,16 +42,19 @@ bevy = { workspace = true, features = [
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
+    # Bevy's crates turn on the other way to register reflected types, which
+    # keeps code for every one of them in the Wasm, a quarter of it. This way
+    # keeps none unless a build asks for it in the environment.
+    "reflect_auto_register_static",
     "std",
 ]}
-image.workspace = true
 js-sys.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["ImageData"] }
+web-sys.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

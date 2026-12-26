@@ -2,15 +2,15 @@
 source: crates/awbrn-client/tests/scene_baseline.rs
 expression: render_scene(&mut app)
 ---
-camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
+camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0C0A12
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x457 frames=93
 layout textures/units.png 1598x2338 frames=5760
 drawn=475
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(434,1.5) alpha=Opaque shown at=(0,56.25,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,127) alpha=Opaque shown at=(-216.25,-8,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,127) alpha=Opaque shown at=(216.25,-8,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(434,1.5) alpha=Opaque shown at=(0,-72.25,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(434,1.5) alpha=Opaque shown at=(0,56.25,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(1.5,127) alpha=Opaque shown at=(-216.25,-8,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(1.5,127) alpha=Opaque shown at=(216.25,-8,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(434,1.5) alpha=Opaque shown at=(0,-72.25,-2)
 fog at=(-208,48,0)
 fog ........................... x8
 MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(432,128) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,-1)
@@ -52,11 +52,11 @@ Unit u197731257 @7,2 | textures/units.png#1248[801,495,23,24] white shown at=(-9
 Unit u197731258 @7,3 | textures/units.png#1248[801,495,23,24] white shown at=(-99.5,4,4.003)
 Unit u197731259 @8,0 | textures/units.png#1248[801,495,23,24] white shown at=(-83.5,52,4)
 Unit u197731260 @12,4 | textures/units.png#1389[1126,547,23,24] white shown at=(-19.5,-12,4.004)
-WholeMapOutline | blank rgba(0.0392,0.0667,0.1569,1) size=(424,2) shown at=(-4,55,5.5)
+WholeMapOutline | blank rgba(0.0471,0.0392,0.0706,1) size=(424,2) shown at=(-4,55,5.5)
 WholeMapOutline | blank white size=(423,1) shown at=(-4,55,5.5005)
-WholeMapOutline | blank rgba(0.0392,0.0667,0.1569,1) size=(2,124) shown at=(-215,-8,5.5)
+WholeMapOutline | blank rgba(0.0471,0.0392,0.0706,1) size=(2,124) shown at=(-215,-8,5.5)
 WholeMapOutline | blank white size=(1,125) shown at=(-215,-8,5.5005)
-WholeMapOutline | blank rgba(0.0392,0.0667,0.1569,1) size=(2,124) shown at=(207,-8,5.5)
+WholeMapOutline | blank rgba(0.0471,0.0392,0.0706,1) size=(2,124) shown at=(207,-8,5.5)
 WholeMapOutline | blank white size=(1,125) shown at=(207,-8,5.5005)
-WholeMapOutline | blank rgba(0.0392,0.0667,0.1569,1) size=(424,2) shown at=(-4,-71,5.5)
+WholeMapOutline | blank rgba(0.0471,0.0392,0.0706,1) size=(424,2) shown at=(-4,-71,5.5)
 WholeMapOutline | blank white size=(423,1) shown at=(-4,-71,5.5005)

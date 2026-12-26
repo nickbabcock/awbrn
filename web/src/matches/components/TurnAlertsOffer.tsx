@@ -9,6 +9,7 @@ import type { MatchClock } from "#/matches/schemas.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { pushConfigFn } from "#/players/players.functions.ts";
 import { usePushSubscriptionState } from "#/players/player_notifications.ts";
+import { pushKeys } from "#/players/players.keys.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 
@@ -42,7 +43,7 @@ export function useTurnAlertsOffer(isAsync: boolean) {
 
   const isWanted = isAsync && isAsked && !isOffered;
   const { data: config } = useQuery({
-    queryKey: ["push", "config"],
+    queryKey: pushKeys.config(),
     queryFn: () => pushConfigFn(),
     enabled: isWanted,
     staleTime: Infinity,
@@ -82,7 +83,7 @@ export function TurnAlertsOffer({ onDismiss }: { onDismiss: () => void }) {
       <HStack as="span" xstyle={styles.switchCell}>
         <PushToggle isSignedIn />
       </HStack>
-      <Button label="OK" onClick={onDismiss} variant="on-ink" xstyle={styles.okKey} />
+      <Button label="OK" onClick={onDismiss} variant="secondary" xstyle={styles.okKey} />
     </HStack>
   );
 }

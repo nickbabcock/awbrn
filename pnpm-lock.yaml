@@ -211,9 +211,6 @@ importers:
       '@fontsource-variable/archivo':
         specifier: 5.3.0
         version: 5.3.0
-      '@fontsource-variable/martian-mono':
-        specifier: 5.3.0
-        version: 5.3.0
       '@stylexjs/stylex':
         specifier: 0.19.2
         version: 0.19.2
@@ -1126,9 +1123,6 @@ packages:
 
   '@fontsource-variable/archivo@5.3.0':
     resolution: {integrity: sha512-HogK8FJelrD1o7TlZlkIVtHgc20bO5PZRWE7mUeUTdMN055alznQV6/00J00IBeu8FQAH4s3zW9UJNvKExXf+g==}
-
-  '@fontsource-variable/martian-mono@5.3.0':
-    resolution: {integrity: sha512-0wVODx9ILwNnaYC4XCuSaFRYtj1Prd89MRVaSuv2ng6zLiQkS4SepaWEPefs7vqCZS8sbEOA8jb/4F5KNMnGdg==}
 
   '@formatjs/fast-memoize@3.1.7':
     resolution: {integrity: sha512-zXfhLpvA6T7+efdt9JLbBwZ00tT7NsBMDVnDu8rpHeNNv8KfRZAMo2gkG0k9lK/Nzc//3kJ9pImsfuJxk3KhUA==}
@@ -3909,8 +3903,6 @@ snapshots:
     optional: true
 
   '@fontsource-variable/archivo@5.3.0': {}
-
-  '@fontsource-variable/martian-mono@5.3.0': {}
 
   '@formatjs/fast-memoize@3.1.7': {}
 

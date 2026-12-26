@@ -54,30 +54,30 @@ describe("a log line as data", () => {
     const theirs: UnitRef = { isOwn: false, unit: "tank", owner: "1" };
     const watcher = (names: LineReader["names"]): LineReader => ({ viewer: "watcher", names });
     // Beside a unit of its kind, a seat hears another's by its player.
-    expect(rowWords(on(theirs), names)).toBe("Attacked Misty's Tank");
-    expect(rowWords(on(theirs), watcher(nameOf))).toBe("Attacked Misty's Tank");
+    expect(rowWords(on(theirs), names)).toBe("Hit Misty's Tank");
+    expect(rowWords(on(theirs), watcher(nameOf))).toBe("Hit Misty's Tank");
     // A seat without the name hears the enemy's; somebody watching, the kind.
-    expect(rowWords(on(theirs), noNames)).toBe("Attacked enemy Tank");
+    expect(rowWords(on(theirs), noNames)).toBe("Hit enemy Tank");
     expect(
       rowWords(
         on(theirs),
         watcher(() => null),
       ),
-    ).toBe("Attacked Tank");
+    ).toBe("Hit Tank");
+    // Between two armies, whose it is goes without saying.
+    expect(rowWords(on(theirs), { ...names, isTwoArmies: true })).toBe("Hit Tank");
     expect(summaryWords(on(theirs), "Ash", names)).toBe("Ash: Tank attacked Misty's Tank at 5, 7");
     // Beside another kind, a seat hears it by its kind; somebody watching,
     // by its player still.
-    expect(rowWords(on(theirs, "apc"), names)).toBe("Attacked Tank");
-    expect(rowWords(on(theirs, "apc"), watcher(nameOf))).toBe("Attacked Misty's Tank");
+    expect(rowWords(on(theirs, "apc"), names)).toBe("Hit Tank");
+    expect(rowWords(on(theirs, "apc"), watcher(nameOf))).toBe("Hit Misty's Tank");
     // Fire nobody saw fired names no player, even beside its kind.
     const struck: LogLine = { kind: "struck", victim: theirs, isDestroyed: false, tile };
     expect(rowWords(struck, names)).toBe("Hit Tank");
     expect(rowWords(struck, watcher(nameOf))).toBe("Hit Tank");
     // Nobody is named who was not left to be: one's own, and one not seen.
-    expect(rowWords(on({ isOwn: true, unit: "tank", owner: null }), names)).toBe(
-      "Attacked your Tank",
-    );
-    expect(rowWords(on({ isOwn: false, unit: null, owner: null }), names)).toBe("Attacked a unit");
+    expect(rowWords(on({ isOwn: true, unit: "tank", owner: null }), names)).toBe("Hit Tank");
+    expect(rowWords(on({ isOwn: false, unit: null, owner: null }), names)).toBe("Hit a unit");
   });
 
   it("reads the unit that acted from the line, without its words", () => {

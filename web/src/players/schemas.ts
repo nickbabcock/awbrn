@@ -86,7 +86,7 @@ export interface ProfilePool {
 /** A commander the player picks most, with the record they hold with it. */
 export interface ProfileCo {
   coId: number;
-  /** The army they field it with most, which is the field its stamp stands on. */
+  /** The army they field it with most, which is the field its face stands on. */
   factionId: number;
   wins: number;
   losses: number;

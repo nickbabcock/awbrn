@@ -51,7 +51,7 @@ impl BoardFrame {
 pub const FRAME_LINE_PX: f32 = 2.0;
 
 /// The page's `ink700`, which it frames a board with.
-const FRAME_COLOR: Color = Color::srgb_u8(0x28, 0x3d, 0x78);
+const FRAME_COLOR: Color = Color::srgb_u8(0x3b, 0x36, 0x46);
 
 /// How far past a whole number of device pixels a line may fall and still be
 /// taken as that many.

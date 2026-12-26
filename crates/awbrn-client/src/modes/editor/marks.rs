@@ -6,7 +6,7 @@ use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_
 use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::input::BoardCursor;
 use crate::visuals::units::UnderLanding;
-use crate::visuals::{TerrainAtlasResource, UnitAtlasResource};
+use crate::visuals::{INK_950, TerrainAtlasResource, UnitAtlasResource};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{AwbrnMap, Dimensions, Pos};
@@ -17,9 +17,7 @@ use bevy::prelude::*;
 use std::collections::HashSet;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
-const INK_950: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
 const WARN_FILL: Color = Color::srgb_u8(0xf4, 0xb7, 0x3a);
-const AIRMAIL_BLUE: Color = Color::srgb_u8(0x27, 0x47, 0xb0);
 
 /// Ink 950 at a coverage the design states in sRGB. The board blends in linear
 /// light, where a dark wash at the same alpha reads far lighter.
@@ -79,7 +77,7 @@ pub(crate) fn create_mark_art(
         ring: images.add(banded_square(
             TILE_SIZE + 2.0 * RING_REACH,
             2.0,
-            &[(0.75, white), (2.0, AIRMAIL_BLUE), (0.75, white)],
+            &[(0.75, white), (2.0, INK_950), (0.75, white)],
         )),
     });
 }

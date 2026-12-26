@@ -1,6 +1,7 @@
 //! Pure AWBW weapon selection and exact-HP combat arithmetic.
 
 use crate::ruleset::{self, UnitKind};
+use serde::{Deserialize, Serialize};
 
 /// Which of a unit's weapons fired. The vocabulary is the ruleset's, so the
 /// name this serializes under cannot drift from the table it was selected from.
@@ -55,6 +56,23 @@ pub struct DamageRange {
     pub high: u16,
 }
 
+/// The power charge one side gains from an exchange, from the least it can be to
+/// the most, before its meter's maximum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+pub struct ChargeRange {
+    pub low: u64,
+    pub high: u64,
+}
+
+/// The power charge an exchange gives both sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+pub struct ChargeForecast {
+    pub attacker: ChargeRange,
+    pub target: ChargeRange,
+}
+
 /// The exact HP values one unit may have, as far as somebody knows.
 ///
 /// A unit's owner knows one value. An opponent is shown bars, which leave ten,
@@ -82,16 +100,27 @@ impl HpRange {
         }
     }
 
-    /// Whether raw damage in `range` destroys the unit at every HP and roll.
-    const fn is_destroyed_by(self, range: DamageRange) -> bool {
-        range.low >= self.high as u16
+    /// What raw damage in `range` does to the unit.
+    const fn fate_under(self, range: DamageRange) -> Fate {
+        if range.low >= self.high as u16 {
+            Fate::Falls
+        } else if range.high >= self.low as u16 {
+            Fate::MayFall
+        } else {
+            Fate::Survives
+        }
     }
+}
 
-    /// Whether raw damage in `range` destroys the unit at some HP and roll,
-    /// and leaves it standing at some other.
-    const fn may_be_destroyed_by(self, range: DamageRange) -> bool {
-        range.high >= self.low as u16 && !self.is_destroyed_by(range)
-    }
+/// What a strike does to a unit, over every roll and every HP it may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum Fate {
+    Survives,
+    /// It falls in some outcomes and stands in others.
+    MayFall,
+    Falls,
 }
 
 /// What an exchange can cost both sides, before a single roll is drawn.
@@ -101,7 +130,7 @@ impl HpRange {
 /// initiating strike left standing. The attacker's best surviving roll bounds
 /// the reply's worst, and its worst roll bounds the reply's best. If the best
 /// roll destroys the defender, the reply is not made at all and `counter.low`
-/// is zero. Read that case from [`Forecast::may_destroy`] rather than from the
+/// is zero. Read that case from [`Forecast::target_fate`] rather than from the
 /// zero itself, because a live defender too weak to scratch the
 /// attacker also answers with nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,30 +155,27 @@ pub struct Forecast {
 }
 
 impl Forecast {
-    /// Whether the strike destroys the target whatever its HP and the roll.
-    pub const fn destroys(&self) -> bool {
-        self.target_hp.is_destroyed_by(self.attack)
+    /// What the strike does to the target.
+    pub const fn target_fate(&self) -> Fate {
+        self.target_hp.fate_under(self.attack)
     }
 
-    /// Whether the strike destroys the target at some HP and roll, and not at
-    /// every one.
-    pub const fn may_destroy(&self) -> bool {
-        self.target_hp.may_be_destroyed_by(self.attack)
-    }
-
-    /// Whether the reply destroys the attacker whatever is left to fire it.
-    pub const fn counter_destroys(&self) -> bool {
-        match self.counter {
-            Some(counter) => self.attacker_hp.is_destroyed_by(counter),
-            None => false,
+    /// The least and the most bars of health the target may be left with.
+    pub const fn target_bars_left(&self) -> (u8, u8) {
+        const fn left(hp: u8, damage: u16) -> u8 {
+            ((hp as u16).saturating_sub(damage) as u8).div_ceil(HEALTH_STEP)
         }
+        (
+            left(self.target_hp.low, self.attack.high),
+            left(self.target_hp.high, self.attack.low),
+        )
     }
 
-    /// Whether the reply destroys the attacker in some outcomes only.
-    pub const fn counter_may_destroy(&self) -> bool {
+    /// What the reply does to the attacker, whatever is left to fire it.
+    pub const fn attacker_fate(&self) -> Fate {
         match self.counter {
-            Some(counter) => self.attacker_hp.may_be_destroyed_by(counter),
-            None => false,
+            Some(counter) => self.attacker_hp.fate_under(counter),
+            None => Fate::Survives,
         }
     }
 }
@@ -270,20 +296,19 @@ mod tests {
     fn a_kill_is_read_over_every_health_a_unit_may_have() {
         let exact = HpRange::exact(70);
         let shown = HpRange::displayed(7);
-        // (rolls, health, destroys, may destroy)
         let cases = [
-            ((72, 81), exact, true, false),
-            ((70, 78), exact, true, false),
-            ((64, 73), exact, false, true),
-            ((24, 30), exact, false, false),
-            ((70, 78), shown, true, false),
-            ((69, 78), shown, false, true),
-            ((55, 61), shown, false, true),
-            ((55, 60), shown, false, false),
-            ((0, 1), HpRange::ANY, false, true),
-            ((100, 109), HpRange::ANY, true, false),
+            ((72, 81), exact, Fate::Falls),
+            ((70, 78), exact, Fate::Falls),
+            ((64, 73), exact, Fate::MayFall),
+            ((24, 30), exact, Fate::Survives),
+            ((70, 78), shown, Fate::Falls),
+            ((69, 78), shown, Fate::MayFall),
+            ((55, 61), shown, Fate::MayFall),
+            ((55, 60), shown, Fate::Survives),
+            ((0, 1), HpRange::ANY, Fate::MayFall),
+            ((100, 109), HpRange::ANY, Fate::Falls),
         ];
-        for ((low, high), hp, destroys, may_destroy) in cases {
+        for ((low, high), hp, fate) in cases {
             let range = DamageRange { low, high };
             let forecast = Forecast {
                 attack: range,
@@ -294,15 +319,13 @@ mod tests {
                 target_hp: hp,
             };
             let case = format!("{range:?} against {hp:?}");
-            assert_eq!(forecast.destroys(), destroys, "{case}");
-            assert_eq!(forecast.may_destroy(), may_destroy, "{case}");
-            assert_eq!(forecast.counter_destroys(), destroys, "{case}");
-            assert_eq!(forecast.counter_may_destroy(), may_destroy, "{case}");
+            assert_eq!(forecast.target_fate(), fate, "{case}");
+            assert_eq!(forecast.attacker_fate(), fate, "{case}");
             let unanswered = Forecast {
                 counter: None,
                 ..forecast
             };
-            assert!(!unanswered.counter_destroys() && !unanswered.counter_may_destroy());
+            assert_eq!(unanswered.attacker_fate(), Fate::Survives);
         }
     }
     #[test]

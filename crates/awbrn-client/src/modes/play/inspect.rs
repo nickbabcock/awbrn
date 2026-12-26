@@ -32,6 +32,7 @@ use crate::features::event_bus::{
     EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged, js_player_id,
 };
 
+use super::visuals::spawn_reach;
 use super::{PendingMoveDestination, PlayUnitSelectionParams, SelectedUnit};
 use crate::features::player_roster::{PlayerRosterConfig, player_id_for_faction};
 
@@ -77,10 +78,7 @@ pub struct InspectionFields {
     pub readout: Option<InspectionReadout>,
     /// Whether the selection is already painting this unit's movement.
     ///
-    /// A commanded unit and a read unit are the same subject, so the movement
-    /// glass has to come from one renderer or the other and never from both.
-    /// The selection owns it whenever it holds the same unit, because that
-    /// field also decides where a tap may land.
+    /// The reach is drawn once, by the selection when it holds the same unit.
     pub movement_drawn_by_selection: bool,
 }
 
@@ -242,13 +240,8 @@ fn collect_fields(
     let mut stops: Vec<Pos> = Vec::new();
     if let Ok(field) = awvm::query::reachable(state, unit_id) {
         movement_points = u32::try_from(field.budget()).unwrap_or(u32::MAX);
-        // The glass covers everywhere the unit can get to, which is more than
-        // the tiles it can come to rest on: an ally in the way is something a
-        // unit walks through. Painting only the resting places cuts that
-        // ally's tile out of the field and draws it as a wall, which is what
-        // an impassable tile looks like and is the opposite of the truth. It
-        // is also the set the selection has always painted, and the two must
-        // agree — a unit cannot change shape when the seat changes.
+        // Everywhere the unit can get to, a tile it only walks through
+        // included, as the selection shows it.
         for (position, _) in field.reach() {
             if position != origin {
                 into.movement.insert(position);
@@ -277,11 +270,17 @@ fn collect_fields(
         return;
     };
     let kind = unit.0;
-    let (minimum, maximum) = (kind.attack_range_min(), kind.attack_range_max());
-    let range = (maximum > 0).then_some((minimum, maximum));
+    // A commander, or its power, may carry an indirect's shot further.
+    let range = state
+        .units
+        .get(unit_id)
+        .and_then(|unit| awvm::commander::attack_range(state, unit))
+        .map(|range| (*range.start() as u32, *range.end() as u32));
 
     if let Some((minimum, maximum)) = range {
-        for source in band_sources(minimum, commanded, origin, &stops) {
+        let fires_in_place =
+            vantage == origin && (state.units.get(unit_id)).is_some_and(|unit| unit.ammo > 0);
+        for source in band_sources(minimum, commanded, fires_in_place, origin, &stops) {
             collect_band(source, minimum, maximum, &state.board, into);
         }
     }
@@ -315,21 +314,17 @@ fn has_moved(state: &awvm::semantic::State, unit: &awvm::semantic::Unit) -> bool
 /// The tiles a unit's firing band is measured from, or nothing where the band
 /// is not the player's answer.
 ///
-/// The band answers for a unit whose targets the board cannot mark. Commanding
-/// a unit marks every enemy it can reach, on the enemies themselves, which is
-/// the same question answered on the units instead of on the ground. Drawing
-/// the envelope over that says it twice, and spends red on a region when red
-/// in this language names *who* and cyan names *where*. A unit the player
-/// cannot command has no marked targets, so there the envelope is the only
-/// answer there is.
-///
-/// A route held open changes nothing here. Only a commanded unit can hold one,
-/// and the band a direct would draw around the ghost is the four tiles beside
-/// it — which the player reads off the ghost itself. An outline drawn around
-/// what is already on screen is not an answer, it is a second copy of the
-/// question.
-fn band_sources(minimum: u32, commanded: bool, origin: Pos, stops: &[Pos]) -> Vec<Pos> {
-    if commanded {
+/// A direct in hand has its targets marked on the units themselves, and the
+/// tiles beside its ghost need no outline. An indirect in hand draws its band
+/// from its own tile, until a destination elsewhere says it will not fire.
+fn band_sources(
+    minimum: u32,
+    commanded: bool,
+    fires_in_place: bool,
+    origin: Pos,
+    stops: &[Pos],
+) -> Vec<Pos> {
+    if commanded && (minimum <= 1 || !fires_in_place) {
         return Vec::new();
     }
     if minimum > 1 {
@@ -652,9 +647,7 @@ fn edge_offset(index: usize) -> Vec3 {
 
 /// Draw the band a unit can put a shot into.
 ///
-/// The band is an outline and never a fill. It lies over the movement glass in
-/// every case where the unit is a direct, and a second filled field there would
-/// bury the first one and leave the board unreadable.
+/// An outline and never a fill, so the reach under it stays readable.
 pub(crate) fn sync_fire_outline(
     mut commands: Commands,
     game_map: Res<GameMap>,
@@ -785,22 +778,21 @@ fn stipple_lattice() -> impl Iterator<Item = (f32, f32)> {
     })
 }
 
-/// The cyan glass that says where a unit can go.
+/// The shade and lines that say where a unit being read can go.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnWhen<GameMode> = despawn_on_leaving_a_read_board())]
-pub struct InspectionMoveGlass;
+pub struct InspectionReach;
 
 /// Draw the movement field of a unit the player is reading rather than moving.
 ///
-/// The glass is the selection's own, in the same colors and with the same
-/// edges, because a player must not have to learn that cyan means one thing
-/// under their unit and another under an enemy. Only the ownership differs: the
-/// selection paints its own unit, and this paints every other one.
-pub(crate) fn sync_inspection_move_glass(
+/// It is drawn as the selection's own reach is, so a player reads one kind of
+/// reach. Only the ownership differs: the selection draws its own unit's, and
+/// this every other one's.
+pub(crate) fn sync_inspection_reach(
     mut commands: Commands,
     game_map: Res<GameMap>,
     fields: Res<InspectionFields>,
-    glass: Query<Entity, With<InspectionMoveGlass>>,
+    glass: Query<Entity, With<InspectionReach>>,
 ) {
     if !fields.is_changed() {
         return;
@@ -812,45 +804,19 @@ pub(crate) fn sync_inspection_move_glass(
         return;
     }
 
-    let mut tiles: Vec<Pos> = fields.movement.iter().copied().collect();
-    tiles.sort();
-    for tile in tiles {
-        let center = position_to_world_translation(&OUTLINE_SPRITE_SIZE, tile, &game_map);
-        commands.spawn((
-            InspectionMoveGlass,
-            Sprite::from_color(
-                super::visuals::MOVE_RANGE_GLASS_COLOR,
-                Vec2::splat(TILE_SIZE),
-            ),
-            Transform::from_translation(center),
-        ));
-        for index in boundary_edges(tile, &fields.movement) {
-            let size = if edge_is_horizontal(index) {
-                Vec2::new(TILE_SIZE, OUTLINE_WIDTH)
-            } else {
-                Vec2::new(OUTLINE_WIDTH, TILE_SIZE)
-            };
-            // The light edge falls on the sides that face the light, and the
-            // dark one over it where they cross, exactly as the selection's own
-            // glass does.
-            let (color, z) = if index < 2 {
-                (
-                    super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE,
-                    super::visuals::LIGHT_EDGE_Z,
-                )
-            } else {
-                (
-                    super::visuals::MOVE_RANGE_GLASS_DARK_EDGE,
-                    super::visuals::DARK_EDGE_Z,
-                )
-            };
-            commands.spawn((
-                InspectionMoveGlass,
-                Sprite::from_color(color, size),
-                Transform::from_translation(center + edge_offset(index).with_z(z)),
-            ));
-        }
-    }
+    let tiles = fields.movement.iter().copied().chain(fields.origin);
+    let tiles = if fields.movement.is_empty() {
+        HashSet::new()
+    } else {
+        tiles.collect()
+    };
+    spawn_reach(
+        &mut commands,
+        InspectionReach,
+        &tiles,
+        &HashSet::new(),
+        &game_map,
+    );
 }
 
 /// What the readout was last told, so an unchanged inspection is not re-sent
@@ -996,7 +962,7 @@ impl Plugin for InspectionPlugin {
                     read_unit_under_replay_tap.run_if(in_state(crate::core::GameMode::Replay)),
                     clear_missing_inspection,
                     update_inspection_fields,
-                    sync_inspection_move_glass,
+                    sync_inspection_reach,
                     sync_fire_outline,
                     sync_vision_outline,
                     emit_inspection_readout,
@@ -1189,6 +1155,37 @@ mod tests {
         );
     }
 
+    /// An indirect in hand shows where it can fire from its own tile, until it
+    /// is sent elsewhere.
+    #[test]
+    fn an_indirect_in_hand_shows_its_band_until_it_moves() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 9, 9);
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let fires_on = |app: &App, tile| {
+            let fields = app.world().resource::<inspect::InspectionFields>();
+            fields.fire.contains(&tile)
+        };
+
+        click_tile(&mut app, Pos::new(4, 4));
+        assert!(fires_on(&app, Pos::new(4, 2)));
+        assert!(!fires_on(&app, Pos::new(4, 3)));
+
+        click_tile(&mut app, Pos::new(5, 4));
+        assert!(!fires_on(&app, Pos::new(4, 2)));
+    }
+
     /// A direct carries its reach with it, so its band grows out of the tiles
     /// it can stop on rather than out of the one it holds.
     #[test]
@@ -1214,8 +1211,82 @@ mod tests {
         assert!(!fields.movement.contains(&Pos::new(5, 1)));
     }
 
+    #[test]
+    fn an_unarmed_unit_has_no_attack_range() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        let at = Pos::new(5, 5);
+        spawn_unit(
+            &mut app,
+            at,
+            awbrn_types::Unit::Apc,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, at);
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.readout.expect("numbers").range, None);
+        assert!(fields.fire.is_empty());
+    }
+
+    /// A commander's longer range is in the band drawn and in the readout, as
+    /// it is in the targets offered.
+    #[test]
+    fn an_indirects_band_reaches_every_target_its_commander_gives_it() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 1);
+        let origin = Pos::new(0, 0);
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        for x in 1..8 {
+            spawn_unit(
+                &mut app,
+                Pos::new(x, 0),
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::BlueMoon,
+                true,
+                None,
+            );
+        }
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        click_tile(&mut app, origin);
+        let observations = app
+            .world()
+            .resource::<awbrn_bevy::replay::RecipientObservations>()
+            .all()
+            .iter()
+            .map(|seen| {
+                let mut seen = serde_json::to_value(seen).unwrap();
+                seen["players"][0]["commanders"][0]["id"] = "grit".into();
+                serde_json::from_value(seen).unwrap()
+            })
+            .collect();
+        app.world_mut()
+            .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+            .set(observations);
+        app.update();
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.readout.expect("numbers").range, Some((2, 4)));
+        let targets = &app.world().resource::<AttackTargets>().approaches;
+        assert_eq!(targets.len(), 3);
+        assert!(targets.keys().all(|target| fields.fire.contains(target)));
+    }
+
     /// Commanding a unit is a way of reading it, so the two subjects agree and
-    /// the movement glass is drawn once.
+    /// the reach is drawn once.
     #[test]
     fn selecting_a_unit_reads_it_and_keeps_one_movement_field() {
         let mut app = play_test_app();
@@ -1244,7 +1315,7 @@ mod tests {
             app.world()
                 .resource::<inspect::InspectionFields>()
                 .movement_drawn_by_selection,
-            "the selection owns the glass when it holds the same unit"
+            "the selection draws the reach when it holds the same unit"
         );
     }
 

@@ -289,9 +289,8 @@ const styles = stylex.create({
     flexShrink: 0.01,
     minBlockSize: 0,
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `${awbrnVars.shadowSheet}, 0 0 0 1px ${awbrnVars.rule}`,
+    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
   },
   tabs: {
     gap: "2px",
@@ -327,8 +326,7 @@ const styles = stylex.create({
       insetInline: "6px",
       insetBlockEnd: "-1px",
       blockSize: "3px",
-      borderRadius: "2px 2px 0 0",
-      backgroundColor: awbrnVars.ink900,
+      backgroundColor: awbrnVars.mark,
     },
   },
   tabList: {
@@ -409,17 +407,17 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-element"],
     backgroundColor: {
       default: awbrnVars.paperWell,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink100 },
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.markWash },
     },
     cursor: "pointer",
   },
   cellOn: {
     overflow: "visible",
     backgroundColor: {
-      default: awbrnVars.ink900,
-      ":hover": awbrnVars.ink900,
+      default: awbrnVars.mark,
+      ":hover": awbrnVars.mark,
     },
-    boxShadow: `0 0 0 2px ${awbrnVars.sheet}, 0 0 0 4px ${awbrnVars.ink900}`,
+    boxShadow: `0 0 0 2px ${awbrnVars.sheet}, 0 0 0 4px ${awbrnVars.mark}`,
   },
   cellCap: {
     position: "absolute",

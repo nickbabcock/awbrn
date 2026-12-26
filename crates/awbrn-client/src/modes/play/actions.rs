@@ -1,20 +1,21 @@
+use super::pointer::attack_approach;
 use super::visuals::DestinationRefusals;
 use super::{
-    CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, EmittedAttackPreview,
-    EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
+    AttackTargets, CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets,
+    EmittedAttackPreview, EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
     PendingCommandRejected, PendingMoveDestination, PendingMoveDestinationSelection,
-    PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, ProposedMovePath, SelectedUnit,
-    SelectedUnitSelection, SteppedBack, UnitActionChosen, UnitActionDismissed,
+    PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, ProposedMovePath, SelectedMoveField,
+    SelectedUnit, SelectedUnitSelection, SteppedBack, UnitActionChosen, UnitActionDismissed,
     UnitActionHighlighted, UnitActionParams, UnitCommandSinks, clear_selection_state,
     frame_selection, pick_up, return_to_unit_selected, screen_anchor, selectable_unit_at,
     unit_session,
 };
 use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
-    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket,
-    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget,
-    MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
-    UnitBadge, UnitOrder, UnloadCommandRequested,
+    AttackAim, AttackForecast, AttackPreview, AttackPreviewChanged, CargoBadge, DamageBracket,
+    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget, HealthLeft,
+    MoveCommandRequested, PostMoveAction, Reply, UnitActionOption, UnitActionsChanged,
+    UnitActionsMenu, UnitBadge, UnitOrder, UnloadCommandRequested,
 };
 use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
 use awbrn_bevy::world::GameMap;
@@ -98,16 +99,19 @@ pub(crate) fn frame_drop_targets(
     }
 }
 
-/// What the crosshair costs, sent while the crosshair is up.
+/// What every target of the unit in hand is worth, sent while one is in hand.
 ///
-/// The reticle says a shot is available and the red glass says where from; this
-/// says what the shot is worth. Without it the only way to read the exchange is
-/// to commit the unit to a firing tile first, which is the one step in the
-/// decision that cannot be taken back.
+/// The dimmed board says which targets are in reach; this says what each shot
+/// is worth. Without it the only way to read the exchange is to commit the
+/// unit to a firing tile first, which is the one step in the decision that
+/// cannot be taken back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_attack_preview(
     selected: Res<SelectedUnit>,
     proposed: Res<ProposedMovePath>,
     phase: Res<PlayUiPhase>,
+    targets: Res<AttackTargets>,
+    field: Res<SelectedMoveField>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     sink: Option<Res<EventSink<AttackPreviewChanged>>>,
     mut emitted: ResMut<EmittedAttackPreview>,
@@ -115,54 +119,90 @@ pub(crate) fn emit_attack_preview(
     let Some(sink) = sink.as_deref() else {
         return;
     };
-    // Reifying the projection is the expensive half of a forecast, so the aim
-    // is only priced when the aim moves.
+    // Reifying the projection is the expensive half of a forecast, so the
+    // targets are only priced when the unit or its route moves.
     if !(proposed.is_changed() || selected.is_changed() || phase.is_changed()) {
         return;
     }
-
-    let aim = aimed_forecast(&selected, &proposed, &phase, &unit_selection)
-        .zip(proposed.attack_intent)
-        .map(|(forecast, target)| AttackAim {
-            forecast,
-            target: target.into(),
-            attacker: selected
-                .0
-                .and_then(|selected| unit_badge(selected.entity, &unit_selection)),
-        });
-    // Two targets can price the same: the tile still moves the panel.
-    if emitted.0 == aim {
+    // A destination chosen for its own sake has its own orders to read.
+    let is_choosing = match *phase {
+        PlayUiPhase::UnitSelected => true,
+        PlayUiPhase::DestinationSelected => proposed.attack_intent.is_some(),
+        PlayUiPhase::Idle | PlayUiPhase::AwaitingServer => false,
+    };
+    let preview = selected.0.filter(|_| is_choosing).and_then(|selected| {
+        price_targets(
+            selected,
+            &proposed,
+            &targets,
+            field.0.as_ref(),
+            &unit_selection,
+        )
+    });
+    if emitted.0 == preview {
         return;
     }
-    emitted.0.clone_from(&aim);
-    sink.emit(AttackPreviewChanged { aim });
+    emitted.0.clone_from(&preview);
+    sink.emit(AttackPreviewChanged { preview });
 }
 
-/// The exchange the current aim would open, if it is aimed at anything.
-///
-/// The firing tile is the end of the route already on screen, which is the tile
-/// the shot would be taken from. Asking from anywhere else would price an
-/// attack the player is not being offered.
-fn aimed_forecast(
-    selected: &SelectedUnit,
+/// The exchange each target in reach would open, from the tile a press on it
+/// would fire from.
+fn price_targets(
+    selected: SelectedUnitSelection,
     proposed: &ProposedMovePath,
-    phase: &PlayUiPhase,
+    targets: &AttackTargets,
+    field: Option<&awvm::query::MoveField>,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
-) -> Option<AttackForecast> {
-    if *phase != PlayUiPhase::UnitSelected {
+) -> Option<AttackPreview> {
+    if targets.approaches.is_empty() {
         return None;
     }
-    let target = proposed.attack_intent?;
-    let selected = selected.0?;
-    let approach = proposed.path.last().copied().unwrap_or(selected.origin);
     let (session, index) = unit_session(selected.entity, unit_selection)?;
     let dimensions = session.state().board.dimensions();
-    let from = dimensions.cell_index(approach)?;
-    let target_cell = dimensions.cell_index(target)?;
-    let forecast = session
-        .legal()
-        .forecast_as_known(index, from, target_cell)?;
-    describe_forecast(forecast, target, unit_selection)
+    let legal = session.legal();
+    let mut priced: Vec<_> = targets
+        .approaches
+        .keys()
+        .filter_map(|target| {
+            let from = attack_approach(*target, &proposed.path, targets, field)?;
+            let from = dimensions.cell_index(from)?;
+            let cell = dimensions.cell_index(*target)?;
+            let forecast = legal.forecast_as_known(index, from, cell)?;
+            Some(AttackAim {
+                forecast: describe_forecast(forecast, *target, unit_selection)?,
+                target: (*target).into(),
+                charge: legal.charge_as_known(index, from, cell),
+            })
+        })
+        .collect();
+    if priced.is_empty() {
+        return None;
+    }
+    priced.sort_unstable_by_key(|aim| {
+        let is_tile = matches!(aim.forecast.target, ForecastTarget::Tile { .. });
+        (is_tile, aim.target.y, aim.target.x)
+    });
+    let aimed = proposed.attack_intent.and_then(|target| {
+        priced
+            .iter()
+            .position(|aim| Pos::from(aim.target) == target)
+    });
+    Some(AttackPreview {
+        attacker: unit_badge(selected.entity, unit_selection)?,
+        targets: priced,
+        aimed,
+        units: (session.state().units.iter())
+            .filter_map(|unit| match unit.location {
+                awvm::semantic::Location::Board { position } => Some(position.into()),
+                awvm::semantic::Location::Cargo { .. } => None,
+            })
+            .collect(),
+        route: (aimed.iter())
+            .flat_map(|_| &proposed.path)
+            .map(|tile| (*tile).into())
+            .collect(),
+    })
 }
 
 fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>, stepped_back: bool) {
@@ -622,22 +662,24 @@ fn describe_forecast(
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
 ) -> Option<AttackForecast> {
     let target = forecast_target(position, unit_selection)?;
+    let health_hidden = forecast.target_hp == awvm::combat::HpRange::ANY;
+    let (low, high) = forecast.target_bars_left();
+    let bracket = |range: awvm::combat::DamageRange| DamageBracket {
+        low: range.low,
+        high: range.high,
+    };
     Some(AttackForecast {
+        health_left: (!health_hidden && matches!(target, ForecastTarget::Unit { .. }))
+            .then_some(HealthLeft { low, high }),
         target,
-        damage: DamageBracket {
-            low: forecast.attack.low,
-            high: forecast.attack.high,
-        },
-        counter: forecast.counter.map(|range| DamageBracket {
-            low: range.low,
-            high: range.high,
+        damage: bracket(forecast.attack),
+        fate: forecast.target_fate(),
+        reply: forecast.counter.map(|range| Reply {
+            damage: bracket(range),
+            first: forecast.counter_first,
+            attacker: forecast.attacker_fate(),
         }),
-        counter_first: forecast.counter_first,
-        destroys: forecast.destroys(),
-        may_destroy: forecast.may_destroy(),
-        counter_destroys: forecast.counter_destroys(),
-        counter_may_destroy: forecast.counter_may_destroy(),
-        health_hidden: forecast.target_hp == awvm::combat::HpRange::ANY,
+        health_hidden,
     })
 }
 
@@ -877,6 +919,13 @@ pub(crate) fn handle_unit_action_dismissed(
         Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
             selection.drop.disarm();
         }
+        // Nor is a press on an enemy in reach of the chosen tile: letting go
+        // of the tile here would fire from the cheapest one instead.
+        Dismissal::PressOutside
+            if (cursor.tile())
+                .and_then(|tile| selection.attack_targets.approaches.get(&tile))
+                .zip(selection.pending_destination.0.as_ref())
+                .is_some_and(|(from, pending)| from.contains(&pending.destination)) => {}
         // The press that dismissed them is answered by the board.
         Dismissal::PressOutside => return_to_unit_selected(&mut selection),
         Dismissal::Back | Dismissal::Close => {
@@ -938,11 +987,8 @@ mod tests {
     use super::*;
 
     use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
-    use crate::modes::play::SelectedMoveField;
     use crate::modes::play::test_support::*;
-    use crate::modes::play::visuals::{
-        DestinationGhost, DropTargetHighlight, MOVE_RANGE_SPRITE_SIZE, MoveRangeHighlight,
-    };
+    use crate::modes::play::visuals::{DestinationGhost, MOVE_RANGE_SPRITE_SIZE};
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::UnitId;
     use awbrn_bevy::world::{BoardIndex, CarriedBy, Faction, FriendlyFactions, Unit, UnitActive};
@@ -1000,6 +1046,13 @@ mod tests {
 
         app.insert_resource(Time::<()>::default());
         click_tile(&mut app, origin);
+        // The hover a mouse's click always follows.
+        {
+            let mut hovered = app.world_mut().resource_mut::<ProposedMovePath>();
+            hovered.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            hovered.attack_intent = Some(target);
+        };
+        app.update();
         click_tile(&mut app, target);
         app.update();
 
@@ -1088,6 +1141,64 @@ mod tests {
         );
     }
 
+    /// A press on an enemy with orders open fires from the tile they are for,
+    /// when it can, and from the cheapest otherwise. The page dismisses the
+    /// orders before the board hears the click.
+    #[test]
+    fn a_click_on_a_target_keeps_the_chosen_tile() {
+        let target = Pos::new(3, 1);
+        for (chosen, fires_from) in [
+            (Pos::new(3, 0), Pos::new(3, 0)),
+            (Pos::new(1, 0), Pos::new(2, 1)),
+        ] {
+            let mut app = friendly_board(5, 3);
+            app.insert_resource(Time::<()>::default());
+            app.insert_resource(EventSink::<UnitActionsChanged>::new(|_| {}));
+            let commands = capture::<MoveCommandRequested>(&mut app);
+            for (at, unit, faction) in [
+                (
+                    Pos::new(0, 1),
+                    awbrn_types::Unit::Tank,
+                    PlayerFaction::OrangeStar,
+                ),
+                (target, awbrn_types::Unit::Infantry, PlayerFaction::BlueMoon),
+            ] {
+                spawn_unit(&mut app, at, unit, faction, true, Some(99));
+            }
+            click_tile(&mut app, Pos::new(0, 1));
+            click_tile(&mut app, chosen);
+
+            let press_target = |app: &mut App| {
+                app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
+                app.world_mut()
+                    .write_message(UnitActionDismissed(Dismissal::PressOutside));
+                app.update();
+                click_tile(app, target);
+                app.update();
+            };
+            press_target(&mut app);
+            press_target(&mut app);
+            assert!(
+                commands.lock().unwrap().is_empty(),
+                "a double-click is one click"
+            );
+
+            for millis in [300, 16] {
+                (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
+            }
+            press_target(&mut app);
+            let commands = commands.lock().unwrap();
+            let command = commands.last().expect("the next click fires");
+            assert_eq!(command.path.last(), Some(&fires_from.into()));
+            assert_eq!(
+                command.action,
+                PostMoveAction::Attack {
+                    target: target.into()
+                }
+            );
+        }
+    }
+
     /// The forecast is what the crosshair is worth, and it arrives with it.
     #[test]
     fn aiming_prices_the_exchange() {
@@ -1125,10 +1236,14 @@ mod tests {
         );
 
         click_tile(&mut app, origin);
-        assert!(
-            previews.lock().unwrap().is_empty(),
-            "a selection with nothing aimed at has nothing to price"
-        );
+        {
+            let told = previews.lock().unwrap();
+            let told = told.last().expect("a unit in hand prices its targets");
+            assert_eq!(told.aim(), None, "nothing is aimed at yet");
+            let preview = told.preview.as_ref().unwrap();
+            let targets: Vec<_> = preview.targets.iter().map(|aim| aim.target).collect();
+            assert_eq!(targets, [Tile::from(target)])
+        };
 
         // Aim the way a hovering cursor does, without pressing anything.
         {
@@ -1142,15 +1257,148 @@ mod tests {
         let aim = previews
             .last()
             .expect("aiming prices the exchange")
-            .aim
-            .as_ref()
+            .aim()
             .expect("a tank can answer for what it would do to an infantry");
         let forecast = &aim.forecast;
-        assert!(forecast.damage.low > 0);
+        // A base of 75 and Nell's luck of 0 to 19, less a plain's tenth, on a
+        // health shown as 10: 91 to 100.
+        assert_eq!(forecast.damage, DamageBracket { low: 67, high: 84 });
         assert!(!forecast.health_hidden, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
+        assert_eq!(forecast.health_left, Some(HealthLeft { low: 1, high: 4 }));
+        let charge = aim.charge.expect("a unit charges both sides");
+        assert!(charge.target.low > charge.attacker.low);
         assert_eq!(aim.target, target.into());
+        let told = previews.last().unwrap().preview.as_ref().unwrap();
+        assert_eq!(told.units, [origin, target].map(Tile::from));
+        assert_eq!(told.route.len(), 3);
+    }
+
+    /// What a commander hides of its units is not in the forecast either.
+    #[test]
+    fn a_hidden_targets_forecast_says_nothing_of_its_health() {
+        use awbrn_types::{GraphicalHp, Unit};
+        let mut app = friendly_board(5, 3);
+        let previews = capture::<AttackPreviewChanged>(&mut app);
+        let (origin, target) = (Pos::new(0, 1), Pos::new(1, 1));
+        spawn_unit(
+            &mut app,
+            origin,
+            Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let enemy = spawn_unit(
+            &mut app,
+            target,
+            Unit::Tank,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, origin);
+
+        let mut seen = serde_json::to_value(
+            &app.world()
+                .resource::<awbrn_bevy::replay::RecipientObservations>()
+                .all()[0],
+        )
+        .unwrap();
+        seen["players"][1]["commanders"][0]["id"] = "sonja".into();
+        let unit = seen["units"].as_array_mut().unwrap().iter_mut();
+        for unit in unit.filter(|unit| unit["owner"] == "1") {
+            unit["hp"] = "hidden".into();
+        }
+        let seen: awvm::semantic::Observation = serde_json::from_value(seen).unwrap();
+        let hp = seen.units.iter().find_map(|unit| match unit.hp {
+            hp @ awvm::semantic::ObservedUnitHp::Hidden(_) => Some(GraphicalHp::from(hp)),
+            _ => None,
+        });
+        app.world_mut()
+            .entity_mut(enemy)
+            .insert(hp.expect("a hidden health"));
+        app.world_mut()
+            .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+            .set(vec![seen]);
+        app.update();
+
+        let previews = previews.lock().unwrap();
+        let forecast = &previews.last().unwrap().preview.as_ref().unwrap().targets[0].forecast;
+        assert!(forecast.health_hidden);
+        assert_eq!(forecast.health_left, None);
+        assert!(matches!(
+            forecast.target,
+            ForecastTarget::Unit { health: None, .. }
+        ));
+    }
+
+    /// A power used with an aim held raises its forecast, in the open orders
+    /// as well, and lengthens the unit's reach. The aim is dropped only once
+    /// its target is out of reach.
+    #[test]
+    fn a_power_used_with_an_aim_held_moves_the_forecast_and_the_reach() {
+        let mut app = friendly_board(12, 3);
+        let menus = capture::<UnitActionsChanged>(&mut app);
+        let previews = capture::<AttackPreviewChanged>(&mut app);
+        let (origin, near, far) = (Pos::new(0, 1), Pos::new(2, 2), Pos::new(8, 1));
+        for (at, unit, army) in [
+            (origin, awbrn_types::Unit::Tank, PlayerFaction::OrangeStar),
+            (near, awbrn_types::Unit::Tank, PlayerFaction::BlueMoon),
+            (far, awbrn_types::Unit::Tank, PlayerFaction::BlueMoon),
+        ] {
+            spawn_unit(&mut app, at, unit, army, true, Some(99));
+        }
+        let use_power = |app: &mut App, power: &str| {
+            let observations = app
+                .world()
+                .resource::<awbrn_bevy::replay::RecipientObservations>()
+                .all()
+                .iter()
+                .map(|seen| {
+                    let mut seen = serde_json::to_value(seen).unwrap();
+                    seen["players"][0]["commanders"][0]["id"] = "max".into();
+                    seen["players"][0]["power_state"] = match power {
+                        "none" => serde_json::json!({ "type": "none" }),
+                        power => serde_json::json!({ "type": power, "commander_slot": 0 }),
+                    };
+                    serde_json::from_value(seen).unwrap()
+                })
+                .collect();
+            app.world_mut()
+                .resource_mut::<awbrn_bevy::replay::RecipientObservations>()
+                .set(observations);
+            app.update();
+        };
+        click_tile(&mut app, origin);
+        click_tile(&mut app, near);
+        use_power(&mut app, "none");
+        use_power(&mut app, "cop");
+
+        let told = previews.lock().unwrap().clone();
+        let [.., before, after] = told.as_slice() else {
+            panic!("the power is told: {told:?}");
+        };
+        let (was, is) = (before.aim().unwrap(), after.aim().unwrap());
+        assert!(is.forecast.damage.low > was.forecast.damage.high);
+        let reach = |told: &AttackPreviewChanged| told.preview.as_ref().unwrap().targets.len();
+        assert_eq!(reach(before), 1);
+        assert_eq!(reach(after), 2, "a longer drive reaches the next");
+        let menu = menus.lock().unwrap().last().unwrap().menu.clone().unwrap();
+        let offered = menu.options.iter().find_map(|row| row.forecast.as_ref());
+        assert_eq!(offered, Some(&is.forecast));
+
+        {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = (0..=7).map(|x| Pos::new(x, 1)).collect();
+            proposed.attack_intent = Some(far);
+        };
+        let intent = |app: &App| app.world().resource::<ProposedMovePath>().attack_intent;
+        app.update();
+        assert_eq!(intent(&app), Some(far));
+        use_power(&mut app, "none");
+        assert_eq!(intent(&app), None);
     }
 
     /// The forecast names the tile it is aimed at, and moves with the aim
@@ -1203,7 +1451,7 @@ mod tests {
         let [.., first, second] = previews.as_slice() else {
             panic!("each aim is told: {previews:?}");
         };
-        let (first, second) = (first.aim.as_ref().unwrap(), second.aim.as_ref().unwrap());
+        let (first, second) = (first.aim().unwrap(), second.aim().unwrap());
         assert_eq!(first.forecast, second.forecast);
         assert_eq!([first.target, second.target], targets.map(Tile::from));
     }
@@ -1865,24 +2113,6 @@ mod tests {
         let mut lit = app.world().resource::<DropTargets>().tiles.clone();
         lit.sort();
         assert_eq!(lit, neighbors_of(Pos::new(2, 2)));
-        let world = app.world_mut();
-        assert_eq!(
-            world
-                .query_filtered::<(), With<MoveRangeHighlight>>()
-                .iter(world)
-                .count(),
-            0,
-            "the reach steps aside for the drop tiles"
-        );
-        assert_eq!(
-            world
-                .query_filtered::<(), With<DropTargetHighlight>>()
-                .iter(world)
-                .count(),
-            4 * 7,
-            "each drop tile is framed on its own"
-        );
-
         tap_tile(&mut app, Pos::new(2, 1), true);
         assert!(sent.lock().unwrap().is_empty(), "the first tap only aims");
         let menu = (menus.lock().unwrap().last())

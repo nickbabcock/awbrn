@@ -70,7 +70,7 @@ describe("the board's commands", () => {
     ["fitBoard", []],
     ["restoreView", []],
     ["openView", [2]],
-    ["centerOn", [{ x: 1, y: 2 }, false]],
+    ["centerOn", [{ x: 1, y: 2 }]],
     ["editorCommand", [{} as never, 1]],
   ])("settle %s once a frame has taken it and the page has heard it", async (name, args) => {
     const { ack, commands, drawFrame } = board();
@@ -84,6 +84,7 @@ describe("the board's commands", () => {
 
   it.each<Call<keyof BoardCommands>>([
     ["chooseUnitAction", [0]],
+    ["nameTarget", [{ x: 1, y: 2 }, true]],
     ["highlightUnitAction", [0]],
     ["rejectPendingCommand", []],
     ["reviewEnter", [1]],
@@ -99,6 +100,14 @@ describe("the board's commands", () => {
       expect(await isSettled(settled)).toBe(true);
     },
   );
+
+  it("name a tile to the engine by its column, then its row", () => {
+    const { app, commands } = board();
+    void commands.nameTarget({ x: 1, y: 2 }, false);
+    void commands.centerOn({ x: 1, y: 2 });
+    expect(app.name_target).toHaveBeenCalledExactlyOnceWith(1, 2, false);
+    expect(app.center_on).toHaveBeenCalledExactlyOnceWith(1, 2);
+  });
 
   it("says a dismissal closed the orders", async () => {
     const { ack, commands } = board();

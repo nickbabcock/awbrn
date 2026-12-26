@@ -48,7 +48,7 @@ export const Route = createFileRoute("/matches/$matchId")({
     if (match.phase === "lobby" || match.phase === "pending") {
       const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
       // A seat with no commander opens on the player's last one, which is read
-      // from their matches, so the stamp is there on the first paint.
+      // from their matches, so the face is there on the first paint.
       const needsOpeningCo = match.participants.some(
         (seat) => seat.userId === session?.user.id && seat.coId === null && !seat.ready,
       );
@@ -59,9 +59,12 @@ export const Route = createFileRoute("/matches/$matchId")({
         context.queryClient
           .ensureQueryData(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision))
           .catch(() => undefined),
-        context.queryClient
-          .ensureQueryData(mapRevisionQueryOptions(match.mapId, match.mapRevision))
-          .catch(() => undefined),
+        // Only a lobby reads the terrain: its armies, and its Labs.
+        match.phase === "lobby"
+          ? context.queryClient
+              .ensureQueryData(mapRevisionQueryOptions(match.mapId, match.mapRevision))
+              .catch(() => undefined)
+          : null,
       ]);
     }
   },

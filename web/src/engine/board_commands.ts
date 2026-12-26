@@ -19,6 +19,7 @@ export type BoardCommands = Pick<
   | "setReplayViewpoint"
   | "setPlayerDisplayFaction"
   | "chooseUnitAction"
+  | "nameTarget"
   | "dismissUnitAction"
   | "highlightUnitAction"
   | "rejectPendingCommand"
@@ -113,6 +114,10 @@ export function boardCommands(
       app.choose_unit_action(index);
       await shown();
     },
+    nameTarget: async (target: Tile, fires: boolean) => {
+      app.name_target(target.x, target.y, fires);
+      await shown();
+    },
     dismissUnitAction: async (how: Dismissal) => {
       app.dismiss_unit_action(how);
       await shown();
@@ -186,8 +191,8 @@ export function boardCommands(
       app.open_view(scale);
       await taken();
     },
-    centerOn: async (tile: Tile, ease: boolean) => {
-      app.center_on(tile.x, tile.y, ease);
+    centerOn: async (tile: Tile) => {
+      app.center_on(tile.x, tile.y);
       await taken();
     },
     // Refused unless the board the page numbered `ticket` is the editor

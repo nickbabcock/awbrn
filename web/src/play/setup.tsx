@@ -1,34 +1,18 @@
-import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { MapPicture } from "#/maps/components/MapPicture.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
-import { MatchThumb } from "#/play/MatchThumb.tsx";
+import { FrontLine, type FrontArmy } from "#/play/FrontLine.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
-import { IconChevronDown, IconChevronUp } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /** The parts match setup (a lobby and a ranked pairing) is built from. */
 export const setupStyles = stylex.create({
-  head: {
-    display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: spacingVars["--spacing-6"],
-  },
-  title: {
-    minInlineSize: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
   grid: {
     display: "grid",
     gridTemplateColumns: {
@@ -50,14 +34,7 @@ export const setupStyles = stylex.create({
     gap: spacingVars["--spacing-6"],
     minInlineSize: 0,
   },
-  // On a phone the side column dissolves so the picker sits between the
-  // briefing and the rest.
-  first: {
-    order: {
-      default: null,
-      [pageLayout.phoneMedia]: 1,
-    },
-  },
+  // On a phone the side column dissolves, so the picker comes before the map.
   picker: {
     order: {
       default: null,
@@ -78,7 +55,9 @@ export const setupStyles = stylex.create({
     },
   },
   pickerBody: {
-    paddingBlockStart: spacingVars["--spacing-5"],
+    display: "grid",
+    gap: spacingVars["--spacing-3"],
+    paddingBlockStart: spacingVars["--spacing-4"],
   },
   dockKey: {
     flexGrow: 1,
@@ -89,7 +68,7 @@ export const setupStyles = stylex.create({
     flexGrow: 1.4,
   },
   // Ready before a commander is chosen: a secondary key on the paper well,
-  // drawn at full strength rather than as a faded red key.
+  // drawn at full strength rather than as a faded filled key.
   waitingKey: {
     backgroundColor: awbrnVars.paperWell,
     borderColor: awbrnVars.ruleStrong,
@@ -103,71 +82,60 @@ export const setupStyles = stylex.create({
 });
 
 /**
- * The clock that runs against the viewer, on ink under the airmail band
- * (desktop; the task dock carries it on a phone).
+ * The head of a match being set up: its map between the viewer's army and the
+ * next one, with the keys at its foot (on a phone the task dock has them).
  */
-export function SetupClock({ children }: { children: ReactNode }) {
-  return (
-    <HStack xstyle={styles.clock}>
-      <AirmailBand isOverlay thickness={5} />
-      {children}
-    </HStack>
-  );
-}
-
-/**
- * The battlefield in brief, at the head of the briefing sheet: the facts that
- * bear on the pick as one line. On a phone the line is a disclosure with the
- * thumbnail that opens the whole map in place; on desktop the map has its
- * own sheet.
- */
-export function BattlefieldPeek({
+export function SetupStage({
+  back,
   facts,
-  marked,
+  far,
+  keys,
+  line,
   mapId,
-  mapName,
+  near,
   revision,
+  title,
 }: {
-  facts: ReactNode;
-  /** Tiles the picture marks with the board's cursor, by index into the map's terrain. */
-  marked?: readonly number[];
+  back: ReactNode;
+  /** Under the stage, clear of its art: they may take two lines. */
+  facts?: ReactNode;
+  far?: FrontArmy;
+  keys?: ReactNode;
+  /** Beside the keys: a clock, or what the match waits for. */
+  line?: ReactNode;
   mapId: string;
-  mapName: string;
+  near: FrontArmy;
   revision: number;
+  title: string;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
+  const { data: map } = useQuery(mapCatalogEntryQueryOptions(mapId, revision));
   return (
-    <details
-      onToggle={(event) => setIsOpen(event.currentTarget.open)}
-      open={isOpen}
-      {...stylex.props(styles.peek)}
-    >
-      <summary aria-label={`Battlefield: ${mapName}`} {...stylex.props(styles.peekSummary)}>
-        <HStack as="span" xstyle={styles.peekThumb}>
-          <MatchThumb mapId={mapId} revision={revision} size={56} />
-        </HStack>
-        <HStack as="span" xstyle={styles.facts}>
-          {facts}
-        </HStack>
-        <Icon
-          icon={isOpen ? IconChevronUp : IconChevronDown}
-          size="sm"
-          xstyle={styles.peekChevron}
-        />
-      </summary>
-      <VStack xstyle={styles.peekOpen}>
-        <BattlefieldPicture mapId={mapId} marked={marked} revision={revision} />
-      </VStack>
-    </details>
-  );
-}
-
-/** One fact in the peek line (`[crest] Orange Star`, `Moves first`, `Async`). */
-export function Fact({ children, isStrong = false }: { children: ReactNode; isStrong?: boolean }) {
-  return (
-    <HStack as="span" xstyle={[styles.fact, isStrong && styles.factStrong]}>
-      {children}
-    </HStack>
+    <header>
+      <HStack align="center" justify="between" xstyle={styles.bar}>
+        {back}
+      </HStack>
+      <FrontLine
+        call={
+          keys || line ? (
+            <HStack align="center" gap={3} xstyle={styles.call}>
+              {line ? <VStack xstyle={styles.line}>{line}</VStack> : null}
+              {keys}
+            </HStack>
+          ) : undefined
+        }
+        far={far}
+        isCallFitted={!line}
+        // A line alone is said nowhere else on a phone; the keys bring their dock.
+        isCallHiddenOnPhone={Boolean(keys)}
+        isShort
+        map={map ?? null}
+        near={near}
+        title={title}
+      />
+      <HStack align="center" wrap="wrap" xstyle={styles.facts}>
+        {facts}
+      </HStack>
+    </header>
   );
 }
 
@@ -240,110 +208,47 @@ const styles = stylex.create({
   },
   cursorMark: {
     fill: "none",
-    stroke: awbrnVars.stampWhite,
+    stroke: awbrnVars.textOnInkStrong,
     strokeWidth: 3,
   },
   cursorAt: (left: string, top: string) => ({
     insetInlineStart: left,
     insetBlockStart: top,
   }),
-  clock: {
-    position: "relative",
-    alignItems: "center",
-    gap: awbrnVars.spacing3_5,
-    paddingBlockStart: awbrnVars.spacing4_5,
-    paddingBlockEnd: awbrnVars.spacing3_5,
-    paddingInline: spacingVars["--spacing-5"],
-    overflow: "hidden",
-    borderRadius: "10px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  peek: {
-    marginBlockStart: spacingVars["--spacing-4"],
-    marginBlockEnd: 0,
-    marginInline: {
-      default: spacingVars["--spacing-5"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
+  bar: {
+    boxSizing: "border-box",
+    "--back-margin": 0,
+    minBlockSize: "52px",
+    paddingInline: {
+      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
     },
-    borderRadius: "6px",
-    backgroundColor: awbrnVars.paper,
   },
-  peekSummary: {
+  call: {
     display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-3"],
-    minBlockSize: "48px",
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInline: spacingVars["--spacing-3"],
-    listStyle: "none",
-    cursor: {
-      default: "default",
-      [pageLayout.phoneMedia]: "pointer",
-    },
-    pointerEvents: {
-      default: "none",
-      [pageLayout.phoneMedia]: "auto",
-    },
-    "::-webkit-details-marker": {
-      display: "none",
-    },
   },
-  peekThumb: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "flex",
-    },
-  },
-  peekChevron: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "inline-block",
-    },
-    flexShrink: 0,
-    marginInlineStart: "auto",
-    color: colorVars["--color-text-secondary"],
-  },
-  peekOpen: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "block",
-    },
-    marginInline: `calc(${awbrnVars.spacing2_5} * -1)`,
+  line: {
+    flexGrow: 1,
+    minInlineSize: 0,
+    fontSize: awbrnVars.text17,
+    fontWeight: 800,
   },
   facts: {
-    flexWrap: "wrap",
-    alignItems: "center",
-    columnGap: spacingVars["--spacing-4"],
-    rowGap: spacingVars["--spacing-1-5"],
-    minInlineSize: 0,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
-  },
-  fact: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1-5"],
-    whiteSpace: "nowrap",
-  },
-  // On a phone a strong fact (the army, the map) holds its own line, so the
-  // terms after it share the next one rather than wrapping one by one.
-  factStrong: {
-    flexBasis: {
-      default: null,
-      [pageLayout.phoneMedia]: "100%",
+    columnGap: "14px",
+    paddingBlockStart: "12px",
+    paddingInline: {
+      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
     },
-    // A long map name wraps rather than running out of the row.
-    whiteSpace: "normal",
-    color: colorVars["--color-text-primary"],
-    fontWeight: 650,
+    fontSize: { default: awbrnVars.text16, [pageLayout.phoneMedia]: awbrnVars.text14 },
+    fontWeight: 700,
+    lineHeight: 1.3,
   },
   well: {
     display: "grid",
     placeItems: "center",
     padding: spacingVars["--spacing-4"],
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.ink900,
   },
 });

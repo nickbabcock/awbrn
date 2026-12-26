@@ -23,7 +23,6 @@ import {
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { Chip, ChipGroup } from "#/ui/Chip.tsx";
-import { Figure } from "#/ui/Figure.tsx";
 import { IconFilter } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -46,7 +45,7 @@ export function MapFilterBar({
   onFiltersChange: (filters: Filters) => void;
   onSearchChange: (search: string) => void;
   search: string;
-  /** The result count, said as a figure (`8 maps`). */
+  /** The result count (`8 maps`), on the key that shows them; `useMapBoardSummary` announces it. */
   summary: string;
 }) {
   return (
@@ -70,10 +69,6 @@ export function MapFilterBar({
         onFiltersChange={onFiltersChange}
         summary={summary}
       />
-      {/* useMapBoardSummary announces each settled count, so this is not a live region. */}
-      <Figure tone="secondary" xstyle={styles.count}>
-        {summary}
-      </Figure>
     </Stack>
   );
 }
@@ -123,7 +118,7 @@ function FiltersKey({
                 label={summary ? `Show ${summary}` : "Show maps"}
                 onClick={() => setIsOpen(false)}
                 size="lg"
-                variant="ink"
+                variant="secondary"
                 xstyle={styles.show}
               />
             </>
@@ -252,10 +247,6 @@ const styles = stylex.create({
   key: {
     flexShrink: 0,
     minBlockSize: "44px",
-  },
-  count: {
-    flexShrink: 0,
-    paddingInlineStart: "8px",
   },
   groups: {
     display: "grid",

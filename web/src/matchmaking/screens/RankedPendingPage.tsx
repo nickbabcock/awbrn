@@ -15,13 +15,13 @@ import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
+import { getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
-import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
-import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import type { MatchSnapshot, RankedConfirmationRequest } from "#/matches/schemas.ts";
 import { projectSeatChanges } from "#/matches/seat_changes.ts";
@@ -29,20 +29,14 @@ import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { Countdown } from "#/matchmaking/components/Countdown.tsx";
 import { updateRankedConfirmationFn } from "#/matchmaking/matchmaking.functions.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
-import { rankedPoolCopy } from "#/matchmaking/ranked_display.ts";
 import { CoBrief } from "#/play/CoBrief.tsx";
 import { useOpeningCo } from "#/play/opening_co.ts";
-import { SeatStamp } from "#/play/Opponents.tsx";
-import {
-  BattlefieldPeek,
-  BattlefieldPicture,
-  Fact,
-  SetupClock,
-  setupStyles,
-} from "#/play/setup.tsx";
+import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
+import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { playerKeys } from "#/players/players.keys.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -50,7 +44,8 @@ import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconCheck } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { Sheet, SheetBody, SheetFoot } from "#/ui/Sheet.tsx";
+import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
+import { ordinal } from "#/matches/match_history.ts";
 
 /** How often the page asks whether the other player has readied. */
 const CONFIRMATION_POLL_INTERVAL_MS = 15_000;
@@ -65,7 +60,6 @@ export function RankedPendingPage({
   const session = useAppSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const briefId = useId();
   const detailQueryOptions = matchDetailQueryOptions(matchId, joinSlug);
   const { data: match } = useSuspenseQuery({
     ...detailQueryOptions,
@@ -76,11 +70,15 @@ export function RankedPendingPage({
     refetchOnWindowFocus: true,
   });
 
-  const mapQuery = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
-  const mapEntryQuery = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
-  const mapName = mapQuery.data?.metadata.name ?? mapEntryQuery.data?.name ?? `Map ${match.mapId}`;
+  const mapName = usePairingMapName(match);
 
   const currentUserId = session?.user.id ?? null;
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
+      queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
+      invalidateMatchLists(queryClient),
+    ]);
   const seatChanges = useSeatChanges(
     JSON.stringify([matchId, joinSlug, currentUserId]),
     async (_slotIndex, patch) => {
@@ -95,13 +93,7 @@ export function RankedPendingPage({
       );
       if (saved?.coId !== patch.coId) throw new Error("The server did not confirm your choice.");
     },
-    () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
-        queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-      ]),
+    refresh,
   );
   useEffect(() => {
     seatChanges.changes.reconcile(match, currentUserId);
@@ -123,15 +115,19 @@ export function RankedPendingPage({
   const [previewCoId, setPreviewCoId] = useState<number | null>(null);
 
   // The briefing opens on a commander (the player's last, else Andy) rather
-  // than an empty box, so Ready is the red key from the first look. It is
-  // only shown until the player acts: Ready saves it first, and a tap on
-  // another stamp replaces it. Looking at a pairing never writes to it.
+  // than an empty box, so Confirm is the filled key from the first look. It is
+  // only shown until the player acts: Confirm saves it first, and a tap on
+  // another face replaces it. Looking at a pairing never writes to it.
   const needsOpeningCo =
     seat !== undefined && seat.coId === null && !seat.ready && match.phase === "pending";
-  const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
+  const openingCo = useOpeningCo({
+    bannedCoIds,
+    exceptMatchId: matchId,
+    isEnabled: needsOpeningCo,
+  });
   const shownCoId = seat?.coId ?? (needsOpeningCo ? (openingCo ?? null) : null);
 
-  // One press can send two requests: the opening commander, then Ready.
+  // One press can send two requests: the opening commander, then Confirm.
   const confirmation = useMutation({
     mutationFn: async (actions: RankedConfirmationRequest[]) => {
       for (const action of actions) {
@@ -143,13 +139,7 @@ export function RankedPendingPage({
     },
     onSuccess: async (_result, actions) => {
       setError(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
-        queryClient.invalidateQueries({ queryKey: rankedKeys.overview() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-        queryClient.invalidateQueries({ queryKey: playerKeys.all }),
-      ]);
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: playerKeys.all })]);
       if (actions.some((action) => action.action === "refuse")) {
         await navigate({ to: "/ranked" });
       }
@@ -164,7 +154,7 @@ export function RankedPendingPage({
       <Page>
         <ProblemBanner
           action={<BackLink label="Ranked" to="/ranked" />}
-          title="This pairing is not yours"
+          title="This match is not yours"
         />
       </Page>
     );
@@ -172,7 +162,7 @@ export function RankedPendingPage({
 
   const deadlineAt = match.confirmationDeadlineAt;
   // At the deadline the server closes the window; ask at once rather than at
-  // the next poll, so the page does not offer Ready for up to 15 seconds more.
+  // the next poll, so the page does not offer Confirm for up to 15 seconds more.
   const recheck = () => {
     void queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey });
   };
@@ -196,14 +186,14 @@ export function RankedPendingPage({
     setIsDeclineOpen(true);
   }
 
-  // Until a commander is chosen, Ready waits as a plain key on the well.
+  // Until a commander is chosen, Confirm waits as a plain key on the well.
   const isWaitingForCo = shownCoId === null && !isBusy;
   const readyKey = (dockStyle?: boolean) => (
     <Button
       clickAction={ready}
       isDisabled={!canReady}
       isLoading={isBusy}
-      label="Ready"
+      label="Confirm"
       size="lg"
       variant={isWaitingForCo ? "secondary" : "primary"}
       xstyle={[
@@ -224,200 +214,171 @@ export function RankedPendingPage({
   );
 
   return (
-    <Page>
-      <header>
-        <BackLink label="Ranked" to="/ranked" />
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {mapName}
-          </Heading>
-          {deadlineAt && !isReady ? (
-            <VStack xstyle={setupStyles.phoneHidden}>
-              <SetupClock>
-                <Countdown
-                  deadlineAt={deadlineAt}
-                  isOnInk
-                  onExpire={recheck}
-                  size="lead"
-                  tone="urgent"
-                />
-              </SetupClock>
-            </VStack>
-          ) : null}
-        </HStack>
-      </header>
-
-      {error ? <ProblemBanner title={error} /> : null}
-      {seatError ? (
-        <ProblemBanner
-          action={
-            <Button
-              isDisabled={isBusy || !isOpen}
-              label="Retry"
-              onClick={() => seatChanges.changes.retry()}
-              size="sm"
+    <VStack gap={0}>
+      <SetupStage
+        back={<BackLink label="Ranked" to="/ranked" />}
+        far={HIDDEN_ARMY}
+        keys={
+          isReady ? null : (
+            <>
+              {declineKey()}
+              {readyKey()}
+            </>
+          )
+        }
+        line={
+          // Once confirmed, the banner has the clock.
+          deadlineAt && !isReady ? (
+            <Countdown
+              deadlineAt={deadlineAt}
+              note="to confirm"
+              onExpire={recheck}
+              size="stage"
+              tone="default"
             />
-          }
-          title="Your commander was not saved"
-        />
-      ) : null}
-      {isReady ? (
-        <ProblemBanner
-          icon={<Icon icon={IconCheck} />}
-          status="success"
-          title={
-            <HStack as="span" xstyle={styles.readyLine}>
-              Ready
-              {deadlineAt ? (
-                <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
-              ) : null}
-            </HStack>
-          }
-        />
-      ) : null}
-
-      <VStack xstyle={setupStyles.grid}>
-        <VStack xstyle={setupStyles.side}>
-          <VStack xstyle={setupStyles.first}>
-            <Sheet aria-labelledby={briefId}>
-              <BattlefieldPeek
-                facts={
-                  <>
-                    <Fact isStrong>
-                      {faction ? (
-                        <FactionLogo factionCode={faction.code} isLabelHidden size={14} />
-                      ) : null}
-                      {faction?.displayName ?? "Unknown army"}
-                    </Fact>
-                    <Fact>{seat.slotIndex === 0 ? "Moves first" : "Moves second"}</Fact>
-                    <Fact>
-                      {match.pool
-                        ? rankedPoolCopy(match.pool).name
-                        : match.settings.fogEnabled
-                          ? "Fog"
-                          : "Ranked"}
-                    </Fact>
-                  </>
-                }
-                mapId={match.mapId}
-                mapName={mapName}
-                revision={match.mapRevision}
-              />
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                <CoBrief
-                  coId={previewCoId ?? shownCoId}
-                  factionCode={faction?.code ?? null}
-                  headingId={briefId}
-                />
-              </SheetBody>
-              {isReady ? null : (
-                <VStack xstyle={setupStyles.phoneHidden}>
-                  <SheetFoot>
-                    {declineKey()}
-                    {readyKey()}
-                  </SheetFoot>
-                </VStack>
-              )}
-            </Sheet>
-          </VStack>
-          <VStack xstyle={[setupStyles.after, setupStyles.phoneHidden]}>
-            <Sheet aria-label="Battlefield">
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                <BattlefieldPicture mapId={match.mapId} revision={match.mapRevision} />
-              </SheetBody>
-            </Sheet>
-          </VStack>
-        </VStack>
-        <VStack xstyle={setupStyles.picker}>
-          <Sheet aria-label="Commander">
-            <SheetBody xstyle={setupStyles.pickerBody}>
-              <TierPicker
-                bannedCoIds={bannedCoIds}
-                chosenCoId={shownCoId}
-                factionCode={faction?.code ?? null}
-                isDisabled={isReady || confirmation.isPending || !isOpen}
-                mode="pick"
-                onPick={(coId) => {
-                  if (!confirmation.isPending) {
-                    seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
-                  }
-                }}
-                onPreview={setPreviewCoId}
-                tierList={tierList}
-              />
-            </SheetBody>
-          </Sheet>
-        </VStack>
-      </VStack>
-
-      {isReady ? null : (
-        <TaskDock
-          isOwed
-          keys={
-            <>
-              {declineKey(true)}
-              {readyKey(true)}
-            </>
-          }
-          label="Your pick"
-          line={
-            <>
-              <SeatStamp coId={shownCoId} factionCode={faction?.code ?? null} />
-              {deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="urgent" /> : null}
-            </>
-          }
-        />
-      )}
-
-      <ModalSheet
-        footer={
+          ) : null
+        }
+        mapId={match.mapId}
+        near={{
+          coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
+          factionCode: faction?.code ?? null,
+          isAwaited: needsOpeningCo && openingCo === undefined,
+        }}
+        facts={
           <>
-            <Button label="Keep pairing" onClick={() => setIsDeclineOpen(false)} />
-            <Button
-              clickAction={async () => {
-                setIsDeclineOpen(false);
-                confirmation.mutate([{ action: "refuse" }]);
-              }}
-              label="Confirm decline"
-              variant="destructive"
-              xstyle={styles.armed}
-            />
+            <span>You move {ordinal(seat.slotIndex + 1)}</span>
+            {match.settings.fogEnabled ? <span>Fog</span> : null}
           </>
         }
-        isOpen={isDeclineOpen}
-        onOpenChange={setIsDeclineOpen}
-        purpose="form"
-        title="Void this pairing?"
-      >
-        <Text as="p" color="secondary" xstyle={styles.declineBody}>
-          Your rating is unchanged.
-        </Text>
-      </ModalSheet>
-    </Page>
+        revision={match.mapRevision}
+        title={mapName}
+      />
+      <Page>
+        {error ? <ProblemBanner title={error} /> : null}
+        {seatError ? (
+          <ProblemBanner
+            action={
+              <Button
+                isDisabled={isBusy || !isOpen}
+                label="Retry"
+                onClick={() => seatChanges.changes.retry()}
+                size="sm"
+              />
+            }
+            title="Your commander was not saved"
+          />
+        ) : null}
+        {isReady ? (
+          <ProblemBanner
+            icon={<Icon icon={IconCheck} />}
+            status="success"
+            title={
+              <HStack as="span" xstyle={styles.readyLine}>
+                Confirmed
+                {deadlineAt ? (
+                  <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
+                ) : null}
+              </HStack>
+            }
+          />
+        ) : null}
+
+        <VStack xstyle={setupStyles.grid}>
+          <VStack xstyle={setupStyles.side}>
+            <VStack xstyle={setupStyles.after}>
+              <BattlefieldPicture mapId={match.mapId} revision={match.mapRevision} />
+            </VStack>
+          </VStack>
+          <VStack xstyle={setupStyles.picker}>
+            <Sheet
+              aria-label="Commander"
+              xstyle={faction ? armyGround.ground(faction.code) : undefined}
+            >
+              <SheetBody xstyle={setupStyles.pickerBody}>
+                <CoBrief coId={previewCoId ?? shownCoId} />
+                <TierPicker
+                  bannedCoIds={bannedCoIds}
+                  chosenCoId={shownCoId}
+                  factionCode={faction?.code ?? null}
+                  isDisabled={isReady || confirmation.isPending || !isOpen}
+                  mode="pick"
+                  onPick={(coId) => {
+                    if (!confirmation.isPending) {
+                      seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
+                    }
+                  }}
+                  onPreview={setPreviewCoId}
+                  tierList={tierList}
+                />
+              </SheetBody>
+            </Sheet>
+          </VStack>
+        </VStack>
+
+        {isReady ? null : (
+          <TaskDock
+            keys={
+              <>
+                {declineKey(true)}
+                {readyKey(true)}
+              </>
+            }
+            label="Your pick"
+            line={
+              deadlineAt ? (
+                <Countdown deadlineAt={deadlineAt} note="to confirm" tone="default" />
+              ) : null
+            }
+          />
+        )}
+
+        <ModalSheet
+          footer={
+            <>
+              <Button label="Keep match" onClick={() => setIsDeclineOpen(false)} />
+              <Button
+                clickAction={async () => {
+                  setIsDeclineOpen(false);
+                  confirmation.mutate([{ action: "refuse" }]);
+                }}
+                label="Decline"
+                variant="destructive"
+                xstyle={styles.armed}
+              />
+            </>
+          }
+          isOpen={isDeclineOpen}
+          onOpenChange={setIsDeclineOpen}
+          purpose="form"
+          title="Decline this match?"
+        >
+          <Text as="p" color="secondary" xstyle={styles.declineBody}>
+            Your rating is unchanged.
+          </Text>
+        </ModalSheet>
+      </Page>
+    </VStack>
   );
 }
 
+function usePairingMapName({ mapId, mapRevision }: MatchSnapshot): string {
+  const { data: map } = useQuery(mapCatalogEntryQueryOptions(mapId, mapRevision));
+  return map?.name ?? `Map ${mapId}`;
+}
+
 /**
- * A pairing whose window has closed, run out or declined. The band, Ready and
+ * A pairing whose window has closed, run out or declined. Confirm and
  * Decline go with it, and the page is a banner with the way back to Ranked.
  */
 export function ClosedPairing({ match }: { match: MatchSnapshot }) {
-  const mapQuery = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
-  const mapEntryQuery = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
-  const mapName = mapQuery.data?.metadata.name ?? mapEntryQuery.data?.name ?? `Map ${match.mapId}`;
+  const mapName = usePairingMapName(match);
   return (
     <Page>
-      <header>
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {mapName}
-          </Heading>
-        </HStack>
-      </header>
+      <Heading level={1}>{mapName}</Heading>
       <ProblemBanner
         action={<RouterButton label="Ranked" size="sm" to="/ranked" />}
         status="warning"
-        title="This pairing has closed"
+        title="This match was called off"
       />
     </Page>
   );

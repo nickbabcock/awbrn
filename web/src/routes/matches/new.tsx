@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import {
   mapCatalogQueryOptions,
   mapQueryOptions,
   mapRevisionQueryOptions,
 } from "#/maps/maps.queries.ts";
 import { mapIdSchema } from "#/maps/schemas.ts";
+import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { NewMatchPage } from "#/matches/screens/NewMatchPage.tsx";
 import { pageHead } from "#/site_head.ts";
 
@@ -31,10 +33,15 @@ export const Route = createFileRoute("/matches/new")({
   // over from its own page, and the chosen map's seats. A read that fails is
   // left to the screen, which says so with a Retry.
   loader: async ({ context, deps }) => {
+    const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
     const [catalog, handedOver] = await Promise.all([
       context.queryClient.ensureInfiniteQueryData(mapCatalogQueryOptions()).catch(() => null),
       deps.map
         ? context.queryClient.ensureQueryData(mapQueryOptions(deps.map)).catch(() => null)
+        : null,
+      // The commander the host opens on is the last one they chose.
+      session
+        ? context.queryClient.ensureQueryData(myMatchesQueryOptions()).catch(() => null)
         : null,
     ]);
     const chosen = handedOver ?? catalog?.pages[0]?.maps[0] ?? null;

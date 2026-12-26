@@ -4,66 +4,55 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useState } from "react";
 import { uiAtlasSpriteStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import {
   BoardMenuShell,
   boardMenuStyles,
   followPointerCursor,
-  type AnchorClearance,
   type BoardMenuPresentation,
 } from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
+import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { LAB_RULE, LabTag } from "#/matches/components/UnitRules.tsx";
+import type { ProductionMenu } from "#/engine/store.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { ProductionOption, ProductionSite, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 interface BuildMenuProps {
-  /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
-  anchor: { x: number; y: number } | null;
-  /** How far the menu stays from the anchor, to leave its tile in view. */
-  anchorClearance?: AnchorClearance;
-  /** The tile the menu is about: the menu follows it as the camera moves. */
-  anchorTile?: { x: number; y: number } | null;
   /** Why the commands are inert, when they are. */
   disabledReason?: string;
   factionCode: string;
   funds: number | null;
-  isEnabled: boolean;
-  /** The sheet only: false while it leaves. */
+  /** The sheet only: false while it leaves, when it takes no order. */
   isOpen?: boolean;
-  onBuild: (unit: UnitKind) => void;
+  menu: ProductionMenu;
+  onBuild: (unit: UnitKind, site: ProductionSite) => void;
   onDismiss: () => void;
   /** Hands the keyboard back to the board once the menu has closed. */
   onRestoreFocus: () => void;
-  options: ProductionOption[];
   presentation: BoardMenuPresentation;
-  site: ProductionSite;
 }
 
 export function BuildMenu({
-  anchor,
-  anchorClearance,
-  anchorTile,
   disabledReason,
   factionCode,
   funds,
-  isEnabled,
-  isOpen,
+  isOpen = true,
+  menu: { anchor, options, site },
   onBuild,
   onDismiss,
   onRestoreFocus,
-  options,
   presentation,
-  site,
 }: BuildMenuProps) {
   return (
     <BoardMenuShell
-      anchor={anchor}
-      anchorClearance={anchorClearance}
-      anchorTile={anchorTile}
+      anchor={anchor ?? null}
+      anchorClearance={menuClearance}
+      anchorTile={site}
       isOpen={isOpen}
-      label={`Build at ${facilityLabel(site)}`}
+      label={`Build at ${facilityLabel(site)}${funds === null ? "" : `, ${funds.toLocaleString("en-US")} to spend`}`}
       onDismiss={onDismiss}
       onRestoreFocus={onRestoreFocus}
       presentation={presentation}
@@ -74,10 +63,10 @@ export function BuildMenu({
           factionCode={factionCode}
           funds={funds}
           isSheet={isSheet}
-          isEnabled={isEnabled}
-          onBuild={onBuild}
+          onBuild={(unit) => {
+            if (isOpen) onBuild(unit, site);
+          }}
           options={options}
-          site={site}
           spriteScale={spriteScale}
         />
       )}
@@ -97,47 +86,50 @@ function BuildMenuBody({
   factionCode,
   funds,
   isSheet,
-  isEnabled,
   onBuild,
   options,
-  site,
   spriteScale,
 }: {
   disabledReason?: string;
   factionCode: string;
   funds: number | null;
   isSheet: boolean;
-  isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
   options: ProductionOption[];
-  site: ProductionSite;
   spriteScale: 1 | 2;
 }) {
-  const [previewCost, setPreviewCost] = useState<number | null>(null);
-
   return (
-    <VStack gap={0} xstyle={boardMenuStyles.body}>
-      {/* One line: what this building is, and what the treasury holds. The
-          facility is anchored to the leading edge and the readout to the
-          trailing one, so the remainder appearing under the cursor grows into
-          the gap between them instead of shifting either. */}
-      <HStack
-        align="center"
-        gap={3}
-        justify="between"
-        wrap="wrap"
-        xstyle={[boardMenuStyles.header, styles.header, isSheet && styles.sheetHeader]}
-      >
-        <Text type="label" xstyle={styles.facility}>
-          {facilityLabel(site)}
-        </Text>
-        <FundsLine funds={funds} previewCost={previewCost} />
-      </HStack>
+    <VStack
+      gap={0}
+      xstyle={[
+        boardMenuStyles.body,
+        styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
+      ]}
+    >
+      {/* On a board, the army's side has the funds already. */}
+      {isSheet ? (
+        <HStack
+          align="center"
+          gap={3}
+          wrap="wrap"
+          xstyle={[
+            boardMenuStyles.header,
+            styles.header,
+            styles.ground(
+              factionColorVar(factionCode, "accent"),
+              factionColorVar(factionCode, "on"),
+            ),
+            styles.sheetHeader,
+          ]}
+        >
+          <FundsLine funds={funds} />
+        </HStack>
+      ) : null}
 
       {options.length === 0 ? (
         <VStack gap={0} paddingBlock={3} paddingInline={3}>
           <Text color="secondary" type="supporting" xstyle={styles.empty}>
-            Nothing can be built here under this match's rules.
+            Nothing can be built here.
           </Text>
         </VStack>
       ) : (
@@ -153,21 +145,19 @@ function BuildMenuBody({
             ) : (
               <BuildRow
                 factionCode={factionCode}
+                disabledReason={disabledReason}
                 isAffordable={funds === null ? option.affordable : option.cost <= funds}
-                isEnabled={isEnabled}
                 key={option.unit}
                 onBuild={onBuild}
-                onPreview={setPreviewCost}
                 option={option}
                 spriteScale={spriteScale}
-                title={disabledReason}
               />
             ),
           )}
         </VStack>
       )}
 
-      {isEnabled || !disabledReason ? null : (
+      {disabledReason === undefined ? null : (
         <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
           <Text color="secondary" type="supporting">
             {disabledReason}
@@ -178,14 +168,8 @@ function BuildMenuBody({
   );
 }
 
-/**
- * The treasury, and what the order under the cursor would leave of it.
- *
- * The remainder is the number a player is actually doing in their head while
- * they read the list, so the menu does the subtraction as the cursor moves.
- */
-function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: number | null }) {
-  const remaining = funds !== null && previewCost !== null ? funds - previewCost : null;
+/** What there is to spend. */
+function FundsLine({ funds }: { funds: number | null }) {
   const coinStyle = uiAtlasSpriteStyle("Coin.png", 2);
 
   return (
@@ -194,17 +178,8 @@ function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: 
       <span aria-hidden="true" style={coinStyle ?? undefined} {...stylex.props(styles.coin)} />
       <Text type="label" xstyle={styles.funds}>
         <VisuallyHidden>Funds</VisuallyHidden>
-        {funds === null ? "--" : funds.toLocaleString()}
+        {funds === null ? "--" : funds.toLocaleString("en-US")}
       </Text>
-      {remaining === null ? null : (
-        <Text type="label" xstyle={styles.fundsAfter}>
-          <VisuallyHidden>, leaving</VisuallyHidden>
-          <Text color="inherit" type="inherit" aria-hidden="true">
-            →{" "}
-          </Text>
-          {remaining.toLocaleString()}
-        </Text>
-      )}
     </HStack>
   );
 }
@@ -213,47 +188,40 @@ function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: 
  * One order: the unit as the army will build it, its name, and its price.
  *
  * The sprite is the army's own, so the list reads as this player's roster
- * rather than as a catalog, and the row under the cursor wears the game's
- * orange selection the way a chosen menu key does everywhere else.
+ * rather than as a catalog.
  */
 function BuildRow({
+  disabledReason,
   factionCode,
   isAffordable,
-  isEnabled,
   onBuild,
-  onPreview,
   option,
   spriteScale,
-  title,
 }: {
+  disabledReason?: string;
   factionCode: string;
   /** By the funds now, which can change while the menu is open. */
   isAffordable: boolean;
-  isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
-  onPreview: (cost: number | null) => void;
   option: ProductionOption;
   spriteScale: 1 | 2;
-  title?: string;
 }) {
   const spriteStyle = unitSpriteStyle(option.unit, factionCode, 2);
-  const isOrderable = isEnabled && isAffordable;
+  const isEnabled = disabledReason === undefined;
 
   return (
     <button
-      disabled={!isOrderable}
+      disabled={!isEnabled || !isAffordable}
       aria-label={
         isAffordable
           ? undefined
-          : `${option.name}, ${option.cost.toLocaleString()}, more than your funds`
+          : `${option.name}, ${option.cost.toLocaleString("en-US")}, more than your funds`
       }
-      onBlur={() => onPreview(null)}
       onClick={() => onBuild(option.unit)}
-      onFocus={() => onPreview(option.cost)}
       // The cursor follows the pointer rather than doubling it: entering a row
       // moves the one cursor there, so hover and keyboard never light two rows.
       onPointerMove={followPointerCursor}
-      title={isEnabled ? undefined : title}
+      title={disabledReason}
       type="button"
       {...stylex.props(
         boardMenuStyles.row,
@@ -299,7 +267,7 @@ function LockedBuildRow({
     <Tooltip content={LAB_RULE} focusTrigger="always" placement="end" touchTrigger="tap">
       <button
         aria-disabled="true"
-        aria-label={`${option.name}, ${option.cost.toLocaleString()}`}
+        aria-label={`${option.name}, ${option.cost.toLocaleString("en-US")}`}
         onPointerMove={followPointerCursor}
         type="button"
         {...stylex.props(
@@ -337,21 +305,21 @@ function facilityLabel(site: ProductionSite): string {
     .join(" ");
 }
 
+/** The row under the cursor, on the army's ground. */
+const LIT = "rgb(255 255 255 / 0.16)";
+
 const styles = stylex.create({
+  // The army's own ground, on which every word of the menu is set.
+  ground: (ground: string, text: string) => ({
+    backgroundColor: ground,
+    color: text,
+  }),
   header: {
     rowGap: spacingVars["--spacing-1"],
   },
   sheetHeader: {
     paddingInlineEnd: "56px",
     minBlockSize: "56px",
-  },
-  facility: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text15,
-    fontWeight: 750,
   },
   fundsLine: {
     flex: "0 0 auto",
@@ -361,19 +329,10 @@ const styles = stylex.create({
     flex: "0 0 auto",
   },
   funds: {
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text15,
-    fontStretch: "87.5%",
-    fontWeight: 600,
-    fontVariantNumeric: "tabular-nums",
-  },
-  fundsAfter: {
-    color: awbrnVars.textOnInkSecondary,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text15,
-    fontStretch: "87.5%",
-    fontWeight: 600,
+    color: "inherit",
+    fontSize: "22px",
+    fontStretch: "62%",
+    fontWeight: 900,
     fontVariantNumeric: "tabular-nums",
   },
   listCap: {
@@ -383,20 +342,25 @@ const styles = stylex.create({
     display: "grid",
     gridTemplateColumns: "34px minmax(0, 1fr) auto",
     gap: awbrnVars.spacing2_5,
+    minBlockSize: "44px",
+    paddingBlock: 0,
     paddingInlineStart: awbrnVars.spacing3_5,
+    borderBlockStartWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": { default: null, [pageLayout.hoverMedia]: LIT },
+      ":focus": LIT,
+      ":active": LIT,
+    },
+    color: "inherit",
   },
   rowUnaffordable: {
     cursor: "not-allowed",
-    color: awbrnVars.textTertiary,
-    backgroundColor: awbrnVars.sheet,
+    opacity: 0.72,
   },
-  // The tooltip's wrapper makes each locked row a first child, which would
-  // drop the divider every other row has.
   rowLocked: {
-    borderBlockStartWidth: borderVars["--border-width"],
     cursor: "default",
-    color: awbrnVars.textTertiary,
-    backgroundColor: awbrnVars.sheet,
+    opacity: 0.72,
   },
   lockedName: {
     alignItems: "start",
@@ -409,10 +373,9 @@ const styles = stylex.create({
   rowCost: {
     display: "grid",
     justifyItems: "end",
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text13_5,
-    fontStretch: "87.5%",
-    fontWeight: 600,
+    fontSize: "20px",
+    fontStretch: "62%",
+    fontWeight: 900,
     fontVariantNumeric: "tabular-nums",
     lineHeight: 1.05,
   },

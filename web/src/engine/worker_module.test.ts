@@ -41,6 +41,7 @@ function fakeEngine(build: EngineBuild) {
     preview_map() {}
     load_live_match() {}
     leave_match_board() {}
+    review_show() {}
     drain_draw_list() {
       const { drain, memory: drained } = frames[Math.min(this.#next++, frames.length - 1)]!;
       memory.buffer = drained.buffer;
@@ -236,6 +237,17 @@ describe("createGame", () => {
     expect(replays).not.toHaveBeenCalled();
     expect(comparison.hide).toHaveBeenCalledOnce();
     expect(told).toEqual([{ asked: 2 }]);
+  });
+
+  it("hands the engine the tile of the action read, by its column, then its row", async () => {
+    const { game } = await comparing();
+    const shown = vi.spyOn((await engine()).glue.BevyApp.prototype, "review_show");
+    await game.reviewShow(1, {}, { x: 3, y: 4 });
+    await game.reviewShow(1, {}, null);
+    expect(shown.mock.calls).toEqual([
+      [1, {}, 3, 4],
+      [1, {}, undefined, undefined],
+    ]);
   });
 
   it("keeps the comparison of a match reloaded in place, and says it was taken", async () => {

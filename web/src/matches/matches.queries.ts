@@ -7,11 +7,6 @@ import {
   matchesAwaitingViewerFn,
 } from "./matches.functions";
 import { matchKeys, normalizeJoinSlug } from "./matches.keys";
-import type { MyMatchesResponse } from "./schemas";
-
-export interface MyMatchesQueryResponse extends MyMatchesResponse {
-  loadedAt: string;
-}
 
 export function matchesBrowseQueryOptions() {
   return infiniteQueryOptions({
@@ -27,13 +22,7 @@ export function matchesBrowseQueryOptions() {
 export function myMatchesQueryOptions() {
   return queryOptions({
     queryKey: matchKeys.mine(),
-    queryFn: async (): Promise<MyMatchesQueryResponse> => {
-      const data = await listMyMatchesFn();
-      return {
-        ...data,
-        loadedAt: new Date().toISOString(),
-      };
-    },
+    queryFn: () => listMyMatchesFn(),
   });
 }
 

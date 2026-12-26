@@ -2,9 +2,9 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
-import { CancelMark } from "#/components/CoStamp.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionByCode } from "#/factions.ts";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
@@ -17,7 +17,6 @@ import {
 import type { MapRank } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -26,8 +25,6 @@ import {
   IconBack,
   IconExternal,
   IconNext,
-  IconOk,
-  IconOpenSeat,
   IconRedo,
   IconRefresh,
   IconUndo,
@@ -41,7 +38,6 @@ export function SendSheet({
   focusedAt,
   isPristine,
   isSaving,
-  isUnsaved,
   latestHref,
   notice,
   onRedo,
@@ -60,7 +56,6 @@ export function SendSheet({
   focusedAt: number;
   isPristine: boolean;
   isSaving: boolean;
-  isUnsaved: boolean;
   /** The map page, for a conflict's View latest. */
   latestHref: string | null;
   /** A failure the board reported, outside a save. */
@@ -78,8 +73,7 @@ export function SendSheet({
   const focused = problems[focusedAt] ?? null;
 
   return (
-    <section aria-label="Save" {...stylex.props(styles.sheet, isUnsaved && styles.owed)}>
-      {isUnsaved ? <AirmailBand isOverlay thickness={5} /> : null}
+    <section aria-label="Save" {...stylex.props(styles.sheet)}>
       {notice ? <ProblemBanner icon={<Icon icon={IconAlert} />} title={notice} /> : null}
       {failure ? (
         <ProblemBanner
@@ -110,16 +104,10 @@ export function SendSheet({
           title={SAVE_FAILURE_TITLES[failure.kind]}
         />
       ) : null}
-      {isPristine ? (
-        <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictNew]}>
-          <Icon icon={IconOpenSeat} size="sm" />
-          New board
-        </HStack>
-      ) : focused === null ? (
-        <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictOk]}>
-          <Icon icon={IconOk} size="sm" />
-          Playable
-        </HStack>
+      {focused === null ? (
+        isPristine ? null : (
+          <VisuallyHidden>Playable</VisuallyHidden>
+        )
       ) : (
         <Stack xstyle={styles.problems}>
           <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictWarn]}>
@@ -161,10 +149,7 @@ export function SendSheet({
       )}
       {unranks !== null ? (
         <HStack align="center" gap={2} xstyle={styles.rankCue}>
-          <Stack as="span" xstyle={styles.medalBox}>
-            <MapRankMedal rank={unranks} size="xs" />
-            <CancelMark xstyle={styles.cancel} />
-          </Stack>
+          <MapRankMedal rank={unranks} size="xs" />
           Unranked
         </HStack>
       ) : null}
@@ -251,23 +236,13 @@ const styles = stylex.create({
     paddingBlock: { default: "10px 12px", [pageLayout.shortMedia]: "8px 12px" },
     paddingInline: "12px",
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `${awbrnVars.shadowSheet}, 0 0 0 1px ${awbrnVars.rule}`,
-  },
-  owed: {
-    paddingBlockStart: { default: "17px", [pageLayout.shortMedia]: "14px" },
+    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
   },
   verdict: {
     minBlockSize: { default: "32px", [pageLayout.shortMedia]: "28px" },
     fontSize: awbrnVars.text14_5,
     fontWeight: 650,
-  },
-  verdictNew: {
-    color: awbrnVars.textTertiary,
-  },
-  verdictOk: {
-    color: awbrnVars.ok,
   },
   verdictWarn: {
     color: awbrnVars.warn,
@@ -300,7 +275,7 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "16px",
     blockSize: "16px",
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink950}, inset 0 0 0 4px ${awbrnVars.warnFill}, inset 0 0 0 5px ${awbrnVars.ink950}`,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink950}, inset 0 0 0 4px ${awbrnVars.warn}, inset 0 0 0 5px ${awbrnVars.ink950}`,
   },
   rankCue: {
     paddingBlockStart: "10px",
@@ -311,18 +286,6 @@ const styles = stylex.create({
     fontFamily: awbrnVars.fontFigure,
     fontSize: awbrnVars.text12_5,
     fontWeight: 500,
-  },
-  medalBox: {
-    position: "relative",
-    display: "inline-grid",
-    marginInline: "8px 6px",
-  },
-  cancel: {
-    position: "absolute",
-    insetBlockStart: "1px",
-    insetInlineStart: "-8px",
-    inlineSize: "38px",
-    blockSize: "24px",
   },
   keys: {
     display: "grid",

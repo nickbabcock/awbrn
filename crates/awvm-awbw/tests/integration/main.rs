@@ -9,6 +9,7 @@ mod common;
 mod command_coverage;
 mod compatibility_corpus;
 mod initial_state;
+mod landing_match;
 mod local_compatibility;
 mod masked_hp;
 mod move_planner;

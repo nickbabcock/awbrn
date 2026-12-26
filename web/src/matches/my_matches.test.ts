@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatMyMatchPhaseLabel,
   groupMyMatchRows,
-  myMatchActionLabel,
   myMatchPhaseRank,
   needsViewerAction,
   ONGOING_MATCH_PHASES,
@@ -23,14 +21,6 @@ describe("my matches phases", () => {
       "pending",
       "draft",
     ]);
-  });
-
-  it("uses stable player-facing phase and action labels", () => {
-    expect(formatMyMatchPhaseLabel("active")).toBe("Active");
-    expect(myMatchActionLabel("active")).toBe("Open Match");
-    expect(myMatchActionLabel("starting")).toBe("View Starting Match");
-    expect(myMatchActionLabel("lobby")).toBe("Open Lobby");
-    expect(myMatchActionLabel("pending")).toBe("Confirm Match");
   });
 });
 

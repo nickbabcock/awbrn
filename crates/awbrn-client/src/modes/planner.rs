@@ -430,10 +430,15 @@ pub(crate) fn apply_planner_edits(
             .copied()
             .unwrap_or_default();
         let mut refused_order = false;
+        let mut left_the_moment = false;
         world.resource_scope(|world, mut board: Mut<PlannerBoard>| {
             for edit in edits {
                 match board.apply(&edit, luck) {
                     Ok(outcome) => {
+                        left_the_moment |= matches!(
+                            edit,
+                            PlannerEdit::Undo | PlannerEdit::Redo | PlannerEdit::Reset
+                        );
                         let transitions = match outcome {
                             EditOutcome::Played { prior, events } => {
                                 observed(Some(&prior), board.current(), &events)
@@ -455,6 +460,12 @@ pub(crate) fn apply_planner_edits(
                 }
             }
         });
+        // The unit in hand, its route and its orders are of the moment left.
+        if left_the_moment
+            && let Err(error) = world.run_system_once(crate::modes::play::cleanup_play_selection)
+        {
+            error!("Could not let go of the planner selection: {error}");
+        }
         // The play mode waits for the order that it sent. A refusal gives
         // the player the unit back, with its route.
         if refused_order {

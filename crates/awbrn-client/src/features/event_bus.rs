@@ -4,6 +4,7 @@ use crate::modes::replay::playback::ReplaySpeed;
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Tile;
 pub use awbrn_protocol::PostMoveAction;
+use awvm::combat::{ChargeForecast, Fate};
 use awvm::semantic::PlayerId;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -66,8 +67,8 @@ pub enum BoardMomentKind {
 }
 
 /// A moment the board marks as it is shown: a turn beginning, or a power
-/// going up. The board rings the army's units for a power; the page names
-/// the moment over the board, and lets a press put it away.
+/// going up. The board rings the army's units for a power; the page crosses
+/// the screen in the army's color, and lets a press put it away.
 ///
 /// Sent as the action is shown, never for a jump or a seek past it.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -78,9 +79,12 @@ pub struct BoardMoment {
     pub day: u32,
     /// The seat whose turn begins, or whose commander's power goes up.
     pub player_id: u32,
-    /// How long, in ms, the page's pill stands with less motion, when it
-    /// alone is the moment: as long as the moment holds a playing archive.
-    pub still_ms: u32,
+    /// Whether the turn is the first of its day.
+    pub new_day: bool,
+    /// How long, in ms, the page shows it: as long as the moment holds a
+    /// playing archive. Longer with less motion, when words that stand still
+    /// are the whole of it.
+    pub lasts_ms: u32,
 }
 
 /// Where the viewer is standing in an archive, and what is beside them.
@@ -337,12 +341,12 @@ pub struct ProductionOption {
 /// Ending a turn is the one move that cannot be taken back, so the page asks
 /// before spending it. This is what makes the question worth asking rather than
 /// a habit to click through: it names what is being left behind.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct TurnReadinessChanged {
-    /// Units of the viewer's that have not acted yet.
-    pub idle_units: u32,
+    /// Units of the viewer's that have not acted yet, in reading order.
+    pub idle: Vec<IdleUnit>,
     /// Properties the viewer could still build from.
     pub free_sites: u32,
     /// The action of a live match the counts are true after: the last one the
@@ -352,6 +356,16 @@ pub struct TurnReadinessChanged {
     /// that began the turn are not of that turn, whatever they say.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub action: Option<u32>,
+}
+
+/// A unit that has not acted yet, and where it stands.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct IdleUnit {
+    pub unit: awvm::ruleset::UnitKind,
+    pub x: u8,
+    pub y: u8,
 }
 
 /// The board turned down a destination the player picked.
@@ -392,15 +406,16 @@ pub enum RefusalReason {
 
 /// The player asked, from the board, to end the turn.
 ///
-/// The board never ends one itself. It reports the key and what was still in
-/// hand when it was pressed; the page asks the question and sends the command.
+/// The board never ends one itself: the page asks the question and sends the
+/// command.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
-pub struct EndTurnRequested {
-    pub idle_units: u32,
-    pub free_sites: u32,
-}
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "a unit struct is null to the page, which a tagged event cannot carry"
+)]
+pub struct EndTurnRequested {}
 
 /// Where a menu belongs on the canvas, in the logical pixels a pointer event
 /// reports.
@@ -512,9 +527,9 @@ pub struct DamageBracket {
 
 /// What one attack would cost both sides, before any dice.
 ///
-/// The two brackets are not independent: a counter is scored from what the
-/// strike left standing, so `damage.high` pairs with `counter.low` and
-/// `damage.low` pairs with `counter.high`. Presentation must read them that
+/// The two brackets are not independent: a reply is scored from what the
+/// strike left standing, so `damage.high` pairs with `reply.damage.low` and
+/// `damage.low` pairs with `reply.damage.high`. Presentation must read them that
 /// way rather than as two separate rolls.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
@@ -522,48 +537,90 @@ pub struct DamageBracket {
 pub struct AttackForecast {
     pub target: ForecastTarget,
     pub damage: DamageBracket,
-    /// What comes back, when anything can. `None` is not a counter of zero:
-    /// no reply and a reply that happens to do nothing are different facts and
-    /// a player acts differently on each.
+    /// What becomes of the target, over the luck and the unseen chip damage
+    /// alike.
+    pub fate: Fate,
+    /// What comes back, when anything can. `None` is not a reply of zero: no
+    /// reply and a reply that happens to do nothing are different facts and a
+    /// player acts differently on each.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub counter: Option<DamageBracket>,
-    /// Whether the defender's commander answers before the shot that provoked
-    /// it, which is what makes this attacker's own damage depend on the reply.
-    pub counter_first: bool,
-    /// Whether even the weakest roll finishes the target, whatever exact health
-    /// the bars it is shown in allow.
-    pub destroys: bool,
-    /// Whether some roll finishes it at some health its bars allow, when that
-    /// is not certain. It covers the luck and the unseen chip damage alike.
-    pub may_destroy: bool,
-    /// Whether even the weakest reply finishes the attacker.
-    pub counter_destroys: bool,
-    /// Whether the strongest reply finishes the attacker, when the weakest
-    /// does not.
-    pub counter_may_destroy: bool,
+    pub reply: Option<Reply>,
     /// Whether the target's commander hides its health. The ranges then cover
     /// every health from 1 to 100, which is worth saying only at the ends that
     /// bound the player: the least the strike does and the most the reply
     /// takes.
     pub health_hidden: bool,
+    /// The health the target may be left with, as the board shows health, or
+    /// `None` when its health is hidden or it is a tile.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub health_left: Option<HealthLeft>,
 }
 
-/// The exchange the pointer is currently aimed at.
-///
-/// It is the same arithmetic the destination menu prints, shown one step
-/// earlier: a player choosing a target is choosing between exchanges, and the
-/// choice is made while the crosshair is on the target rather than after the
-/// unit has been committed to a firing tile.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+/// What a target answers an attack with.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub damage: DamageBracket,
+    /// Whether the defender's commander answers before the shot that provoked
+    /// it, which is what makes this attacker's own damage depend on the reply.
+    pub first: bool,
+    /// What becomes of the attacker.
+    pub attacker: Fate,
+}
+
+/// The health a unit may be left with, as the board shows health.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct HealthLeft {
+    pub low: u8,
+    pub high: u8,
+}
+
+/// The targets of the unit in hand, or `None` once there are none to choose
+/// among.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct AttackPreviewChanged {
-    /// What is aimed at, or `None` when nothing is and the readout has
-    /// nothing to say.
-    pub aim: Option<AttackAim>,
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub preview: Option<AttackPreview>,
 }
 
-/// An exchange being aimed at: its forecast, where it stands, and who fires.
+/// What the unit in hand would do to everything it can fire on.
+///
+/// It is the same arithmetic the destination menu prints, shown one step
+/// earlier: a player choosing a target is choosing between exchanges, and the
+/// choice is made before the unit has been committed to a firing tile.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct AttackPreview {
+    /// The unit that would fire, so the readout can name the exchange from the
+    /// seat the player is sitting in.
+    pub attacker: UnitBadge,
+    /// Every target in reach, units before tiles, in map order.
+    pub targets: Vec<AttackAim>,
+    /// The one of `targets` that is aimed at.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub aimed: Option<usize>,
+    /// Where every unit the viewer sees stands, and the route to the tile the
+    /// aimed attack is fired from: what the forecasts keep clear of.
+    pub units: Vec<Tile>,
+    pub route: Vec<Tile>,
+}
+
+#[cfg(test)]
+impl AttackPreviewChanged {
+    /// The exchange aimed at.
+    pub(crate) fn aim(&self) -> Option<&AttackAim> {
+        let preview = self.preview.as_ref()?;
+        preview.targets.get(preview.aimed?)
+    }
+}
+
+/// One exchange on offer: its forecast, where it stands, and what it charges.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -573,10 +630,9 @@ pub struct AttackAim {
     /// readout's tile: a finger panning the board moves that, and leaves the
     /// aim where it was.
     pub target: Tile,
-    /// The unit that would fire, so the readout can name the exchange from the
-    /// seat the player is sitting in.
+    /// The power charge the exchange gives both sides. A tile charges nobody.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub attacker: Option<UnitBadge>,
+    pub charge: Option<ChargeForecast>,
 }
 
 /// A unit as the menu draws and names it.
@@ -783,8 +839,8 @@ pub struct BoardFailed {
 /// What the camera shows of the board, and how far it may zoom.
 ///
 /// Emitted at most once a frame, and only when one of these values moved, so
-/// the page can draw the scale readout, the zoom limits, the edge fades and
-/// the locator from it without polling.
+/// the page can draw the scale readout, the zoom limits and the edge fades
+/// from it without polling.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -831,7 +887,7 @@ pub struct ViewMotion {
 #[serde(rename_all = "camelCase")]
 pub enum ViewMover {
     /// The viewer: a drag or a fling, the wheel, a pinch, the zoom keys,
-    /// the whole map, Back, the locator, or the cursor and a unit they
+    /// the whole map, Back, or the cursor and a unit they
     /// picked up taking the view along.
     Viewer,
     /// The board, bringing another seat's move or a replay's step into
@@ -988,27 +1044,28 @@ mod tests {
     /// builds it.
     #[test]
     fn tiles_go_to_the_page_as_points() {
-        let aim = AttackPreviewChanged {
-            aim: Some(AttackAim {
+        let aim = AttackPreview {
+            attacker: badge(),
+            aimed: Some(0),
+            targets: vec![AttackAim {
                 forecast: AttackForecast {
                     target: ForecastTarget::Tile {
                         name: "Pipe Seam".to_string(),
                     },
                     damage: DamageBracket { low: 10, high: 10 },
-                    counter: None,
-                    counter_first: false,
-                    destroys: false,
-                    may_destroy: false,
-                    counter_destroys: false,
-                    counter_may_destroy: false,
+                    fate: Fate::Survives,
+                    reply: None,
                     health_hidden: false,
+                    health_left: None,
                 },
                 target: Pos::new(4, 1).into(),
-                attacker: Some(badge()),
-            }),
+                charge: None,
+            }],
+            units: Vec::new(),
+            route: Vec::new(),
         };
         assert_eq!(
-            serde_json::to_value(&aim).unwrap()["aim"]["target"],
+            serde_json::to_value(&aim).unwrap()["targets"][0]["target"],
             json!({ "x": 4, "y": 1 })
         );
 
@@ -1093,8 +1150,8 @@ mod tests {
             json!(false)
         );
         assert_eq!(
-            serde_json::to_value(AttackPreviewChanged { aim: None }).unwrap(),
-            json!({ "aim": null })
+            serde_json::to_value(AttackPreviewChanged::default()).unwrap(),
+            json!({ "preview": null })
         );
     }
 }

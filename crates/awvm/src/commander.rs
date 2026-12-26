@@ -4,6 +4,7 @@
 //! Transition reducers provide context; they never branch on commander names.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -1325,6 +1326,25 @@ pub fn reveals_concealing_terrain(state: &State, unit: &Unit) -> bool {
             .or(profile.reveals_concealing_terrain.day_to_day)
             .unwrap_or(false),
     }
+}
+
+/// How far `unit` fires, from the least to the most, or `None` when it is
+/// unarmed. A commander may carry an indirect's shot further.
+pub fn attack_range(state: &State, unit: &Unit) -> Option<RangeInclusive<u64>> {
+    let profile = ruleset::profile(unit.kind);
+    if profile.fire_mode == FireMode::None {
+        return None;
+    }
+    Some(profile.indirect_range.map_or(1..=1, |range| {
+        range.minimum
+            ..=effective_attack_range(
+                state,
+                unit,
+                range.maximum,
+                profile.domain,
+                FireMode::Indirect,
+            )
+    }))
 }
 
 pub fn effective_attack_range(
