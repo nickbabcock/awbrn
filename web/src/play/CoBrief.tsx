@@ -32,7 +32,7 @@ export function CoBrief({
   factionCode: string | null;
   id: string;
   isBanned?: boolean;
-  /** Under a modal sheet's head rather than the page's top bar. */
+  /** In a modal sheet: beside the faces where it is wide enough, else held under its head. */
   isInSheet?: boolean;
   /** In the army's full color: the pick, where others can be looked at. */
   isMarked?: boolean;
@@ -59,7 +59,7 @@ export function CoBrief({
     <Stack
       xstyle={[
         styles.brief,
-        isInSheet && styles.inSheet,
+        isInSheet && [styles.inSheet, sideStyles.brief],
         factionCode !== null &&
           (isMarked
             ? styles.ground(
@@ -69,30 +69,35 @@ export function CoBrief({
             : styles.ground(factionColorVar(factionCode, "wash"), awbrnVars.textOnInkStrong)),
       ]}
     >
-      {cells("name", (co) => co.displayName, styles.name)}
-      {shown ? null : <Stack xstyle={styles.name}>No commander</Stack>}
+      {cells("name", (co) => co.displayName, [styles.name, isInSheet && sideStyles.name])}
+      {shown ? null : (
+        <Stack xstyle={[styles.name, isInSheet && sideStyles.name]}>No commander</Stack>
+      )}
       {isBanned ? (
-        <Stack as="span" xstyle={styles.banned}>
+        <Stack as="span" xstyle={[styles.banned, isInSheet && sideStyles.banned]}>
           Banned
         </Stack>
       ) : null}
-      <Stack as="span" xstyle={styles.dayLabel}>
+      <Stack as="span" xstyle={[styles.dayLabel, isInSheet && sideStyles.dayLabel]}>
         Every day
       </Stack>
-      {cells("day", (co) => getCoAbilities(co.key)?.dayToDay ?? "None", styles.day)}
+      {cells("day", (co) => getCoAbilities(co.key)?.dayToDay ?? "None", [
+        styles.day,
+        isInSheet && sideStyles.day,
+      ])}
       {cells(
         "power",
         (co) => (
           <Power label="Power" power={getCoAbilities(co.key)?.power ?? null} />
         ),
-        styles.power,
+        [styles.power, isInSheet && sideStyles.power],
       )}
       {cells(
         "super",
         (co) => (
           <Power label="Super" power={getCoAbilities(co.key)?.superPower ?? null} />
         ),
-        styles.superPower,
+        [styles.superPower, isInSheet && sideStyles.superPower],
       )}
     </Stack>
   );
@@ -236,5 +241,66 @@ const styles = stylex.create({
   },
   effect: {
     gridColumn: "1 / -1",
+  },
+});
+
+// In a sheet with the width, one column of its parts.
+const sideStyles = stylex.create({
+  brief: {
+    gridTemplateColumns: {
+      default: "repeat(3, minmax(0, 1fr))",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr) auto auto",
+      [pageLayout.wideSheetMedia]: "minmax(0, 1fr)",
+    },
+    gridTemplateRows: {
+      default: "auto 18px auto",
+      [pageLayout.phoneMedia]: "24px auto auto auto",
+      [pageLayout.wideSheetMedia]: "auto",
+    },
+    alignContent: "start",
+  },
+  name: {
+    gridArea: {
+      default: "1 / 1 / 2 / 3",
+      [pageLayout.phoneMedia]: "1 / 1",
+      [pageLayout.wideSheetMedia]: "1 / 1",
+    },
+  },
+  banned: {
+    gridArea: {
+      default: "1 / 3",
+      [pageLayout.phoneMedia]: "1 / 2",
+      [pageLayout.wideSheetMedia]: "1 / 1",
+    },
+  },
+  dayLabel: {
+    gridArea: {
+      default: "2 / 1",
+      [pageLayout.phoneMedia]: "1 / 3",
+      [pageLayout.wideSheetMedia]: "2 / 1",
+    },
+  },
+  day: {
+    gridArea: {
+      default: "3 / 1",
+      [pageLayout.phoneMedia]: "2 / 1 / 3 / 4",
+      [pageLayout.wideSheetMedia]: "3 / 1",
+    },
+    marginBlockEnd: { default: 0, [pageLayout.wideSheetMedia]: "16px" },
+  },
+  power: {
+    gridArea: {
+      default: "2 / 2 / 4 / 3",
+      [pageLayout.phoneMedia]: "3 / 1 / 4 / 4",
+      [pageLayout.wideSheetMedia]: "4 / 1",
+    },
+    marginBlockEnd: { default: 0, [pageLayout.wideSheetMedia]: "16px" },
+  },
+  superPower: {
+    gridArea: {
+      default: "2 / 3 / 4 / 4",
+      [pageLayout.phoneMedia]: "4 / 1 / 5 / 4",
+      [pageLayout.wideSheetMedia]: "5 / 1",
+    },
   },
 });

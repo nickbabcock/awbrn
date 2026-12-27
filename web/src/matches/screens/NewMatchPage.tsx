@@ -698,7 +698,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           isOpen={restricting === "commanders"}
           onOpenChange={(isOpen) => setRestricting(isOpen ? "commanders" : null)}
           title="Commanders"
-          width={760}
+          width={1080}
         >
           {restricting === "commanders" ? (
             <BanEditor

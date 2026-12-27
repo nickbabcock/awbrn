@@ -799,7 +799,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             void saveSeatBans(banEdit.opened, banEdit.draft);
           }}
           title="Commanders"
-          width={760}
+          width={1080}
         >
           {banEdit ? (
             <BanEditor

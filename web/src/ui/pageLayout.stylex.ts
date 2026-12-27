@@ -27,6 +27,8 @@ export const pageLayout = stylex.defineConsts({
   desktopMedia: "@media (min-width: 1181px)",
   belowRailMedia: "@media (max-width: 1180px)",
   tabletMedia: "@media (min-width: 721px) and (max-width: 1180px)",
+  /** Where a wide modal sheet has room for two columns. */
+  wideSheetMedia: "@media (min-width: 960px)",
   phoneMedia: "@media (max-width: 720px)",
   /** The narrowest phones, about 360px wide, where a row of figures is tight. */
   narrowestPhoneMedia: "@media (max-width: 379px)",

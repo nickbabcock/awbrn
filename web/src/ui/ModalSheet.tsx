@@ -60,7 +60,10 @@ export function ModalSheet({
   const army = use(SheetArmy);
 
   const content = (
-    <VStack gap={0} xstyle={army !== null && armyGround.ground(army)}>
+    <VStack
+      gap={0}
+      xstyle={[!isCompactTouch && styles.scroller, army !== null && armyGround.ground(army)]}
+    >
       <HStack
         align="center"
         gap={3}
@@ -135,6 +138,7 @@ export function ModalSheet({
       aria-label={head ? title : undefined}
       aria-labelledby={head ? undefined : titleId}
       isOpen={isOpen}
+      maxHeight={`calc(100dvh - ${spacingVars["--spacing-8"]})`}
       onOpenChange={onOpenChange}
       padding={0}
       purpose={purpose}
@@ -174,6 +178,12 @@ export function MenuRow({
 }
 
 const styles = stylex.create({
+  // Astryx cuts off a dialog's content where it is taller than the dialog; a bottom sheet scrolls its own.
+  scroller: {
+    minBlockSize: 0,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+  },
   // The head holds still while a long body scrolls under it, so a sheet's
   // tabs and close key stay in reach.
   head: {

@@ -140,7 +140,7 @@ export function TierPicker(props: TierPickerProps) {
   }
 
   return (
-    <VStack gap={0}>
+    <VStack gap={0} xstyle={!isPicking && styles.beside}>
       <CoBrief
         coId={shownCoId}
         factionCode={factionCode}
@@ -197,6 +197,10 @@ export function TierPicker(props: TierPickerProps) {
 const outline = `inset 0 0 0 2px ${awbrnVars.textOnInkStrong}`;
 
 const styles = stylex.create({
+  beside: {
+    display: { default: "flex", [pageLayout.wideSheetMedia]: "grid" },
+    gridTemplateColumns: "300px minmax(0, 1fr)",
+  },
   faces: {
     display: { default: "block", [pageLayout.phoneMedia]: "grid" },
     // One run on a phone, where a chip (or the ban key) says where a tier starts.
