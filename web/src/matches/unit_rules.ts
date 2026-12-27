@@ -46,10 +46,10 @@ export const unitCatalog: readonly UnitEntry[] = [
   { kind: "carrier", name: "Carrier", cost: 30000, group: "sea" },
 ];
 
-export const unitGroups: readonly { group: UnitGroup; name: string; facility: string }[] = [
-  { group: "ground", name: "Ground", facility: "Base" },
-  { group: "air", name: "Air", facility: "Airport" },
-  { group: "sea", name: "Sea", facility: "Port" },
+export const unitGroups: readonly { group: UnitGroup; name: string }[] = [
+  { group: "ground", name: "Ground" },
+  { group: "air", name: "Air" },
+  { group: "sea", name: "Sea" },
 ];
 
 const catalogOrder = new Map(unitCatalog.map((entry, index) => [entry.kind, index]));

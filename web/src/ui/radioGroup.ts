@@ -7,15 +7,6 @@ import type { KeyboardEvent } from "react";
  * `tabIndex={0}` and the rest `-1`, so the group is one tab stop.
  */
 export function onRadioGroupKeyDown(event: KeyboardEvent<HTMLElement>): void {
-  chooseByArrow(event, "radio");
-}
-
-/** The same keys for a row of `role="tab"` buttons: a tab is shown as it takes focus. */
-export function onTabListKeyDown(event: KeyboardEvent<HTMLElement>): void {
-  chooseByArrow(event, "tab");
-}
-
-function chooseByArrow(event: KeyboardEvent<HTMLElement>, role: "radio" | "tab"): void {
   const step =
     event.key === "ArrowRight" || event.key === "ArrowDown"
       ? 1
@@ -23,7 +14,7 @@ function chooseByArrow(event: KeyboardEvent<HTMLElement>, role: "radio" | "tab")
         ? -1
         : 0;
   if (step === 0) return;
-  const choices = [...event.currentTarget.querySelectorAll<HTMLElement>(`[role="${role}"]`)];
+  const choices = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
   const at = choices.findIndex((choice) => choice === document.activeElement);
   if (at === -1) return;
   event.preventDefault();

@@ -30,9 +30,9 @@ import {
 import { invitePath, lobbyStatus } from "#/matches/lobby_status.ts";
 import { ordinal } from "#/matches/match_history.ts";
 import { banDraft, seatBans, seatsAlike, type BanDraft } from "#/matches/co_bans.ts";
-import { BanEditor, BanLines } from "#/matches/components/SeatBans.tsx";
+import { Restrictions } from "#/matches/components/Restrictions.tsx";
+import { BanEditor } from "#/matches/components/SeatBans.tsx";
 import { TeamKey, TeamShape, TeamTag } from "#/matches/components/Teams.tsx";
-import { CoRow, RuleWell, UnitRow } from "#/matches/components/UnitRules.tsx";
 import { labTiles } from "#/matches/unit_rules.ts";
 import { mutateMatchFn } from "#/matches/matches.functions.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
@@ -232,8 +232,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   // once the lists differ: an ordinary 1v1 lobby stays as it was.
   const canEditBans =
     isHost && lockedBanSlots.size < match.maxPlayers && (match.maxPlayers > 2 || !areBansAlike);
-  // The picker marks the bans; a viewer with no seat has no picker.
-  const hasCoRow = areBansAlike && (canEditBans || (seat === null && bannedCoIds.size > 0));
+
   // The lists as the editor opened, so a close saves only what this editor
   // changed, never an older copy of a seat edited elsewhere meanwhile.
   const [banEdit, setBanEdit] = useState<{ opened: BanDraft; draft: BanDraft } | null>(null);
@@ -341,7 +340,6 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const faction = seat ? getFactionById(seat.factionId) : null;
   const unitBans = match.settings.unitBans ?? [];
   const labUnits = match.settings.labUnits ?? [];
-  const hasUnitRules = unitBans.length > 0 || labUnits.length > 0;
   // With Lab units set, the picture marks where the Labs stand.
   const markedLabs = labUnits.length > 0 && mapData ? labTiles(mapData.terrain) : undefined;
   // Units are drawn in the reader's army.
@@ -461,6 +459,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     <Button
       isDisabled={isLocked}
       isLoading={pendingAction === "bans"}
+      aria-label="Edit commanders"
       label="Edit"
       onClick={() => {
         const opened = banDraft(match.settings, match.maxPlayers);
@@ -470,29 +469,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
       xstyle={styles.bansEdit}
     />
   );
-  const bansHead = (
-    <HStack xstyle={styles.bansHead}>
-      <Text color="inherit" type="inherit" xstyle={styles.bansLabel}>
-        Banned
-      </Text>
-      {canEditBans ? banEditKey : null}
-    </HStack>
-  );
-  const seatLines = (
-    <BanLines
-      factionCodes={slots.map(factionCodeFor)}
-      lists={match.settings}
-      teams={teams}
-      tierList={tierList}
-      viewerSlots={ownedSlots}
-      viewerTeam={viewerTeam}
-    />
-  );
-
   // Two armies are the stage itself; a list is for a crowded table, or one player in both seats.
   const isSeatList = match.maxPlayers > 2 || match.settings.hotseatEnabled;
-  const hasBanLines = hasUnitRules || hasCoRow || !areBansAlike;
-  const hasSeatsSheet = isSeatList || hasBanLines || shareUrl !== null;
   // The open seat stands on the stage, so its status is only heard there.
   const isStatusShown = isSeatList || openSlots.length === 0;
   const status =
@@ -668,138 +646,108 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           <VStack xstyle={setupStyles.side}>
             {/* On a phone the seats come before the pick: who is here, the link
               that brings a friend, and the bans and sides a pick answers to. */}
-            {hasSeatsSheet ? (
-              <VStack xstyle={styles.seats}>
-                <Sheet aria-label="Seats">
-                  {isSeatList ? (
-                    <>
-                      <SheetHead>
-                        <HStack xstyle={styles.seatsTitle}>
-                          <Heading accessibilityLevel={2} level={3}>
-                            Seats
-                          </Heading>
-                          {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
-                        </HStack>
-                        <Text
-                          color="inherit"
-                          type="inherit"
-                          xstyle={[figureStyles.figure, styles.seatCount]}
-                        >
-                          {match.participants.length} / {match.maxPlayers}
-                        </Text>
-                      </SheetHead>
-                      <SheetRows>
-                        {slots.map((slotIndex) => {
-                          const participant = participantsBySlot.get(slotIndex) ?? null;
-                          const isMine = ownedSlots.includes(slotIndex);
-                          return (
-                            <SheetRow key={slotIndex}>
-                              <SeatLine
-                                canClaim={canClaim && !isLocked}
-                                factionCode={factionCodeFor(slotIndex)}
-                                isActive={isMine && ownedSlots.length > 1 && seatSlot === slotIndex}
-                                isMine={isMine}
-                                onChoose={
-                                  isMine && ownedSlots.length > 1
-                                    ? () => setActiveSlot(slotIndex)
-                                    : undefined
-                                }
-                                onClaim={() => claim(slotIndex)}
-                                onFactionChange={isMine ? pickFaction(slotIndex) : undefined}
-                                participant={
-                                  participant && seat?.slotIndex === slotIndex
-                                    ? { ...participant, coId: shownCoId }
-                                    : participant
-                                }
-                                slotIndex={slotIndex}
-                                team={
-                                  !isTeamMatch ? null : isHost ? (
-                                    <TeamKey
-                                      factionCodes={slots.map(factionCodeFor)}
-                                      isDisabled={isLocked}
-                                      onChange={(team) =>
-                                        void submitAction(
-                                          { action: "setTeam", slotIndex, team },
-                                          "team",
-                                        )
-                                      }
-                                      slotIndex={slotIndex}
-                                      teams={teams}
-                                      viewerTeam={viewerTeam}
-                                    />
-                                  ) : (
-                                    <TeamTag
-                                      isMine={teams[slotIndex] === viewerTeam}
-                                      team={teams[slotIndex]!}
-                                    />
-                                  )
-                                }
-                              />
-                            </SheetRow>
-                          );
-                        })}
-                      </SheetRows>
-                    </>
-                  ) : null}
-                  {hasBanLines ? (
-                    <VStack xstyle={styles.bans}>
-                      {!areBansAlike ? (
-                        <VStack aria-label="Banned" role="group" xstyle={styles.bansGroup}>
-                          {bansHead}
-                          {seatLines}
-                          {unitBans.length > 0 ? (
-                            <RuleWell>
-                              <UnitRow
-                                factionCode={unitFactionCode}
-                                kinds={unitBans}
-                                label="Units"
-                              />
-                            </RuleWell>
-                          ) : null}
-                        </VStack>
-                      ) : hasCoRow || unitBans.length > 0 ? (
-                        <RuleWell label="Banned">
-                          {hasCoRow ? (
-                            <CoRow
-                              coIds={[...bannedCoIds]}
-                              edit={canEditBans ? banEditKey : undefined}
-                            />
-                          ) : null}
-                          {unitBans.length > 0 ? (
-                            <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
-                          ) : null}
-                        </RuleWell>
-                      ) : null}
-                      {labUnits.length > 0 ? (
-                        <RuleWell label="Lab units">
-                          <UnitRow
-                            factionCode={unitFactionCode}
-                            isLab
-                            kinds={labUnits}
-                            noteWhenClosed
-                          />
-                        </RuleWell>
-                      ) : null}
-                    </VStack>
-                  ) : null}
-                  {shareUrl ? (
-                    <SheetFoot>
-                      <HStack as="span" xstyle={styles.share}>
-                        <Icon icon={IconLink} size="sm" xstyle={styles.shareIcon} />
-                        <Text
-                          color="inherit"
-                          type="inherit"
-                          xstyle={[figureStyles.figure, styles.shareUrl]}
-                        >
-                          {shareUrl}
-                        </Text>
+            <VStack xstyle={styles.seats}>
+              <Sheet aria-label="Seats">
+                {isSeatList ? (
+                  <>
+                    <SheetHead>
+                      <HStack xstyle={styles.seatsTitle}>
+                        <Heading accessibilityLevel={2} level={3}>
+                          Seats
+                        </Heading>
+                        {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
                       </HStack>
-                      <CopyLinkKey url={shareUrl} />
-                    </SheetFoot>
-                  ) : null}
-                </Sheet>
-              </VStack>
-            ) : null}
+                      <Text
+                        color="inherit"
+                        type="inherit"
+                        xstyle={[figureStyles.figure, styles.seatCount]}
+                      >
+                        {match.participants.length} / {match.maxPlayers}
+                      </Text>
+                    </SheetHead>
+                    <SheetRows>
+                      {slots.map((slotIndex) => {
+                        const participant = participantsBySlot.get(slotIndex) ?? null;
+                        const isMine = ownedSlots.includes(slotIndex);
+                        return (
+                          <SheetRow key={slotIndex}>
+                            <SeatLine
+                              canClaim={canClaim && !isLocked}
+                              factionCode={factionCodeFor(slotIndex)}
+                              isActive={isMine && ownedSlots.length > 1 && seatSlot === slotIndex}
+                              isMine={isMine}
+                              onChoose={
+                                isMine && ownedSlots.length > 1
+                                  ? () => setActiveSlot(slotIndex)
+                                  : undefined
+                              }
+                              onClaim={() => claim(slotIndex)}
+                              onFactionChange={isMine ? pickFaction(slotIndex) : undefined}
+                              participant={
+                                participant && seat?.slotIndex === slotIndex
+                                  ? { ...participant, coId: shownCoId }
+                                  : participant
+                              }
+                              slotIndex={slotIndex}
+                              team={
+                                !isTeamMatch ? null : isHost ? (
+                                  <TeamKey
+                                    factionCodes={slots.map(factionCodeFor)}
+                                    isDisabled={isLocked}
+                                    onChange={(team) =>
+                                      void submitAction(
+                                        { action: "setTeam", slotIndex, team },
+                                        "team",
+                                      )
+                                    }
+                                    slotIndex={slotIndex}
+                                    teams={teams}
+                                    viewerTeam={viewerTeam}
+                                  />
+                                ) : (
+                                  <TeamTag
+                                    isMine={teams[slotIndex] === viewerTeam}
+                                    team={teams[slotIndex]!}
+                                  />
+                                )
+                              }
+                            />
+                          </SheetRow>
+                        );
+                      })}
+                    </SheetRows>
+                  </>
+                ) : null}
+                <VStack xstyle={styles.bans}>
+                  <Restrictions
+                    commanderKey={canEditBans ? banEditKey : null}
+                    factionCodes={slots.map(factionCodeFor)}
+                    lists={match.settings}
+                    teams={teams}
+                    tierList={tierList}
+                    unitFactionCode={unitFactionCode}
+                    units={{ labUnits, unitBans }}
+                    viewerSlots={ownedSlots}
+                    viewerTeam={viewerTeam}
+                  />
+                </VStack>
+                {shareUrl ? (
+                  <SheetFoot>
+                    <HStack as="span" xstyle={styles.share}>
+                      <Icon icon={IconLink} size="sm" xstyle={styles.shareIcon} />
+                      <Text
+                        color="inherit"
+                        type="inherit"
+                        xstyle={[figureStyles.figure, styles.shareUrl]}
+                      >
+                        {shareUrl}
+                      </Text>
+                    </HStack>
+                    <CopyLinkKey url={shareUrl} />
+                  </SheetFoot>
+                ) : null}
+              </Sheet>
+            </VStack>
 
             {seat ? <VStack xstyle={setupStyles.after}>{battlefield}</VStack> : null}
           </VStack>
@@ -824,9 +772,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
               </Sheet>
             </VStack>
           ) : (
-            <VStack xstyle={[setupStyles.after, !hasSeatsSheet && styles.alone]}>
-              {battlefield}
-            </VStack>
+            <VStack xstyle={setupStyles.after}>{battlefield}</VStack>
           )}
         </VStack>
 
@@ -852,7 +798,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             setBanEdit(null);
             void saveSeatBans(banEdit.opened, banEdit.draft);
           }}
-          title="Banned"
+          title="Commanders"
           width={760}
         >
           {banEdit ? (
@@ -1048,10 +994,6 @@ function CopyLinkKey({ url }: { url: string }) {
 
 const styles = stylex.create({
   // With no seats beside it, the map has the whole row.
-  alone: {
-    gridColumn: "1 / -1",
-    gridRow: "1",
-  },
   // One column for every seat: a plain crest sits where a crest key draws its
   // own, inside the key's border and padding.
   crest: {
@@ -1112,19 +1054,6 @@ const styles = stylex.create({
     borderBlockStartColor: awbrnVars.rule,
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  bansGroup: {
-    display: "grid",
-    gap: "10px",
-  },
-  bansHead: {
-    alignItems: "center",
-    justifyContent: "space-between",
-    minBlockSize: "32px",
-  },
-  bansLabel: {
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
   },
   bansEdit: {
     minBlockSize: {

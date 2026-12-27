@@ -9,7 +9,7 @@ import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { getCoById } from "#/co_roster.ts";
@@ -37,17 +37,11 @@ import {
 } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry, MapCatalogFilter } from "#/maps/schemas.ts";
 import { aiSeatName } from "#/matches/ai_profiles.ts";
-import { banDraft, seatBans, seatListsFor, seatsAlike, type BanDraft } from "#/matches/co_bans.ts";
+import { banDraft, seatListsFor, type BanDraft } from "#/matches/co_bans.ts";
 import { ClockSettings, validateClock } from "#/matches/components/ClockSettings.tsx";
-import { BanEditor, BanLines } from "#/matches/components/SeatBans.tsx";
-import {
-  RuleTabs,
-  CoRow,
-  RuleWell,
-  UnitEditor,
-  UnitRow,
-  ruleTabId,
-} from "#/matches/components/UnitRules.tsx";
+import { Restrictions } from "#/matches/components/Restrictions.tsx";
+import { BanEditor } from "#/matches/components/SeatBans.tsx";
+import { UnitEditor } from "#/matches/components/UnitRules.tsx";
 import { TeamShape } from "#/matches/components/Teams.tsx";
 import { NO_AI_SEATS, SeatRoster } from "#/matches/components/SeatRoster.tsx";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
@@ -102,11 +96,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   // The map the player chose. Until they choose, the form stands on a default.
   const [pickedMap, setPickedMap] = useState<MapCatalogEntry | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const [isBansOpen, setIsBansOpen] = useState(false);
-  // Which tab the Restrictions dialog shows, and the Units tab's brush on opening.
-  const [rulesTab, setRulesTab] = useState<"cos" | "units">("cos");
-  const rulesPanelId = useId();
-  const [unitBrush, setUnitBrush] = useState<"banned" | "lab">("banned");
+  const [restricting, setRestricting] = useState<"commanders" | "units" | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const fundsRef = useRef<HTMLInputElement>(null);
 
@@ -324,17 +314,9 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const seatCount = selectedMap?.playerCount ?? 0;
   const draft = banDraft({ bannedCoIds: bans.all, seatBannedCoIds: bans.seats }, seatCount);
   const lists = { bannedCoIds: draft.all, seatBannedCoIds: draft.seats };
-  // What every seat is banned from, where the seats are alike.
-  const sharedBans = [...seatBans(lists, 0)];
   const shownFactionCodes = shownArmies.map((factionId) => getFactionById(factionId)?.code ?? "os");
   const tierList = coTierListFor({ fogEnabled, playerCount: selectedMap?.playerCount ?? 2 });
   const hostFactionCode = shownFactionCodes[hostSlot] ?? "os";
-  function openBans(tab: "cos" | "units", brush: "banned" | "lab" = "banned"): void {
-    setRulesTab(tab);
-    setUnitBrush(brush);
-    setIsBansOpen(true);
-  }
-
   const filterBar = (
     <MapFilterBar
       filterCount={filterCount}
@@ -575,57 +557,32 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                     />
                   </VStack>
                 ) : null}
-                {!seatsAlike(lists, seatCount) ? (
-                  <VStack aria-label="Banned" role="group" xstyle={styles.field}>
-                    <HStack xstyle={styles.bannedHead}>
-                      <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
-                        Banned
-                      </Text>
-                      <Button label="Edit" onClick={() => openBans("cos")} size="sm" />
-                    </HStack>
-                    <BanLines
-                      factionCodes={shownFactionCodes}
-                      lists={lists}
-                      teams={teams ?? []}
-                      tierList={tierList}
-                      viewerSlots={[hostSlot]}
-                      viewerTeam={teams?.[hostSlot] ?? null}
+                <Restrictions
+                  commanderKey={
+                    <Button
+                      aria-label="Edit commanders"
+                      label="Edit"
+                      onClick={() => setRestricting("commanders")}
+                      size="sm"
                     />
-                    {units.unitBans.length > 0 ? (
-                      <RuleWell>
-                        <UnitRow
-                          factionCode={hostFactionCode}
-                          kinds={units.unitBans}
-                          label="Units"
-                        />
-                      </RuleWell>
-                    ) : null}
-                  </VStack>
-                ) : sharedBans.length + units.unitBans.length > 0 ? (
-                  <RuleWell label="Banned">
-                    <CoRow
-                      coIds={sharedBans}
-                      edit={<Button label="Edit" onClick={() => openBans("cos")} size="sm" />}
+                  }
+                  factionCodes={shownFactionCodes}
+                  lists={lists}
+                  teams={teams ?? []}
+                  tierList={tierList}
+                  unitFactionCode={hostFactionCode}
+                  unitKey={
+                    <Button
+                      aria-label="Edit units"
+                      label="Edit"
+                      onClick={() => setRestricting("units")}
+                      size="sm"
                     />
-                    {units.unitBans.length > 0 ? (
-                      <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
-                    ) : null}
-                  </RuleWell>
-                ) : (
-                  <Button label="Ban commanders" onClick={() => openBans("cos")} />
-                )}
-                {units.labUnits.length > 0 ? (
-                  <RuleWell label="Lab units">
-                    <UnitRow
-                      edit={
-                        <Button label="Edit" onClick={() => openBans("units", "lab")} size="sm" />
-                      }
-                      factionCode={hostFactionCode}
-                      isLab
-                      kinds={units.labUnits}
-                    />
-                  </RuleWell>
-                ) : null}
+                  }
+                  units={units}
+                  viewerSlots={[hostSlot]}
+                  viewerTeam={teams?.[hostSlot] ?? null}
+                />
                 <VStack xstyle={styles.switches}>
                   <SwitchRow
                     icon={IconFog}
@@ -738,47 +695,47 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         </ModalSheet>
 
         <ModalSheet
-          head={<RuleTabs onChange={setRulesTab} panelId={rulesPanelId} tab={rulesTab} />}
-          isOpen={isBansOpen}
-          onOpenChange={setIsBansOpen}
-          title="Restrictions"
+          isOpen={restricting === "commanders"}
+          onOpenChange={(isOpen) => setRestricting(isOpen ? "commanders" : null)}
+          title="Commanders"
           width={760}
         >
-          <VStack
-            aria-labelledby={ruleTabId(rulesPanelId, rulesTab)}
-            gap={0}
-            id={rulesPanelId}
-            role="tabpanel"
-          >
-            {isBansOpen && rulesTab === "units" ? (
-              <UnitEditor
-                factionCode={hostFactionCode}
-                hasLab={hasLab === true}
-                initialBrush={unitBrush}
-                onChange={(next) => {
-                  setCreateError(null);
-                  setUnits(next);
-                }}
-                rules={units}
-              />
-            ) : isBansOpen ? (
-              <BanEditor
-                draft={draft}
-                factionCodes={shownFactionCodes}
-                names={shownFactionCodes.map((_, slotIndex) => {
-                  if (slotIndex === hostSlot) return session?.user.name ?? "You";
-                  const profileId = aiSeats.get(slotIndex);
-                  return profileId ? aiSeatName(profileId) : null;
-                })}
-                onChange={(next) => {
-                  setCreateError(null);
-                  setBans(next);
-                }}
-                teams={teams ?? []}
-                tierList={tierList}
-              />
-            ) : null}
-          </VStack>
+          {restricting === "commanders" ? (
+            <BanEditor
+              draft={draft}
+              factionCodes={shownFactionCodes}
+              names={shownFactionCodes.map((_, slotIndex) => {
+                if (slotIndex === hostSlot) return session?.user.name ?? "You";
+                const profileId = aiSeats.get(slotIndex);
+                return profileId ? aiSeatName(profileId) : null;
+              })}
+              onChange={(next) => {
+                setCreateError(null);
+                setBans(next);
+              }}
+              teams={teams ?? []}
+              tierList={tierList}
+            />
+          ) : null}
+        </ModalSheet>
+
+        <ModalSheet
+          isOpen={restricting === "units"}
+          onOpenChange={(isOpen) => setRestricting(isOpen ? "units" : null)}
+          title="Units"
+          width={760}
+        >
+          {restricting === "units" ? (
+            <UnitEditor
+              factionCode={hostFactionCode}
+              hasLab={hasLab === true}
+              onChange={(next) => {
+                setCreateError(null);
+                setUnits(next);
+              }}
+              rules={units}
+            />
+          ) : null}
         </ModalSheet>
       </Page>
     </VStack>
@@ -1202,10 +1159,6 @@ const styles = stylex.create({
   segmentOn: {
     backgroundColor: awbrnVars.mark,
     color: awbrnVars.onMark,
-  },
-  bannedHead: {
-    alignItems: "center",
-    justifyContent: "space-between",
   },
   dockText: {
     display: "grid",
