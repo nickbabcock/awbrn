@@ -17,7 +17,7 @@ const TURNS = 16;
  * The digest of the game, which `crates/awbrn-server/tests/recorded_game.rs`
  * pins for the native build. Change both together.
  */
-const DIGEST = "3a7cedff2e76c6c1";
+const DIGEST = "4f924463c018b02d";
 
 /** Compact JSON with sorted keys, the bytes serde_json writes for a `Value`. */
 function canonicalJson(value: unknown): string {

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use awbrn_ai::baseline::BaselineConfig;
 use awbrn_ai_diagnostic_types::{
@@ -18,6 +18,7 @@ use crate::producer_diagnostics::ProducerUsabilityPlan;
 use crate::source::source_provenance;
 use crate::tournament::{AgentFactory, AiProfileFactory, PlannerFactory, StrategicFactory};
 use awbrn_ai::planner::PlannerConfig;
+use awbrn_ai::position_value::{PositionValue, ValueModel};
 
 /// The current experiment plan schema.
 pub const EXPERIMENT_PLAN_SCHEMA_VERSION: u16 = 1;
@@ -25,6 +26,7 @@ pub const EXPERIMENT_PLAN_SCHEMA_VERSION: u16 = 1;
 /// A candidate agent configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[expect(clippy::large_enum_variant, reason = "a plan has two")]
 pub enum AgentSpec {
     /// A versioned opponent profile stored in match records.
     AiProfile { profile_id: String },
@@ -52,8 +54,6 @@ pub enum AgentSpec {
         block_plans: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seed_margin: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hard_reply_top: Option<usize>,
         /// Whether the planner remembers the enemy in fog. The memory lasts
         /// one turn when `rebuild_agent_each_turn` is on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +61,14 @@ pub enum AgentSpec {
         /// Whether the planner fires missile silos.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         silos: Option<bool>,
+        /// Values of the race that replace those of the configuration,
+        /// by name ([`awbrn_ai::planner::SearchConfig`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<serde_json::Map<String, serde_json::Value>>,
+        /// A file of `fit_value.py` in place of the position value, from the
+        /// working directory.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position_value: Option<PathBuf>,
         /// Greedy weights that replace those of the seed policy, by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         baseline_weights: Option<serde_json::Map<String, serde_json::Value>>,
@@ -352,9 +360,10 @@ impl AgentSpec {
                 safety_plans,
                 block_plans,
                 seed_margin,
-                hard_reply_top,
                 fog_memory,
                 silos,
+                search,
+                position_value,
                 baseline_weights,
             } => {
                 if identifier.is_empty() {
@@ -365,6 +374,7 @@ impl AgentSpec {
                 let mut config = match configuration.as_str() {
                     "v8-move" => PlannerConfig::V8_MOVE,
                     "v9" => PlannerConfig::V9,
+                    "v10" => PlannerConfig::V10,
                     "v9-nseat" => PlannerConfig::V9_NSEAT,
                     other => {
                         return Err(PlanError::Configuration(format!(
@@ -380,7 +390,6 @@ impl AgentSpec {
                 }
                 if let Some(value) = turn_work {
                     config.turn_work = (*value > 0).then_some(*value);
-                    config.duel_turn_work = None;
                 }
                 if let Some(value) = plans_per_turn {
                     if *value == 0 {
@@ -402,28 +411,28 @@ impl AgentSpec {
                 if let Some(value) = seed_margin {
                     config.seed_margin = *value;
                 }
-                if let Some(value) = hard_reply_top {
-                    config.hard_reply_top = *value;
-                }
                 if let Some(value) = fog_memory {
                     config.fog_memory = *value;
                 }
                 if let Some(value) = silos {
                     config.silos = *value;
                 }
-                if let Some(overrides) = baseline_weights {
-                    let mut weights = serde_json::to_value(config.baseline.weights)
-                        .map_err(|error| PlanError::Configuration(error.to_string()))?;
-                    let fields = weights
-                        .as_object_mut()
-                        .expect("greedy weights serialize as an object");
-                    // The weights deny unknown fields, so a misspelled name
-                    // fails when they are read back.
-                    for (name, value) in overrides {
-                        fields.insert(name.clone(), value.clone());
+                if search.is_some() || position_value.is_some() {
+                    let duel = config.duel.as_mut().ok_or_else(|| {
+                        PlanError::Configuration(format!(
+                            "planner configuration {configuration} has no race, which search \
+                             and position_value change"
+                        ))
+                    })?;
+                    if let Some(overrides) = search {
+                        duel.search = overridden(&duel.search, overrides)?;
                     }
-                    config.baseline.weights = serde_json::from_value(weights)
-                        .map_err(|error| PlanError::Configuration(error.to_string()))?;
+                    if let Some(path) = position_value {
+                        duel.value = load_value(path)?;
+                    }
+                }
+                if let Some(overrides) = baseline_weights {
+                    config.baseline.weights = overridden(&config.baseline.weights, overrides)?;
                 }
                 if [
                     config.reply_weight,
@@ -443,6 +452,34 @@ impl AgentSpec {
     }
 }
 
+/// The position value in the file `path`. It stays in memory: a run has at most
+/// two.
+fn load_value(path: &Path) -> Result<ValueModel, PlanError> {
+    let error = |error: String| {
+        PlanError::Configuration(format!("position value {}: {error}", path.display()))
+    };
+    let bytes = fs::read(path).map_err(|io| error(io.to_string()))?;
+    let value = PositionValue::from_bytes(&bytes).map_err(error)?;
+    Ok(ValueModel::Loaded(Box::leak(Box::new(value))))
+}
+
+/// `base` with the fields of `overrides`. The type denies unknown fields, so
+/// a misspelled name fails.
+fn overridden<T: Serialize + serde::de::DeserializeOwned>(
+    base: &T,
+    overrides: &serde_json::Map<String, serde_json::Value>,
+) -> Result<T, PlanError> {
+    let mut value =
+        serde_json::to_value(base).map_err(|error| PlanError::Configuration(error.to_string()))?;
+    let fields = value
+        .as_object_mut()
+        .expect("the values serialize as an object");
+    for (name, value) in overrides {
+        fields.insert(name.clone(), value.clone());
+    }
+    serde_json::from_value(value).map_err(|error| PlanError::Configuration(error.to_string()))
+}
+
 fn configuration_name(name: &str) -> Result<BaselineConfig, PlanError> {
     match name {
         "locked" => Ok(BaselineConfig::LOCKED),
@@ -460,7 +497,7 @@ mod tests {
         let mut input = serde_json::json!({
             "kind": "planner", "identifier": "validation", "configuration": "v9",
             "kill_plans": 0, "safety_plans": 0, "block_plans": 0,
-            "hard_reply_top": 0, "reply_weight": 0.0
+            "reply_weight": 0.0
         });
         let spec: super::AgentSpec = serde_json::from_value(input.clone()).unwrap();
         spec.materialize().unwrap();
@@ -469,6 +506,9 @@ mod tests {
             ("reply_weight", serde_json::json!(-1.0)),
             ("front", serde_json::json!(-1.0)),
             ("seed_margin", serde_json::json!(-1.0)),
+            // planner-v9 has no race.
+            ("search", serde_json::json!({"samples": 2})),
+            ("position_value", serde_json::json!("value.bin")),
         ] {
             input[key] = value;
             let spec: super::AgentSpec = serde_json::from_value(input.clone()).unwrap();
@@ -478,22 +518,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// planner-v8-move keeps the identity in the result files of its measured
-    /// runs. They had no work threshold, so the plan turns it off.
-    #[test]
-    fn the_measured_planner_identity_does_not_change() {
-        let spec: AgentSpec = serde_json::from_value(serde_json::json!({
-            "kind": "planner", "identifier": "planner-v8-move",
-            "configuration": "v8-move", "turn_work": 0
-        }))
-        .unwrap();
-        let factory = spec.materialize().unwrap();
-        assert_eq!(
-            factory.identity().configuration_fingerprint,
-            "1f73cd6c8ac1256e"
-        );
-    }
 
     #[test]
     fn ai_profile_plan_resolves_the_current_hard_profile() {

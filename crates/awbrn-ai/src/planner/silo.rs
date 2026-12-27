@@ -275,7 +275,9 @@ mod tests {
             state.turn.active_player = state.player(seat).id().clone();
             state.turn.position = seat.get();
             let mut evaluator = Evaluator::new(PlannerConfig::V9.eval_weights);
-            let mut planner = probe_planner(&PlannerConfig::V9, &mut evaluator, None, ours);
+            let mut replay =
+                crate::replay_score::ReplayReader::new(PlannerConfig::V9.replay_score, false);
+            let mut planner = probe_planner(&PlannerConfig::V9, &mut evaluator, &mut replay, ours);
             let (opening, _) = planner.rollout_opening(&mut Session::new(state.clone()), seat);
             assert!(
                 opening
@@ -293,8 +295,7 @@ mod tests {
     fn the_planner_fires_the_silo() {
         let (state, _) = silo_board(Pos::new(3, 2));
         let config = PlannerConfig {
-            rollout: None,
-            hard_reply_top: 0,
+            rollout: crate::planner::RolloutConfig::REPLY,
             ..PlannerConfig::V9
         };
         let mut agent = PlannerAgent::with_config(1, config);

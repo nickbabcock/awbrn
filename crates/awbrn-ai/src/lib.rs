@@ -35,12 +35,14 @@ pub mod build_features {
     pub use crate::build_policy::{BuildContext, KIND_FEATURES, decision_feature_names};
 }
 pub mod diagnostic;
+mod distances;
 pub mod eval;
 mod fingerprint;
 pub mod fog;
 pub mod harness;
 pub mod map;
 pub mod planner;
+pub mod position_value;
 pub(crate) mod power;
 pub mod producer;
 pub mod profile;

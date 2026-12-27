@@ -20,7 +20,8 @@ use awvm::semantic::{
 };
 use awvm::session::Session;
 
-use crate::eval::{EvalWeights, Evaluator};
+use crate::distances::Distances;
+use crate::eval::{EvalTerms, EvalWeights, Evaluator};
 use crate::map::ContestMap;
 use crate::threat::ThreatMap;
 
@@ -131,15 +132,15 @@ impl ReplayScore {
 
 /// The features of one seat.
 #[derive(Clone, Copy, Debug, Default)]
-struct SeatFeatures {
-    material: f64,
-    income: f64,
-    bank: f64,
-    unit_count: f64,
-    capture_progress: f64,
+pub(crate) struct SeatFeatures {
+    pub(crate) material: f64,
+    pub(crate) income: f64,
+    pub(crate) bank: f64,
+    pub(crate) unit_count: f64,
+    pub(crate) capture_progress: f64,
     front_position: f64,
-    immediate_threat: f64,
-    deferred_threat: f64,
+    pub(crate) immediate_threat: f64,
+    pub(crate) deferred_threat: f64,
 }
 
 impl SeatFeatures {
@@ -155,6 +156,16 @@ impl SeatFeatures {
     }
 }
 
+/// The parts of one value, for `seat` and `rival` in this order.
+pub(crate) struct Reading<'a> {
+    pub(crate) sides: [SeatFeatures; 2],
+    /// The stock terms of `seat`.
+    pub(crate) terms: EvalTerms,
+    pub(crate) value: f64,
+    pub(crate) distances: &'a Distances,
+    pub(crate) threats: [&'a ThreatMap; 2],
+}
+
 /// Reads [`ReplayScore`] values and keeps its maps between reads.
 ///
 /// A threat map reuses its work for units that did not change, so a search
@@ -167,24 +178,21 @@ pub struct ReplayReader {
     stock: Evaluator,
     /// Whether the threat maps read the day-to-day commander effects.
     commander_effects: bool,
+    distances: Distances,
 }
 
 impl ReplayReader {
-    pub fn new(score: ReplayScore) -> Self {
+    /// A reader of `score`. With `commander_effects`, its threat maps read the
+    /// day-to-day commander effects ([`ThreatMap::set_commander_effects`]).
+    pub fn new(score: ReplayScore, commander_effects: bool) -> Self {
         Self {
             score,
             threat: Vec::new(),
             contest: Vec::new(),
             stock: Evaluator::new(score.stock_weights()),
-            commander_effects: false,
+            commander_effects,
+            distances: Distances::default(),
         }
-    }
-
-    /// The same reader, with threat maps that read the day-to-day commander
-    /// effects when `on` is true ([`ThreatMap::set_commander_effects`]).
-    pub(crate) fn with_commander_effects(mut self, on: bool) -> Self {
-        self.commander_effects = on;
-        self
     }
 
     /// What an active duel without fog is worth to `seat`, in funds.
@@ -205,6 +213,28 @@ impl ReplayReader {
         let other = self.seat(session, rival);
         let power = power_features(state, seat, false);
         self.combine(session, seat, own, other, power)
+    }
+
+    /// What [`ReplayReader::value_in`] reads for `seat` against `rival`, and its
+    /// value. The score must read the threats.
+    pub(crate) fn read(
+        &mut self,
+        session: &Session,
+        seat: PlayerIdx,
+        rival: PlayerIdx,
+    ) -> Reading<'_> {
+        let sides = [self.seat(session, seat), self.seat(session, rival)];
+        let power = power_features(session.state(), seat, false);
+        let value = self.combine(session, seat, sides[0], sides[1], power);
+        debug_assert!(self.score.reads_threat());
+        self.distances.build(&session.state().board);
+        Reading {
+            sides,
+            terms: self.stock.breakdown_in(session, seat).terms,
+            value,
+            distances: &self.distances,
+            threats: [seat, rival].map(|seat| &self.threat[seat.get()]),
+        }
     }
 
     /// [`ReplayReader::value_in`] with our live side summed against the live
@@ -444,7 +474,7 @@ mod tests {
         let intercept = model["intercept"].as_f64().unwrap();
         let mut state = crate::board::arena(false, 3);
         let seat = state.players.seats().next().unwrap().0;
-        let mut reader = ReplayReader::new(ReplayScore::CUP_3_4);
+        let mut reader = ReplayReader::new(ReplayScore::CUP_3_4, false);
         state.player_mut(seat).funds = 5_000;
         let before = reader.value_in(&Session::new(state.clone()), seat);
         state.player_mut(seat).funds = 20_000;

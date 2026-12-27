@@ -73,3 +73,27 @@ to +1.
   +0.037 ± 0.059, win differential +0.094 ± 0.133 (48 pairs on two held-out
   maps). A gain is not proven, and the code was not kept.
 - The sum of the rival strengths: placement −0.171 ± 0.182 (12 pairs).
+
+For `planner-v10` with two seats (December 2026), Andy mirror, no fog unless
+told, 84 to 153 pairs with new seeds for each run. A time is the turn time over
+that of `planner-v10` without the change:
+
+- 24 sampled turns, 24 lines and 8 finalists: +0.033 ± 0.112 at 1.35. Noise of
+  0.6: +0.007 ± 0.109.
+- The human score beside the position value: +0.039 ± 0.104.
+- Linear weights over the move features from self-play: +0.020 ± 0.111.
+- A work threshold of 4,000: −0.108 ± 0.080 at 0.89.
+- In fog, half the lines of a plan without fog, not a third: +0.058 ± 0.131 at
+  1.19.
+
+Against an earlier `planner-v10` without the sampled turns:
+
+- A new plan after each small luck roll: 0.000 ± 0.108 at 1.31.
+- A build model improved by self-play, with the linear weights:
+  +0.036 ± 0.119, and −0.375 ± 0.211 with five and six seats.
+- The last 100 trees of the move model fitted to orders of the planner:
+  −0.021 ± 0.116.
+
+Lines that change one build of the seed plan scored −0.44 (9 pairs, stopped
+early), although greedy rollouts of 5 and 14 turns valued them above the seed
+plan. So such rollouts do not measure builds.

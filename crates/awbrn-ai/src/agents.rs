@@ -15,6 +15,7 @@ pub mod strategic;
 
 pub mod greedy;
 
+pub(crate) use greedy::Noise;
 pub(crate) use greedy::strike;
 pub use greedy::{
     GreedyAgent, GreedyAttackBreakdown, GreedyScoreBreakdown, ScoredOrder, ScoredOrders, Weights,

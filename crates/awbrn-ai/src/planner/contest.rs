@@ -9,9 +9,9 @@
 //!   tank, and it prices a lab like any property that pays nothing, so a
 //!   block of the property or a kill of the capturer loses to a turn that
 //!   wins a few thousand funds elsewhere.
-//! - The reply check scores the position at the start of our next turn with
-//!   the position score, which sees a capture in progress as a small share,
-//!   even when the capture completes on the next enemy turn and no unit of
+//! - The check of the lines scores the position at the start of our next turn
+//!   with the position score, which sees a capture in progress as a small
+//!   share, even when the capture completes on the next enemy turn and no unit of
 //!   ours can stop it.
 //! - A block with a unit that enemy fire can destroy does not hold, but the
 //!   estimate sees the blocked tile as safe.

@@ -737,6 +737,8 @@ pub struct GreedyAgent {
     /// the enemy it cannot see. It is read only for that seat, so a policy
     /// that also plays the simulated enemy reply does not use it there.
     fog: Option<Arc<FogEstimate>>,
+    /// The noise of a sampled turn.
+    noise: Option<Noise>,
     /// The powers that a plan holds for one seat. `None` holds nothing.
     power_hold: Option<crate::power::PowerHold>,
     /// Keep query buffers and terrain tables across observed decisions.
@@ -823,7 +825,13 @@ impl LegalVisitor for SiteCollector<'_> {
 ///
 /// The features come from [`BuildContext::site`], the same function that
 /// reads the human replays for the fit.
-fn choose_builds(session: &Session, seat: PlayerIdx, weights: &Weights, out: &mut Vec<BuildSite>) {
+fn choose_builds(
+    session: &Session,
+    seat: PlayerIdx,
+    weights: &Weights,
+    noise: Option<Noise>,
+    out: &mut Vec<BuildSite>,
+) {
     out.clear();
     if !weights.build_model {
         return;
@@ -854,6 +862,13 @@ fn choose_builds(session: &Session, seat: PlayerIdx, weights: &Weights, out: &mu
                 .into_iter()
                 .filter(|kind| site.legal & (1 << kind.index()) != 0),
         );
+        let bias = noise.map_or(bias, |noise| {
+            let mut bias = bias.unwrap_or_default();
+            for kind in UnitKind::ALL {
+                bias[kind.index()] += noise.of_build(site.cell, kind);
+            }
+            Some(bias)
+        });
         site.choice = model.choose(&context.site(position), &legal, bias.as_ref());
     }
 }
@@ -1049,6 +1064,40 @@ impl DecisionMemo {
     }
 }
 
+/// Noise in the utilities of the tree models and of the build model, which
+/// makes other turns of the same policy.
+///
+/// The noise of an order, of a unit and of a build is the same in each
+/// decision of a turn. It uses only exact operations, so native and Wasm
+/// builds give the same value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Noise {
+    pub seed: u64,
+    /// The standard deviation.
+    pub strength: f64,
+}
+
+impl Noise {
+    /// A value near the normal distribution: the sum of four uniform values.
+    fn draw(self, key: u64) -> f64 {
+        let bits = Rng::mix(self.seed ^ Rng::mix(key));
+        let sum: u64 = (0..4).map(|part| bits >> (16 * part) & 0xffff).sum();
+        self.strength * (sum as f64 / 65_536.0 - 2.0) * 1.732
+    }
+
+    fn of_order(self, order: Order) -> f64 {
+        self.draw(order_candidate_id(order))
+    }
+
+    fn of_unit(self, unit: awvm::semantic::UnitId) -> f64 {
+        self.draw(u64::from(unit.get()) | 1 << 63)
+    }
+
+    fn of_build(self, cell: CellIdx, kind: UnitKind) -> f64 {
+        self.draw((cell.get() as u64) << 8 | kind.index() as u64 | 1 << 62)
+    }
+}
+
 /// A hash of the turn and the units of `state`, for [`DecisionMemo`]. The
 /// positions that differ only elsewhere share it, which costs a comparison.
 fn position_hash(state: &State) -> u64 {
@@ -1196,6 +1245,7 @@ impl GreedyAgent {
             contest: ContestMap::new(),
             vision: VisionMap::new(),
             threat: ThreatMap::new(),
+            noise: None,
             fog: None,
             power_hold: None,
             session: None,
@@ -1220,6 +1270,14 @@ impl GreedyAgent {
     /// Reset tie selection and keep the derived fields.
     pub(crate) fn restart(&mut self, seed: u64) {
         self.rng = Rng::from_seed(seed);
+    }
+
+    /// Play with `noise` from now on, or without it.
+    pub(crate) fn set_noise(&mut self, noise: Option<Noise>) {
+        if self.noise != noise {
+            self.noise = noise;
+            self.selection.position = None;
+        }
     }
 
     /// Read the hidden enemy that `estimate` describes in the decisions of
@@ -1389,7 +1447,7 @@ impl GreedyAgent {
                 let Some(seat) = state.players.seat(&state.turn.active_player) else {
                     return Vec::new();
                 };
-                choose_builds(session, seat, &weights, &mut sites);
+                choose_builds(session, seat, &weights, None, &mut sites);
                 let dimensions = state.board.dimensions();
                 sites
                     .iter()
@@ -2012,11 +2070,12 @@ impl GreedyAgent {
             }
         }
         // A decision for some units only, one that collects features or
-        // orders, and one in a session with guessed health read more than an
-        // entry keeps.
+        // orders, one in a session with guessed health, and one with noise
+        // read more than an entry keeps.
         let mut memo = memo
             .filter(|_| {
                 !RECORD
+                    && self.noise.is_none()
                     && scope.is_none()
                     && self.policy2_out.is_none()
                     && session.is_shown_all_health()
@@ -2119,6 +2178,7 @@ impl GreedyAgent {
             contest,
             vision,
             threat,
+            noise,
             fog,
             power_hold,
             selection,
@@ -2244,7 +2304,7 @@ impl GreedyAgent {
         };
         target_reductions.borrow_mut().clear();
         if scope.is_none_or(|scope| scope.unitless) {
-            choose_builds(session, seat, weights, build_sites);
+            choose_builds(session, seat, weights, *noise, build_sites);
         } else {
             build_sites.clear();
         }
@@ -2276,6 +2336,7 @@ impl GreedyAgent {
                 models,
                 context: policy2_context,
                 log: turn_log,
+                noise: *noise,
                 buffers: policy2_buffers,
                 open: None,
                 out: policy2_out.as_mut(),
@@ -2989,6 +3050,7 @@ struct Policy2Run<'a> {
     models: Option<(&'static Move2Model, &'static UnitModel)>,
     context: &'a mut Policy2Context,
     log: &'a TurnLog,
+    noise: Option<Noise>,
     buffers: &'a mut Policy2Buffers,
     /// The unit whose orders are arriving.
     open: Option<OpenUnit>,
@@ -3185,11 +3247,21 @@ impl Policy2Run<'_> {
         let mut plays = buffers.units.iter().map(|unit| unit.best > 0.0);
         buffers.rows.retain(|_| plays.next() == Some(true));
         buffers.units.retain(|unit| unit.best > 0.0);
-        let unit = unit_model.best(&buffers.rows, &mut buffers.forest)?;
+        let units = &buffers.units;
+        let noise = self.noise.map(|noise| {
+            move |row: usize| {
+                let unit = scorer.unit(units[row].index);
+                unit.map_or(0.0, |unit| noise.of_unit(unit.id))
+            }
+        });
+        let unit = unit_model.best(&buffers.rows, noise, &mut buffers.forest)?;
         self.order_features(scorer, unit);
         let buffers = self.buffers;
-        let order = move_model.best(&buffers.features, &mut buffers.forest)?;
-        let order = buffers.orders[buffers.units[unit].orders.start + order];
+        let orders = &buffers.orders[buffers.units[unit].orders.clone()];
+        let noise = self
+            .noise
+            .map(|noise| move |row: usize| noise.of_order(orders[row].order));
+        let order = orders[move_model.best(&buffers.features, noise, &mut buffers.forest)?];
         let high = highest_total(buffers.units.iter().map(|unit| unit.best));
         Some((order, high))
     }

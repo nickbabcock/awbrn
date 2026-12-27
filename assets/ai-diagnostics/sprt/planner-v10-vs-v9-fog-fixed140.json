@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "run_id": "planner-v10-vs-v9-fog-fixed140",
+  "candidate": { "kind": "planner", "identifier": "planner-v10", "configuration": "v10" },
+  "baseline": { "kind": "planner", "identifier": "planner-v9", "configuration": "v9", "turn_work": 16000 },
+  "map_manifest": "../global-league-pool/manifest.json",
+  "maps": [170819, 166637, 143354, 144739],
+  "fog": true,
+  "commanders": ["andy", "andy"],
+  "run_seed": 2514087524473,
+  "agent_seed_protocol": "seat-seeded",
+  "rebuild_agent_each_turn": true,
+  "max_pairs": 140,
+  "stop_early": false,
+  "limits": { "day_limit": 35, "node_budget": 256, "refusal_limit": 64 }
+}

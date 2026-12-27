@@ -55,6 +55,8 @@ pub(super) struct Forest {
     leaves: Vec<i32>,
     /// The start of each [`rows_key`], which tells the forests apart.
     seed: u64,
+    /// The fixed-point units of one.
+    scale: f64,
 }
 
 /// The working memory of [`Forest::best`], for any number of forests.
@@ -184,28 +186,33 @@ impl Forest {
             levels,
             leaves,
             seed,
+            scale,
         })
     }
 
-    /// The first row with the highest score. `exact` gives the exact score of a
-    /// row.
+    /// The first row with the highest score. `exact` gives the exact
+    /// score of the trees for a row, and `noise` a value that adds to it.
     pub(super) fn best<const N: usize>(
         &self,
         rows: &[[f32; N]],
         exact: impl Fn(&[f32; N]) -> f64,
+        noise: Option<impl Fn(usize) -> f64>,
         buffers: &mut ForestBuffers,
     ) -> Option<usize> {
         if rows.len() < 2 {
             return (!rows.is_empty()).then_some(0);
         }
         buffers.prepare(N);
+        if let Some(noise) = noise {
+            return self.choose(rows, exact, noise, buffers);
+        }
         let key = rows_key(self.seed, rows);
         let slot = key as usize % CHOICES;
         let (known, choice) = buffers.choices[slot];
         if known == key {
             return Some(choice);
         }
-        let choice = self.choose(rows, exact, buffers)?;
+        let choice = self.choose(rows, exact, |_| 0.0, buffers)?;
         buffers.choices[slot] = (key, choice);
         Some(choice)
     }
@@ -215,22 +222,26 @@ impl Forest {
         &self,
         rows: &[[f32; N]],
         exact: impl Fn(&[f32; N]) -> f64,
+        noise: impl Fn(usize) -> f64,
         buffers: &mut ForestBuffers,
     ) -> Option<usize> {
         self.score(rows, buffers);
+        for (row, score) in buffers.scores.iter_mut().enumerate() {
+            *score = score.saturating_add((noise(row) * self.scale).round() as i32);
+        }
         let scores = &buffers.scores;
         let high = *scores.iter().max()?;
-        // Each of two sums is off by at most half a unit for each tree, and
-        // the exact sums round by far less than one unit.
-        let close = |row: &usize| high - scores[*row] <= self.trees as i32 + 1;
+        // Each of two sums is off by at most half a unit for each tree and for
+        // the noise, and the exact sums round by far less than one unit.
+        let close = |row: &usize| high.saturating_sub(scores[*row]) <= self.trees as i32 + 2;
         let mut near = (0..rows.len()).filter(close);
         let first = near.next()?;
         let Some(second) = near.next() else {
             return Some(first);
         };
-        let mut chosen = (first, exact(&rows[first]));
+        let mut chosen = (first, exact(&rows[first]) + noise(first));
         for row in std::iter::once(second).chain(near) {
-            let score = exact(&rows[row]);
+            let score = exact(&rows[row]) + noise(row);
             if score > chosen.1 {
                 chosen = (row, score);
             }

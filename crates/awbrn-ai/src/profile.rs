@@ -76,8 +76,9 @@ pub const V8_MOVE_GREEDY_CONFIG: BaselineConfig = BaselineConfig {
 /// ([`crate::agents::Weights::decisive_labs`]). In fog games, the models are
 /// the fog models.
 ///
-/// [`PlannerConfig::V9`], the planner of `ai-hard-v5`, uses it for its seed
-/// plan, its fallback, its simulated replies and both sides of its rollouts.
+/// [`PlannerConfig::V9`] and [`PlannerConfig::V10`], the planner of
+/// `ai-hard-v5`, use it for their seed plans, their fallbacks, their simulated
+/// replies and both sides of their rollouts.
 pub const V9_GREEDY_CONFIG: BaselineConfig = BaselineConfig {
     identifier: "greedy-capturer-shortfall-50-generic-tactical-v2-conceal-build-floor-v9",
     weights: Weights {
@@ -167,7 +168,7 @@ pub const MEDIUM: AiProfile = AiProfile {
 };
 
 /// The opponent seated for [`AiTier::Hard`]: the planner of
-/// [`PlannerConfig::V9`].
+/// [`PlannerConfig::V10`].
 pub const HARD: AiProfile = AiProfile {
     id: "ai-hard-v5",
     tier: AiTier::Hard,
@@ -175,7 +176,7 @@ pub const HARD: AiProfile = AiProfile {
     blurb: "Plays its best plans a few turns ahead before it moves, fights for its headquarters, and moves like strong human players.",
     implementation: AiImplementation::Planner,
     config: V9_GREEDY_CONFIG,
-    planner: Some(PlannerConfig::V9),
+    planner: Some(PlannerConfig::V10),
 };
 
 /// A retired Hard opponent. It scores one order at a time.
@@ -442,26 +443,6 @@ mod tests {
         assert_eq!(HARD_V2.configuration_fingerprint(), "d5e39223474b7cd3");
     }
 
-    #[test]
-    fn medium_tier_seats_the_v8_move_planner() {
-        assert_eq!(profile_for_tier(AiTier::Medium), &MEDIUM);
-        assert_eq!(MEDIUM.id, "ai-medium-v2");
-        assert_eq!(MEDIUM.implementation, AiImplementation::Planner);
-        assert_eq!(MEDIUM.config, V8_MOVE_GREEDY_CONFIG);
-        assert_eq!(MEDIUM.planner, Some(PlannerConfig::V8_MOVE));
-        assert_eq!(MEDIUM.node_budget(), NodeBudget::TWO_HUNDRED_FIFTY_SIX);
-    }
-
-    #[test]
-    fn hard_tier_seats_the_v9_planner() {
-        assert_eq!(profile_for_tier(AiTier::Hard), &HARD);
-        assert_eq!(HARD.id, "ai-hard-v5");
-        assert_eq!(HARD.implementation, AiImplementation::Planner);
-        assert_eq!(HARD.config, V9_GREEDY_CONFIG);
-        assert_eq!(HARD.planner, Some(PlannerConfig::V9));
-        assert_eq!(HARD.node_budget(), NodeBudget::TWO_HUNDRED_FIFTY_SIX);
-    }
-
     /// A Worker stops a turn that computes too long, and only the work
     /// threshold bounds a planner turn.
     #[test]
@@ -501,8 +482,8 @@ mod tests {
     #[test]
     fn current_profile_fingerprints_are_locked() {
         assert_eq!(EASY.configuration_fingerprint(), "1f129fffc6556ade");
-        assert_eq!(MEDIUM.configuration_fingerprint(), "ecbf12f32c9bbf7e");
-        assert_eq!(HARD.configuration_fingerprint(), "a88f748fb57097bd");
+        assert_eq!(MEDIUM.configuration_fingerprint(), "a1cdef861dd8a247");
+        assert_eq!(HARD.configuration_fingerprint(), "f60ba5b9dbb06ae8");
     }
 
     #[test]

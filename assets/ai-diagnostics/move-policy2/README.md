@@ -1,9 +1,9 @@
 # Tree move model and next-unit model
 
 `awbrn_ai::agents::move_policy2` loads these files with `include_bytes!`, so
-they work in Wasm. `planner-v9` (`PlannerConfig::V9`) plays them in its
-greedy policy (`profile::V9_GREEDY_CONFIG`). The Hard profile (`ai-hard-v5`)
-seats `planner-v9`.
+they work in Wasm. `planner-v9` and `planner-v10` play them in their greedy
+policy (`profile::V9_GREEDY_CONFIG`). The Hard profile (`ai-hard-v5`) seats
+`planner-v10`.
 
 | File | Model | Trees | Bytes |
 | --- | --- | --- | --- |
