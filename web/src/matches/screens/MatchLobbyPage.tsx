@@ -44,7 +44,6 @@ import { projectSeatChanges } from "#/matches/seat_changes.ts";
 import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { ClosedPairing } from "#/matchmaking/screens/RankedPendingPage.tsx";
 import { Others } from "#/play/Bout.tsx";
-import { CoBrief } from "#/play/CoBrief.tsx";
 import { useOpeningCo } from "#/play/opening_co.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { SeatFace } from "#/play/Opponents.tsx";
@@ -53,7 +52,6 @@ import { TaskDock } from "#/play/TaskDock.tsx";
 import { clockTerms } from "#/play/terms.ts";
 import { TierPicker } from "#/play/TierPicker.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -64,7 +62,7 @@ import { IconCheck, IconLink } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
+import { Sheet, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { Terms } from "#/ui/Terms.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 
@@ -115,7 +113,6 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const [isCloseOpen, setIsCloseOpen] = useState(false);
   const [lastChangeAt, setLastChangeAt] = useState(() => Date.now());
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
-  const [previewCoId, setPreviewCoId] = useState<number | null>(null);
   const detailQueryOptions = matchDetailQueryOptions(matchId, joinSlug);
   // Poll for changes to other seats and the match phase. Local choices stay
   // visible until the server accepts them.
@@ -573,7 +570,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         near={
           seat
             ? {
-                coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
+                coKey: getCoById(shownCoId)?.key ?? null,
                 factionCode: faction?.code ?? null,
                 isAwaited: needsOpeningCo && openingCo === undefined,
               }
@@ -809,28 +806,21 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
 
           {seat ? (
             <VStack xstyle={setupStyles.picker}>
-              <Sheet
-                aria-label="Commander"
-                xstyle={faction ? armyGround.ground(faction.code) : undefined}
-              >
-                <SheetBody xstyle={setupStyles.pickerBody}>
-                  <CoBrief coId={previewCoId ?? shownCoId} />
-                  <TierPicker
-                    bannedCoIds={bannedCoIds}
-                    chosenCoId={shownCoId}
-                    factionCode={faction?.code ?? null}
-                    isDisabled={seat.ready || pendingAction !== null || !isLobby || isCoSaving}
-                    mode="pick"
-                    onPick={(coId) =>
-                      void submitAction(
-                        { action: "updateParticipant", slotIndex: seat.slotIndex, coId, joinSlug },
-                        "co",
-                      )
-                    }
-                    onPreview={setPreviewCoId}
-                    tierList={tierList}
-                  />
-                </SheetBody>
+              <Sheet aria-label="Commander">
+                <TierPicker
+                  bannedCoIds={bannedCoIds}
+                  chosenCoId={shownCoId}
+                  factionCode={faction?.code ?? null}
+                  isDisabled={seat.ready || pendingAction !== null || !isLobby || isCoSaving}
+                  mode="pick"
+                  onPick={(coId) =>
+                    void submitAction(
+                      { action: "updateParticipant", slotIndex: seat.slotIndex, coId, joinSlug },
+                      "co",
+                    )
+                  }
+                  tierList={tierList}
+                />
               </Sheet>
             </VStack>
           ) : (

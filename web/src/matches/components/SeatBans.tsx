@@ -206,22 +206,20 @@ export function BanEditor({
         aria-label="Banned for"
         onKeyDown={onRadioGroupKeyDown}
         role="radiogroup"
-        xstyle={scopeChipStyles.chips}
+        xstyle={[scopeChipStyles.chips, styles.chips]}
       >
         {chips}
       </HStack>
-      <VStack xstyle={styles.tiers}>
-        <TierPicker
-          bannedCoIds={banned}
-          inheritedCoIds={target === "all" ? undefined : all}
-          isDisabled={!hasTarget}
-          mode="ban"
-          onSetTierBanned={(coIds, isBanned) => onChange(setBans(draft, target, coIds, isBanned))}
-          onToggleBan={(coId) => onChange(setBans(draft, target, [coId], !banned.has(coId)))}
-          partialMarks={partialMarks}
-          tierList={tierList}
-        />
-      </VStack>
+      <TierPicker
+        bannedCoIds={banned}
+        inheritedCoIds={target === "all" ? undefined : all}
+        isDisabled={!hasTarget}
+        mode="ban"
+        onSetTierBanned={(coIds, isBanned) => onChange(setBans(draft, target, coIds, isBanned))}
+        onToggleBan={(coId) => onChange(setBans(draft, target, [coId], !banned.has(coId)))}
+        partialMarks={partialMarks}
+        tierList={tierList}
+      />
     </VStack>
   );
 }
@@ -471,6 +469,10 @@ const styles = stylex.create({
   editor: {
     display: "grid",
   },
+  // The briefing under them is what holds still here.
+  chips: {
+    position: "static",
+  },
   chipQuiet: {
     borderColor: awbrnVars.rule,
   },
@@ -497,13 +499,6 @@ const styles = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: "3px",
-  },
-  tiers: {
-    paddingBlock: "8px 20px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
   },
   badge: {
     display: "inline-grid",

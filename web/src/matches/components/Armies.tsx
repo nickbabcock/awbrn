@@ -19,6 +19,7 @@ import {
   readPowerMeter,
   type ActivatablePowerLevel,
 } from "#/replay/power_meter.ts";
+import { STAR } from "#/play/star.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { SheetArmy } from "#/ui/armyGround.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -125,8 +126,6 @@ function Star({
     </svg>
   );
 }
-
-const STAR = "M8 1l2.1 4.6 5 .6-3.7 3.4 1 5L8 12.1l-4.4 2.5 1-5L.9 6.2l5-.6z";
 
 /** The CO power in stars, those of the power first. Nothing until the engine reports it. */
 export function PowerStars({

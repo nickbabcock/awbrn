@@ -54,11 +54,6 @@ export const setupStyles = stylex.create({
       [pageLayout.phoneMedia]: "none",
     },
   },
-  pickerBody: {
-    display: "grid",
-    gap: spacingVars["--spacing-3"],
-    paddingBlockStart: spacingVars["--spacing-4"],
-  },
   dockKey: {
     flexGrow: 1,
     flexBasis: 0,

@@ -29,14 +29,12 @@ import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { Countdown } from "#/matchmaking/components/Countdown.tsx";
 import { updateRankedConfirmationFn } from "#/matchmaking/matchmaking.functions.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
-import { CoBrief } from "#/play/CoBrief.tsx";
 import { useOpeningCo } from "#/play/opening_co.ts";
 import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
 import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { playerKeys } from "#/players/players.keys.ts";
-import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -44,7 +42,7 @@ import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconCheck } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
+import { Sheet } from "#/ui/Sheet.tsx";
 import { ordinal } from "#/matches/match_history.ts";
 
 /** How often the page asks whether the other player has readied. */
@@ -112,7 +110,6 @@ export function RankedPendingPage({
 
   const [error, setError] = useState<string | null>(null);
   const [isDeclineOpen, setIsDeclineOpen] = useState(false);
-  const [previewCoId, setPreviewCoId] = useState<number | null>(null);
 
   // The briefing opens on a commander (the player's last, else Andy) rather
   // than an empty box, so Confirm is the filled key from the first look. It is
@@ -240,7 +237,7 @@ export function RankedPendingPage({
         }
         mapId={match.mapId}
         near={{
-          coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
+          coKey: getCoById(shownCoId)?.key ?? null,
           factionCode: faction?.code ?? null,
           isAwaited: needsOpeningCo && openingCo === undefined,
         }}
@@ -290,27 +287,20 @@ export function RankedPendingPage({
             </VStack>
           </VStack>
           <VStack xstyle={setupStyles.picker}>
-            <Sheet
-              aria-label="Commander"
-              xstyle={faction ? armyGround.ground(faction.code) : undefined}
-            >
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                <CoBrief coId={previewCoId ?? shownCoId} />
-                <TierPicker
-                  bannedCoIds={bannedCoIds}
-                  chosenCoId={shownCoId}
-                  factionCode={faction?.code ?? null}
-                  isDisabled={isReady || confirmation.isPending || !isOpen}
-                  mode="pick"
-                  onPick={(coId) => {
-                    if (!confirmation.isPending) {
-                      seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
-                    }
-                  }}
-                  onPreview={setPreviewCoId}
-                  tierList={tierList}
-                />
-              </SheetBody>
+            <Sheet aria-label="Commander">
+              <TierPicker
+                bannedCoIds={bannedCoIds}
+                chosenCoId={shownCoId}
+                factionCode={faction?.code ?? null}
+                isDisabled={isReady || confirmation.isPending || !isOpen}
+                mode="pick"
+                onPick={(coId) => {
+                  if (!confirmation.isPending) {
+                    seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
+                  }
+                }}
+                tierList={tierList}
+              />
             </Sheet>
           </VStack>
         </VStack>

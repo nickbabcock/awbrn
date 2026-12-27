@@ -12,7 +12,6 @@ import { factionColorVar } from "#/ui/faction_colors.ts";
 export function CoFace({
   coKey,
   factionCode,
-  isBanned = false,
   isDecorative = false,
   isOpenSeat = false,
   size = "sm",
@@ -20,7 +19,6 @@ export function CoFace({
 }: {
   coKey?: string | null;
   factionCode?: string | null;
-  isBanned?: boolean;
   isDecorative?: boolean;
   isOpenSeat?: boolean;
   size?: "sm" | "md";
@@ -41,7 +39,6 @@ export function CoFace({
         styles.size(32 * scale),
         isOpenSeat && styles.openSeat,
         factionCode && !isOpenSeat ? styles.ground(factionColorVar(factionCode, "accent")) : null,
-        isBanned && styles.banned,
         xstyle,
       )}
     >
@@ -108,16 +105,6 @@ const styles = stylex.create({
   ground: (color: string) => ({
     backgroundColor: color,
   }),
-  // Gray, with a bar through it.
-  banned: {
-    filter: "grayscale(1)",
-    "::after": {
-      content: '""',
-      position: "absolute",
-      inset: 0,
-      backgroundImage: `linear-gradient(to top right, transparent calc(50% - 2px), ${awbrnVars.textOnInkStrong} calc(50% - 2px) calc(50% + 2px), transparent calc(50% + 2px)), linear-gradient(rgba(12, 10, 18, 0.55) 0 0)`,
-    },
-  },
   unknown: (size: number) => ({
     fontSize: `${size}px`,
     fontStretch: "125%",

@@ -15,3 +15,12 @@ export const coHomeArmies: readonly { factionCode: string; cos: CoRosterEntry[] 
     factionCode,
     cos: keys.flatMap((key) => coRoster.find((co) => co.key === key) ?? []),
   }));
+
+const homeByCo = new Map(
+  coHomeArmies.flatMap(({ cos, factionCode }) => cos.map((co) => [co.key, factionCode] as const)),
+);
+
+/** The army a commander serves. */
+export function coHomeFaction(coKey: string): string | null {
+  return homeByCo.get(coKey) ?? null;
+}

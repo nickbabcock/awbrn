@@ -7,7 +7,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { coHomeArmies } from "#/co_home.ts";
 import { getCoById } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
@@ -15,7 +15,7 @@ import { useCpuMatch } from "#/home/useCpuMatch.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { aiProfileDisplays, aiSeatName, DEFAULT_AI_PROFILE_ID } from "#/matches/ai_profiles.ts";
 import type { AiProfileId } from "#/matches/schemas.ts";
-import { CoBrief } from "#/play/CoBrief.tsx";
+import { CoBrief, coBriefIds } from "#/play/CoBrief.tsx";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { useOpeningCo, FIRST_CO_ID } from "#/play/opening_co.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -142,6 +142,7 @@ function Roster({
   chosen: number;
   onPick: (coId: number) => void;
 }) {
+  const briefId = useId();
   return (
     <VStack
       gap={0}
@@ -150,7 +151,7 @@ function Roster({
         styles.ground(armyCode ? factionColorVar(armyCode, "wash") : awbrnVars.ink800),
       ]}
     >
-      <CoBrief coId={chosen} />
+      <CoBrief coId={chosen} factionCode={armyCode} id={briefId} />
       <div aria-label="Your commander" role="group" {...stylex.props(styles.faces)}>
         {coHomeArmies.flatMap(({ cos, factionCode }) =>
           cos.map((member) => {
@@ -158,6 +159,7 @@ function Roster({
             const ground = isChosen ? (armyCode ?? factionCode) : factionCode;
             return (
               <button
+                aria-describedby={coBriefIds(briefId, member.key)}
                 aria-label={member.displayName}
                 aria-pressed={isChosen}
                 key={member.key}
@@ -231,7 +233,6 @@ const styles = stylex.create({
     gridColumn: "1 / -1",
   },
   roster: {
-    padding: { default: "14px 18px 20px", [pageLayout.phoneMedia]: "14px 16px 20px" },
     color: awbrnVars.textOnInkStrong,
   },
   ground: (color: string) => ({
@@ -245,7 +246,8 @@ const styles = stylex.create({
     },
     justifyContent: "space-between",
     gap: "14px 6px",
-    marginBlockStart: "12px",
+    paddingBlock: "6px 20px",
+    paddingInline: { default: "20px", [pageLayout.phoneMedia]: "16px" },
   },
   face: {
     display: "block",

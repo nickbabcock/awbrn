@@ -17,9 +17,7 @@ import { coRoster, type CoRosterEntry } from "#/co_roster.ts";
 /** The kinds of match that have their own tier list. */
 export type CoTierList = "standard" | "fog" | "ffa";
 
-/** The bands, strongest first. A band's index is its tier number. */
-export const coTierNames = ["Dominant", "Strong", "Solid", "Situational", "Underdog"] as const;
-
+/** A band's number: 0 is the strongest. */
 export type CoTier = 0 | 1 | 2 | 3 | 4;
 
 const tierLists: Readonly<Record<CoTierList, readonly (readonly string[])[]>> = {
@@ -72,7 +70,6 @@ export function coTierOf(coKey: string, list: CoTierList): CoTier | null {
 
 export interface CoTierBand {
   tier: CoTier;
-  name: (typeof coTierNames)[number];
   cos: CoRosterEntry[];
 }
 
@@ -83,11 +80,7 @@ export interface CoTierBand {
  * on the board even before somebody rates it.
  */
 export function coTierBands(list: CoTierList): CoTierBand[] {
-  const bands: CoTierBand[] = coTierNames.map((name, tier) => ({
-    tier: tier as CoTier,
-    name,
-    cos: [],
-  }));
+  const bands: CoTierBand[] = ([0, 1, 2, 3, 4] as const).map((tier) => ({ tier, cos: [] }));
   for (const co of coRoster) {
     const tier = coTierOf(co.key, list) ?? 4;
     bands[tier]!.cos.push(co);
