@@ -7,6 +7,7 @@
 //! cannot beat it is not an agent yet. [`greedy`] scores every legal play and
 //! takes the best one, against a weighting that puts capture first.
 
+mod forest;
 pub mod move_policy;
 pub mod move_policy2;
 pub mod random;

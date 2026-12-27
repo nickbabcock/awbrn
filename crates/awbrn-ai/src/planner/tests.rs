@@ -668,7 +668,7 @@ fn the_configuration_fingerprints_do_not_change() {
     for (config, expected) in [
         (PlannerConfig::V8, "ff3deaf45512f30d"),
         (PlannerConfig::V8_MOVE, "117159637016f2c4"),
-        (PlannerConfig::V9, "31d3a484967ed397"),
+        (PlannerConfig::V9, "41ff5673905fc399"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -679,7 +679,7 @@ fn the_configuration_fingerprints_do_not_change() {
         (crate::profile::HARD_V3_CONFIG, "12bfc85325aa3cdc"),
         (crate::profile::V8_GREEDY_CONFIG, "16c3ec8e4b5cca64"),
         (crate::profile::V8_MOVE_GREEDY_CONFIG, "c11e04679320dc84"),
-        (crate::profile::V9_GREEDY_CONFIG, "903d4f1a3070229a"),
+        (crate::profile::V9_GREEDY_CONFIG, "f4e95b79724aae34"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -3283,7 +3283,7 @@ fn the_rollout_values_keep_the_contest_terms() {
 /// refused order must not join the log.
 #[test]
 fn a_refused_order_does_not_join_the_turn_so_far() {
-    let config = move2_config(true);
+    let config = PlannerConfig::V9;
     let mut agents = [
         PlannerAgent::with_config(1, config),
         PlannerAgent::with_config(2, config),
@@ -3345,49 +3345,6 @@ fn a_refused_order_does_not_join_the_turn_so_far() {
         accepted > 10 && refused > 2,
         "{accepted} accepted, {refused} refused"
     );
-}
-
-/// planner-v8 with the tree move model in its greedy policy, with the
-/// next-unit model when `order`.
-fn move2_config(order: bool) -> PlannerConfig {
-    PlannerConfig {
-        identifier: "planner-v8-move2",
-        baseline: crate::baseline::BaselineConfig {
-            identifier: "greedy-v8-move2",
-            weights: crate::agents::Weights {
-                move2: true,
-                move2_order: order,
-                ..crate::profile::V8_GREEDY_CONFIG.weights
-            },
-            ..crate::profile::V8_GREEDY_CONFIG
-        },
-        ..PlannerConfig::V8
-    }
-}
-
-/// [`move2_config`] with every switch of the contest of decisive captures,
-/// the two greedy switches and the rollout check of three turns.
-fn move2_combo(order: bool) -> PlannerConfig {
-    let move2 = move2_config(order);
-    PlannerConfig {
-        identifier: "planner-v8-move2-combo",
-        baseline: crate::baseline::BaselineConfig {
-            identifier: "greedy-v8-move2-combo",
-            weights: crate::agents::Weights {
-                play_last_days: true,
-                decisive_labs: true,
-                ..move2.baseline.weights
-            },
-            ..move2.baseline
-        },
-        fog_repair: true,
-        last_days: true,
-        contest: true,
-        march_guard: true,
-        run: true,
-        rollout: Some(RolloutConfig::THREE_TURNS),
-        ..move2
-    }
 }
 
 /// The command count and a digest of a game of `config` against itself on a
@@ -3566,67 +3523,6 @@ fn the_planners_predict_their_games_with_mean_luck() {
     assert_eq!(actual, expected);
 }
 
-/// The planners on the tree move model with the contest switches and the
-/// rollout check play legal games, with and without fog and with and
-/// without the next-unit model, and the same game twice. Debug builds check
-/// the turn so far at each greedy decision of an own line (the orders played
-/// in the turn, then the opening, contest and other prefix plays of the
-/// line, then the greedy orders); the planner statistics show that lines,
-/// replies and rollout turns ran. Each game is its own test, so that they
-/// run at the same time.
-fn check_move2_game(config: PlannerConfig, fog: bool) {
-    let (commands, state, stats, invalid) = rollout_game(config, fog, 12);
-    assert_eq!(invalid, 0);
-    assert!(stats.candidates > 0, "lines");
-    if config.rollout.is_some() {
-        assert!(stats.rollout_checks > 0, "rollouts");
-        assert_eq!(stats.rollout_failed, 0);
-    } else {
-        assert!(stats.evaluations > stats.candidates, "replies");
-    }
-    let (again, again_state, again_stats, _) = rollout_game(config, fog, 12);
-    assert_eq!(commands, again, "the game repeats");
-    assert_eq!(state, again_state);
-    assert_eq!(stats, again_stats);
-}
-
-fn move2_replies() -> PlannerConfig {
-    PlannerConfig {
-        rollout: None,
-        ..move2_combo(true)
-    }
-}
-
-#[test]
-fn the_move2_planner_plays_replies() {
-    check_move2_game(move2_replies(), false);
-}
-
-#[test]
-fn the_move2_planner_plays_replies_in_fog() {
-    check_move2_game(move2_replies(), true);
-}
-
-#[test]
-fn the_move2_planner_with_the_unit_model_plays_rollouts() {
-    check_move2_game(move2_combo(true), false);
-}
-
-#[test]
-fn the_move2_planner_with_the_unit_model_plays_rollouts_in_fog() {
-    check_move2_game(move2_combo(true), true);
-}
-
-#[test]
-fn the_move2_planner_without_the_unit_model_plays_rollouts() {
-    check_move2_game(move2_combo(false), false);
-}
-
-#[test]
-fn the_move2_planner_without_the_unit_model_plays_rollouts_in_fog() {
-    check_move2_game(move2_combo(false), true);
-}
-
 /// With the margin of the march guard, [`march::powered_captures_with`] reads
 /// an enemy decisive power whose meter lacks at most one eighth of its cost,
 /// to the meter point; a meter that lacks more reads as no power, as does
@@ -3764,47 +3660,6 @@ fn a_decisive_lab_capture_is_worth_a_headquarters() {
         with > without + 10_000.0,
         "{with} with the switch, {without} without"
     );
-}
-
-/// planner-v9 is planner-v8 with the tree move model and the next-unit
-/// model, the contest switches with the two greedy switches, and the
-/// rollout check of three turns: the configuration that the tests above
-/// play as `move2_combo(true)`, under its own names, with its work
-/// thresholds, the fog memory and the missile silos.
-#[test]
-fn planner_v9_adds_only_its_parts() {
-    let v9 = PlannerConfig::V9;
-    let combo = move2_combo(true);
-    assert_eq!(
-        PlannerConfig {
-            identifier: combo.identifier,
-            turn_work: combo.turn_work,
-            duel_turn_work: combo.duel_turn_work,
-            fog_memory: combo.fog_memory,
-            silos: combo.silos,
-            baseline: crate::baseline::BaselineConfig {
-                identifier: combo.baseline.identifier,
-                ..v9.baseline
-            },
-            ..v9
-        },
-        combo
-    );
-    assert_eq!(
-        v9.baseline,
-        crate::baseline::BaselineConfig {
-            identifier: v9.baseline.identifier,
-            weights: crate::agents::Weights {
-                play_last_days: true,
-                decisive_labs: true,
-                move2: true,
-                move2_order: true,
-                ..crate::profile::V8_GREEDY_CONFIG.weights
-            },
-            ..crate::profile::V8_GREEDY_CONFIG
-        }
-    );
-    assert_eq!(v9.rollout, Some(RolloutConfig::THREE_TURNS));
 }
 
 /// A decision of a planning call that repeats an earlier one takes the

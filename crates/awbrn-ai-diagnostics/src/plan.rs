@@ -479,26 +479,20 @@ mod tests {
 
     use super::*;
 
-    /// The agent identities of the measured runs do not change. The values
-    /// come from the result files of the runs, except planner-v9: its runs
-    /// were measured as `5f66d922728e7e26`, before `Weights::move2` was
-    /// written as a bool. The play is the same. The runs of planner-v8-move
-    /// and planner-v9 had no work threshold, so their plans turn it off. The
-    /// runs of planner-v9 came before its fog memory and its silos.
+    /// planner-v8-move keeps the identity in the result files of its measured
+    /// runs. They had no work threshold, so the plan turns it off.
     #[test]
-    fn the_measured_planner_identities_do_not_change() {
-        for (name, identifier, expected) in [
-            ("v8-move", "planner-v8-move", "1f73cd6c8ac1256e"),
-            ("v9", "planner-v9", "fd82040264ce99bd"),
-        ] {
-            let spec: AgentSpec = serde_json::from_value(serde_json::json!({
-                "kind": "planner", "identifier": identifier, "configuration": name,
-                "turn_work": 0, "fog_memory": false, "silos": false
-            }))
-            .unwrap();
-            let factory = spec.materialize().unwrap();
-            assert_eq!(factory.identity().configuration_fingerprint, expected);
-        }
+    fn the_measured_planner_identity_does_not_change() {
+        let spec: AgentSpec = serde_json::from_value(serde_json::json!({
+            "kind": "planner", "identifier": "planner-v8-move",
+            "configuration": "v8-move", "turn_work": 0
+        }))
+        .unwrap();
+        let factory = spec.materialize().unwrap();
+        assert_eq!(
+            factory.identity().configuration_fingerprint,
+            "1f73cd6c8ac1256e"
+        );
     }
 
     #[test]

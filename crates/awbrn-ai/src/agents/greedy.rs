@@ -60,7 +60,10 @@ use crate::rng::Rng;
 use crate::threat::{self, ThreatMap};
 use crate::vision::{Needs, VisionMap};
 
-use super::move_policy::{self, ForecastValues, MoveCandidate, MoveContext, MoveModel};
+use super::forest::ForestBuffers;
+use super::move_policy::{
+    self, AsinhInputs, ForecastValues, MoveCandidate, MoveContext, MoveModel,
+};
 use super::move_policy2::{
     self, LogEntry, Move2Candidate, Move2Model, Policy2Context, Policy2Features, Policy2Outputs,
     TurnLog, UnitFeatures, UnitModel,
@@ -433,29 +436,21 @@ pub struct Weights {
     /// weights when it is false.
     #[serde(skip_serializing_if = "is_false")]
     pub decisive_labs: bool,
-    /// Whether the tree move model chooses the order of each unit: trees
+    /// Whether the tree models choose which unit acts next and its order: trees
     /// over the move features, the unit group, the other orders of the unit,
     /// the turn so far and the board near each destination
     /// ([`super::move_policy2`]).
     ///
-    /// When true, the order of a unit is the one with the highest tree
-    /// score, and the first model ([`Weights::move_policy`]) is not read. In
-    /// fog games, the policy uses the fog model. The field is left out of
-    /// the serialized weights when it is false.
+    /// When true, the policy scores every ready unit at each decision. Of the
+    /// units whose best greedy score is above zero, the unit with the highest
+    /// utility acts. It plays its order with the highest utility, with the
+    /// highest greedy score of those units, so the orders that belong to no
+    /// unit compare with it as before. The first model
+    /// ([`Weights::move_policy`]) is not read. In fog games, the policy uses the
+    /// fog models. The field is left out of the serialized weights when it is
+    /// false.
     #[serde(skip_serializing_if = "is_false")]
     pub move2: bool,
-    /// Whether the next-unit model chooses which unit acts next
-    /// ([`super::move_policy2::UnitModel`]).
-    ///
-    /// When true, the policy scores every ready unit at each decision. Of
-    /// the units whose best greedy score is above zero, the model takes the
-    /// unit with the highest utility. That unit plays the order that the
-    /// move model chooses ([`Weights::move2`]), with the highest greedy
-    /// score of those units, so the orders that belong to no unit compare
-    /// with it as before. Read only with [`Weights::move2`]. The field is left
-    /// out of the serialized weights when it is false.
-    #[serde(skip_serializing_if = "is_false")]
-    pub move2_order: bool,
     /// Whether the build model reads every live hostile commander, weighted
     /// by army ([`crate::build_policy::BuildContext::new_with`]).
     #[serde(skip_serializing_if = "is_false")]
@@ -517,7 +512,6 @@ impl Weights {
         play_last_days: false,
         decisive_labs: false,
         move2: false,
-        move2_order: false,
         team_commanders: false,
     };
 
@@ -2254,25 +2248,19 @@ impl GreedyAgent {
         } else {
             build_sites.clear();
         }
-        let fog_game = state.settings.fog;
-        let policy2_model = (!RECORD && weights.move2).then(|| {
-            if fog_game {
-                move_policy2::fog_tree_model()
+        // The next-unit model chooses among all units, so the models play only in
+        // a decision over the whole position.
+        let models = (!RECORD && weights.move2 && scope.is_none()).then(|| {
+            if state.settings.fog {
+                (
+                    move_policy2::fog_tree_model(),
+                    move_policy2::fog_unit_model(),
+                )
             } else {
-                move_policy2::tree_model()
+                (move_policy2::tree_model(), move_policy2::unit_model())
             }
         });
-        // The next-unit model chooses among all units, so it plays only in a
-        // decision over the whole position.
-        let order_model = (!RECORD && weights.move2 && weights.move2_order && scope.is_none())
-            .then(|| {
-                if fog_game {
-                    move_policy2::fog_unit_model()
-                } else {
-                    move_policy2::unit_model()
-                }
-            });
-        let model = (!RECORD && weights.move_policy != 0.0 && policy2_model.is_none()).then(|| {
+        let model = (!RECORD && weights.move_policy != 0.0 && models.is_none()).then(|| {
             let model = if state.settings.fog {
                 move_policy::fog_model()
             } else {
@@ -2282,23 +2270,17 @@ impl GreedyAgent {
         });
         move_context.clear(*viewer == Some(seat));
         policy2_context.clear();
-        let policy2 = (policy2_model.is_some() || order_model.is_some() || policy2_out.is_some())
-            .then(|| {
-                policy2_buffers.units.clear();
-                policy2_buffers.unit_orders.clear();
-                policy2_buffers.unit_moves.clear();
-                policy2_buffers.rows.clear();
-                policy2_buffers.ids.clear();
-                Policy2Run {
-                    model: policy2_model,
-                    order_model,
-                    context: policy2_context,
-                    log: turn_log,
-                    buffers: policy2_buffers,
-                    all_units: order_model.is_some() || policy2_out.is_some(),
-                    out: policy2_out.as_mut(),
-                }
-            });
+        let policy2 = (models.is_some() || policy2_out.is_some()).then(|| {
+            policy2_buffers.clear();
+            Policy2Run {
+                models,
+                context: policy2_context,
+                log: turn_log,
+                buffers: policy2_buffers,
+                open: None,
+                out: policy2_out.as_mut(),
+            }
+        });
         let scorer = Scorer {
             board: &board,
             movement_bounds,
@@ -2332,7 +2314,7 @@ impl GreedyAgent {
             preserve_denial_sacrifice: policy.preserve_denial_sacrifice,
             denial_sacrifice: None,
             selection,
-            features: model.is_some() || moves.is_some() || policy2.is_some(),
+            features: model.is_some() || moves.is_some(),
             model,
             policy2,
             moves,
@@ -2347,7 +2329,11 @@ impl GreedyAgent {
             None => session.legal().visit_orders(&mut visitor),
         }
         visitor.flush();
-        visitor.finish_policy2();
+        if let Some(run) = visitor.policy2.take()
+            && let Some((candidate, score)) = run.choose(&visitor.scorer)
+        {
+            visitor.select(candidate.order, score, candidate.sacrifice);
+        }
         *move_buffers = (
             std::mem::take(&mut visitor.unit_orders),
             std::mem::take(&mut visitor.unit_features),
@@ -2367,39 +2353,6 @@ impl GreedyAgent {
             (None, None) => None,
         }
     }
-}
-
-/// The unit that acts next, from the best greedy score of each unit and its
-/// utility in the next-unit model: of the units whose best greedy score is
-/// above zero (the greedy policy would play each of them in this turn), the
-/// first with the highest utility. Also the highest best greedy score of
-/// those units, which the order of the unit gets, so that it compares with
-/// the orders that belong to no unit as the best unit order would. `None`
-/// when no best greedy score is above zero.
-fn next_unit(bests: impl Iterator<Item = f64>, utilities: &[f64]) -> Option<(usize, f64)> {
-    let mut pick: Option<(usize, f64)> = None;
-    let mut high = f64::NEG_INFINITY;
-    for (index, (best, utility)) in bests.zip(utilities).enumerate() {
-        if best <= 0.0 {
-            continue;
-        }
-        high = high.max(best);
-        if pick.is_none_or(|(_, value)| *utility > value) {
-            pick = Some((index, *utility));
-        }
-    }
-    pick.map(|(index, _)| (index, high))
-}
-
-/// The index of the first highest value, or `None` for no values.
-fn argmax(values: &[f64]) -> Option<usize> {
-    let mut chosen: Option<(usize, f64)> = None;
-    for (index, value) in values.iter().enumerate() {
-        if chosen.is_none_or(|(_, best)| *value > best) {
-            chosen = Some((index, *value));
-        }
-    }
-    chosen.map(|(index, _)| index)
 }
 
 /// Return the stable identity used for one scored order.
@@ -3012,8 +2965,7 @@ struct GreedyVisitor<'a, const RECORD: bool> {
     /// The move model and its strength, when the model chooses the order of
     /// each unit.
     model: Option<(&'static MoveModel, f64)>,
-    /// The second move model, the next-unit model and their features, when
-    /// they play or their features are collected.
+    /// The tree models, when they play or their features are collected.
     policy2: Option<Policy2Run<'a>>,
     /// Where the move candidates go when they are collected.
     moves: Option<&'a mut Vec<MoveCandidate>>,
@@ -3030,69 +2982,221 @@ struct GreedyVisitor<'a, const RECORD: bool> {
     eager: bool,
 }
 
-/// Put the utility of each candidate order of a unit in `scores` and return
-/// the index of the highest.
-fn choose_order(
-    model: &Move2Model,
-    features: &[Policy2Features],
-    scores: &mut Vec<f64>,
-) -> Option<usize> {
-    model.utilities(features, scores);
-    argmax(scores)
-}
-
-/// The state of the second model in one decision.
+/// The state of the tree models in one decision. The candidate orders arrive
+/// unit by unit.
 struct Policy2Run<'a> {
-    /// The tree move model ([`Weights::move2`]), or `None` when it is off.
-    model: Option<&'static Move2Model>,
-    /// The next-unit model, when it chooses the unit ([`Weights::move2_order`]).
-    order_model: Option<&'static UnitModel>,
+    /// The move model and the next-unit model, when they play.
+    models: Option<(&'static Move2Model, &'static UnitModel)>,
     context: &'a mut Policy2Context,
     log: &'a TurnLog,
     buffers: &'a mut Policy2Buffers,
-    /// Whether every unit gets its features: for the next-unit model, a
-    /// check or the extractor.
-    all_units: bool,
+    /// The unit whose orders are arriving.
+    open: Option<OpenUnit>,
     /// Where the features go, when they are collected.
     out: Option<&'a mut Policy2Outputs>,
 }
 
-/// The buffers of the second model, kept across decisions so that a
-/// decision does not allocate them.
-#[derive(Debug, Default)]
+struct OpenUnit {
+    index: UnitIdx,
+    /// The unit has its orders from here in the buffers.
+    start: usize,
+    basis: move_policy::UnitBasis,
+}
+
+/// The buffers of the tree models, kept across decisions so that a decision
+/// does not allocate them.
+#[derive(Debug)]
 struct Policy2Buffers {
-    orders: Vec<Order>,
-    totals: Vec<f64>,
-    indices: Vec<usize>,
-    features: Vec<Policy2Features>,
-    /// The utility of each candidate order, or of each unit.
-    scores: Vec<f64>,
-    /// For the next-unit model, each unit with candidate orders: the range
-    /// of its candidate orders in `unit_orders` and `unit_moves`, its highest
-    /// greedy score and its identity.
-    units: Vec<(usize, usize, f64, awvm::semantic::UnitId)>,
-    unit_orders: Vec<UnitOrder>,
-    unit_moves: Vec<move_policy::MoveFeatures>,
-    /// The next-unit features of those units, and their identities.
+    /// The candidate orders of all units.
+    orders: Vec<Candidate>,
+    units: Vec<UnitOrders>,
+    /// The next-unit features of `units`.
     rows: Vec<UnitFeatures>,
-    ids: Vec<awvm::semantic::UnitId>,
+    /// The features of the orders of one unit.
+    features: Vec<Policy2Features>,
+    forest: ForestBuffers,
+}
+
+/// A scored candidate order.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Candidate {
+    pub(super) order: Order,
+    pub(super) total: f64,
+    sacrifice: Option<Sacrifice>,
+    /// The move features without those of [`move_policy::set_score_features`].
+    pub(super) moves: move_policy2::MoveValues,
+    pub(super) asinh: AsinhInputs,
+}
+
+/// A unit with candidate orders.
+#[derive(Debug)]
+struct UnitOrders {
+    index: UnitIdx,
+    /// Its orders in [`Policy2Buffers::orders`].
+    orders: std::ops::Range<usize>,
+    /// The highest greedy score of its orders.
+    best: f64,
 }
 
 impl Policy2Buffers {
     const fn new() -> Self {
         Self {
             orders: Vec::new(),
-            totals: Vec::new(),
-            indices: Vec::new(),
-            features: Vec::new(),
-            scores: Vec::new(),
             units: Vec::new(),
-            unit_orders: Vec::new(),
-            unit_moves: Vec::new(),
             rows: Vec::new(),
-            ids: Vec::new(),
+            features: Vec::new(),
+            forest: ForestBuffers::new(),
         }
     }
+
+    fn clear(&mut self) {
+        self.orders.clear();
+        self.units.clear();
+        self.rows.clear();
+    }
+}
+
+impl Policy2Run<'_> {
+    /// Add a candidate order. Return whether the models choose from it.
+    fn add(
+        &mut self,
+        scorer: &Scorer<'_>,
+        context: &mut MoveContext,
+        order: Order,
+        forecast: Option<&Forecast>,
+        breakdown: &GreedyScoreBreakdown,
+    ) -> bool {
+        let Some(index) = order.unit() else {
+            return false;
+        };
+        let basis = match &self.open {
+            Some(open) if open.index == index => open.basis,
+            _ => {
+                self.close(scorer);
+                let Some(basis) = scorer.unit_basis(order) else {
+                    return false;
+                };
+                let capturer = scorer
+                    .unit(index)
+                    .is_some_and(|unit| ruleset::profile(unit.kind).can_capture);
+                context.prepare(scorer.board, capturer);
+                self.context.prepare(scorer.board.state, scorer.board.seat);
+                self.open = Some(OpenUnit {
+                    index,
+                    start: self.buffers.orders.len(),
+                    basis,
+                });
+                basis
+            }
+        };
+        let mut moves = [0.0; move_policy::MOVE_FEATURE_COUNT];
+        let asinh = scorer.move_features(
+            context,
+            &basis,
+            order,
+            forecast.map(ForecastValues::from).as_ref(),
+            breakdown,
+            &mut moves,
+        );
+        self.buffers.orders.push(Candidate {
+            order,
+            total: breakdown.total,
+            sacrifice: Sacrifice::of(breakdown),
+            moves,
+            asinh,
+        });
+        self.models.is_some()
+    }
+
+    /// The orders of the open unit are complete.
+    fn close(&mut self, scorer: &Scorer<'_>) {
+        let Some(OpenUnit {
+            index,
+            start,
+            basis,
+        }) = self.open.take()
+        else {
+            return;
+        };
+        let Some(unit) = scorer.unit(index) else {
+            return;
+        };
+        let orders = &self.buffers.orders[start..];
+        let best = highest_total(orders.iter().map(|entry| entry.total));
+        let row = move_policy2::unit_row(self.context, self.log, unit, &basis, best, orders);
+        self.buffers.rows.push(row);
+        self.buffers.units.push(UnitOrders {
+            index,
+            orders: start..self.buffers.orders.len(),
+            best,
+        });
+        if self.out.is_some() {
+            self.order_features(scorer, self.buffers.units.len() - 1);
+        }
+        if let Some(out) = self.out.as_deref_mut() {
+            let orders = self.buffers.orders[start..].iter();
+            out.orders
+                .extend(orders.zip(&self.buffers.features).map(|(entry, features)| {
+                    Move2Candidate {
+                        order: entry.order,
+                        unit: unit.id,
+                        features: *features,
+                    }
+                }));
+        }
+    }
+
+    /// Put the features of the orders of a unit in the buffers.
+    fn order_features(&mut self, scorer: &Scorer<'_>, at: usize) {
+        let UnitOrders {
+            index,
+            orders,
+            best,
+        } = &self.buffers.units[at];
+        let Some(unit) = scorer.unit(*index) else {
+            return;
+        };
+        move_policy2::order_features(
+            self.context,
+            self.log,
+            scorer.board,
+            unit,
+            *best,
+            &self.buffers.orders[orders.clone()],
+            &mut self.buffers.features,
+        );
+    }
+
+    /// After the visit: of the units whose best greedy score is above zero (the
+    /// greedy policy would play each of them in this turn), the next-unit model
+    /// takes one and the move model takes its order. That order has the highest
+    /// greedy score of all units, so that it compares with the orders that
+    /// belong to no unit as the best unit order would.
+    fn choose(mut self, scorer: &Scorer<'_>) -> Option<(Candidate, f64)> {
+        self.close(scorer);
+        let buffers = &mut *self.buffers;
+        move_policy2::finish_unit_rows(self.context, self.log, &mut buffers.rows);
+        if let Some(out) = self.out.as_deref_mut() {
+            let units = buffers.units.iter();
+            let ids = units.filter_map(|unit| Some(scorer.unit(unit.index)?.id));
+            out.units.extend(ids.zip(buffers.rows.iter().copied()));
+        }
+        let (move_model, unit_model) = self.models?;
+        let mut plays = buffers.units.iter().map(|unit| unit.best > 0.0);
+        buffers.rows.retain(|_| plays.next() == Some(true));
+        buffers.units.retain(|unit| unit.best > 0.0);
+        let unit = unit_model.best(&buffers.rows, &mut buffers.forest)?;
+        self.order_features(scorer, unit);
+        let buffers = self.buffers;
+        let order = move_model.best(&buffers.features, &mut buffers.forest)?;
+        let order = buffers.orders[buffers.units[unit].orders.start + order];
+        let high = highest_total(buffers.units.iter().map(|unit| unit.best));
+        Some((order, high))
+    }
+}
+
+fn highest_total(totals: impl Iterator<Item = f64>) -> f64 {
+    totals.fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// One scored order of the unit that [`GreedyVisitor`] holds back for the
@@ -3102,6 +3206,24 @@ struct UnitOrder {
     order: Order,
     breakdown: GreedyScoreBreakdown,
     forecast: Option<ForecastValues>,
+}
+
+/// The terms of an attack that loses its unit and denies a capture that is
+/// worth the unit or more.
+#[derive(Clone, Copy, Debug)]
+struct Sacrifice {
+    denial: f64,
+}
+
+impl Sacrifice {
+    fn of(breakdown: &GreedyScoreBreakdown) -> Option<Self> {
+        let attack = breakdown.attack?;
+        (attack.attacker_loss < 0.0 && attack.capture_denial >= -attack.attacker_loss).then_some(
+            Self {
+                denial: attack.capture_denial,
+            },
+        )
+    }
 }
 
 /// A losing attack that delays an enemy capture by enough to cover its unit
@@ -3116,6 +3238,12 @@ struct DenialSacrifice {
 impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
     fn consider(&mut self, order: Order, forecast: Option<&Forecast>) {
         let breakdown = self.scorer.score_breakdown(order, forecast);
+        if let Some(run) = &mut self.policy2
+            && move_policy2::is_candidate(order.kind())
+            && run.add(&self.scorer, self.context, order, forecast, &breakdown)
+        {
+            return;
+        }
         if self.features {
             // The orders of one unit are one choice group. The unload orders
             // of a transport are a separate group: the legal orders give them
@@ -3163,12 +3291,7 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
         let lazy = !self.eager;
         #[cfg(not(test))]
         let lazy = true;
-        let all_units = self.policy2.as_ref().is_some_and(|run| run.all_units);
-        if lazy
-            && self.moves.is_none()
-            && !all_units
-            && !self.model_can_change_selection(best, &orders)
-        {
+        if lazy && self.moves.is_none() && !self.model_can_change_selection(best, &orders) {
             // The model choice cannot change the selection, so the features
             // are not calculated. The orders of the unit change nothing.
             orders.clear();
@@ -3188,32 +3311,28 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
         let capturer = unit.is_some_and(|unit| ruleset::profile(unit.kind).can_capture);
         self.context.prepare(self.scorer.board, capturer);
         let (scorer, context) = (&self.scorer, &*self.context);
-        let move_features = |entry: &UnitOrder| {
-            basis
-                .as_ref()
-                .and_then(|basis| {
-                    scorer.move_features(
-                        context,
-                        basis,
-                        entry.order,
-                        entry.forecast.as_ref(),
-                        &entry.breakdown,
-                    )
-                })
-                .unwrap_or([0.0; move_policy::MOVE_FEATURE_COUNT])
-        };
-        // Without the first move model and the collection, only the second
-        // model reads the move features. It makes those of its candidate
-        // orders itself.
         let mut features = std::mem::take(&mut self.unit_features);
         features.clear();
-        if self.model.is_some() || self.moves.is_some() {
-            features.extend(orders.iter().map(|entry| {
-                let mut features = move_features(entry);
-                move_policy::set_greedy_features(best, entry.breakdown.total, &mut features);
-                features
-            }));
-        }
+        features.extend(orders.iter().map(|entry| {
+            let mut features = [0.0; move_policy::MOVE_FEATURE_COUNT];
+            let asinh = basis.as_ref().map(|basis| {
+                scorer.move_features(
+                    context,
+                    basis,
+                    entry.order,
+                    entry.forecast.as_ref(),
+                    &entry.breakdown,
+                    &mut features,
+                )
+            });
+            move_policy::set_score_features(
+                best,
+                entry.breakdown.total,
+                asinh.unwrap_or_default(),
+                &mut features,
+            );
+            features
+        }));
         if let Some(moves) = self.moves.as_deref_mut()
             && let Some(unit) = unit
         {
@@ -3241,115 +3360,6 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
             }
             chosen = Some(index_chosen);
         }
-        // The second model: the candidate orders of a unit on the board. The
-        // unloads of a transport are a group of their own, which the greedy
-        // scores decide.
-        let mut deferred = false;
-        if let Some(run) = self.policy2.as_mut()
-            && let Some(unit) = unit
-            && !matches!(first.kind(), OrderKind::Unload(_))
-            && let Location::Board { position: origin } = unit.location
-            && let Some(origin_cell) = self
-                .scorer
-                .board
-                .state
-                .board
-                .dimensions()
-                .cell_index(origin)
-        {
-            let state = self.scorer.board.state;
-            let seat = self.scorer.board.seat;
-            let buffers = &mut *run.buffers;
-            buffers.indices.clear();
-            buffers.orders.clear();
-            buffers.totals.clear();
-            // The features go straight to where the next-unit model keeps
-            // them, because an army has hundreds of orders.
-            let start = buffers.unit_moves.len();
-            for (index, entry) in orders.iter().enumerate() {
-                if move_policy2::is_candidate(entry.order.kind()) {
-                    buffers.indices.push(index);
-                    buffers.orders.push(entry.order);
-                    buffers.unit_moves.push(move_features(entry));
-                    buffers.totals.push(entry.breakdown.total);
-                }
-            }
-            let moves = &mut buffers.unit_moves[start..];
-            if !buffers.indices.is_empty() {
-                // The greedy score features read the best of the candidate
-                // orders. The extractor sees the other orders of a unit too
-                // (a deletion, for one), which play does not visit.
-                let candidate_best = buffers
-                    .totals
-                    .iter()
-                    .copied()
-                    .fold(f64::NEG_INFINITY, f64::max);
-                for (features, total) in moves.iter_mut().zip(&buffers.totals) {
-                    move_policy::set_greedy_features(candidate_best, *total, features);
-                }
-                run.context.prepare(state, seat);
-                // With the next-unit model, the move model scores only the
-                // unit that it takes ([`Self::finish_policy2`]), unless the
-                // features of every unit are collected.
-                let scored = run.order_model.is_none() || run.out.is_some();
-                if scored {
-                    move_policy2::order_features(
-                        run.context,
-                        run.log,
-                        state,
-                        seat,
-                        unit,
-                        origin,
-                        &buffers.orders,
-                        moves,
-                        &mut buffers.features,
-                    );
-                }
-                // With the next-unit model, the move model chooses only for
-                // the unit that it takes ([`Self::finish_policy2`]).
-                let model = run.model.filter(|_| run.order_model.is_none());
-                let choice = model
-                    .and_then(|model| choose_order(model, &buffers.features, &mut buffers.scores));
-                if let Some(choice) = choice {
-                    chosen = Some(buffers.indices[choice]);
-                }
-                let wants_rows = run.order_model.is_some() || run.out.is_some();
-                if wants_rows {
-                    buffers.rows.push(move_policy2::unit_row(
-                        run.context,
-                        run.log,
-                        unit,
-                        origin,
-                        &buffers.orders,
-                        moves,
-                        &buffers.totals,
-                        origin_cell,
-                    ));
-                    buffers.ids.push(unit.id);
-                }
-                if let Some(out) = run.out.as_deref_mut() {
-                    for (order, x) in buffers.orders.iter().zip(&buffers.features) {
-                        out.orders.push(Move2Candidate {
-                            order: *order,
-                            unit: unit.id,
-                            features: *x,
-                        });
-                    }
-                }
-                if run.order_model.is_some() {
-                    // Keep the candidate orders and their move features for
-                    // the move model of the unit that the next-unit model
-                    // takes.
-                    buffers
-                        .unit_orders
-                        .extend(buffers.indices.iter().map(|index| orders[*index].clone()));
-                    buffers
-                        .units
-                        .push((start, buffers.unit_orders.len(), best, unit.id));
-                    deferred = true;
-                }
-            }
-        }
         if let Some(chosen) = chosen {
             for (index, entry) in orders.iter_mut().enumerate() {
                 if index == chosen {
@@ -3361,95 +3371,9 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
             }
         }
         self.unit_features = features;
-        if deferred {
-            // The next-unit model takes the unit after all units are scored
-            // ([`Self::finish_policy2`]).
-            orders.clear();
-        }
         for entry in orders.drain(..) {
             self.take(entry.order, entry.breakdown);
         }
-    }
-
-    /// After the visit: let the next-unit model choose the unit, and give the
-    /// next-unit features to the extractor.
-    fn finish_policy2(&mut self) {
-        let Some(run) = self.policy2.as_mut() else {
-            return;
-        };
-        if run.buffers.rows.is_empty() {
-            return;
-        }
-        move_policy2::finish_unit_rows(run.context, run.log, &mut run.buffers.rows);
-        if let Some(out) = run.out.as_deref_mut() {
-            out.units.extend(
-                run.buffers
-                    .ids
-                    .iter()
-                    .copied()
-                    .zip(run.buffers.rows.iter().copied()),
-            );
-        }
-        let Some(model) = run.order_model else {
-            return;
-        };
-        let buffers = &mut *run.buffers;
-        model.utilities(&buffers.rows, &mut buffers.scores);
-        let Some((index, high)) = next_unit(
-            buffers.units.iter().map(|(_, _, best, _)| *best),
-            &buffers.scores,
-        ) else {
-            return;
-        };
-        // The move model chooses the order of that unit.
-        let (start, end, _, id) = buffers.units[index];
-        let state = self.scorer.board.state;
-        let seat = self.scorer.board.seat;
-        let Some(unit) = state.units.get(id) else {
-            return;
-        };
-        let Location::Board { position: origin } = unit.location else {
-            return;
-        };
-        buffers.orders.clear();
-        buffers.orders.extend(
-            buffers.unit_orders[start..end]
-                .iter()
-                .map(|entry| entry.order),
-        );
-        move_policy2::order_features(
-            run.context,
-            run.log,
-            state,
-            seat,
-            unit,
-            origin,
-            &buffers.orders,
-            &buffers.unit_moves[start..end],
-            &mut buffers.features,
-        );
-        let choice = run
-            .model
-            .and_then(|model| choose_order(model, &buffers.features, &mut buffers.scores));
-        // Without a choice, the order with the best greedy score.
-        let chosen = choice.unwrap_or_else(|| {
-            buffers.unit_orders[start..end]
-                .iter()
-                .enumerate()
-                .fold((0, f64::NEG_INFINITY), |(at, high), (index, entry)| {
-                    if entry.breakdown.total > high {
-                        (index, entry.breakdown.total)
-                    } else {
-                        (at, high)
-                    }
-                })
-                .0
-        });
-        let entry = &buffers.unit_orders[start + chosen];
-        let order = entry.order;
-        let mut breakdown = entry.breakdown;
-        breakdown.total = high;
-        self.take(order, breakdown);
     }
 
     /// Whether the order that the move model chooses for a unit can change
@@ -3467,11 +3391,9 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
             return true;
         }
         self.preserve_denial_sacrifice
-            && orders.iter().any(|entry| {
-                entry.breakdown.attack.is_some_and(|attack| {
-                    attack.attacker_loss < 0.0 && attack.capture_denial >= -attack.attacker_loss
-                })
-            })
+            && orders
+                .iter()
+                .any(|entry| Sacrifice::of(&entry.breakdown).is_some())
     }
 
     fn take(&mut self, order: Order, breakdown: GreedyScoreBreakdown) {
@@ -3485,42 +3407,42 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
             });
         }
         if !RECORD {
-            if self.preserve_denial_sacrifice
-                && let Some(attack) = breakdown.attack
-                && attack.attacker_loss < 0.0
-                && attack.capture_denial >= -attack.attacker_loss
-            {
-                let replacement = self.denial_sacrifice.is_none_or(|current| {
-                    attack.capture_denial > current.denial
-                        || (attack.capture_denial == current.denial
-                            && breakdown.total > current.score)
+            self.select(order, breakdown.total, Sacrifice::of(&breakdown));
+        }
+    }
+
+    /// Give an order with its score to the selection.
+    fn select(&mut self, order: Order, score: f64, sacrifice: Option<Sacrifice>) {
+        if self.preserve_denial_sacrifice
+            && let Some(Sacrifice { denial }) = sacrifice
+        {
+            let replacement = self.denial_sacrifice.is_none_or(|current| {
+                denial > current.denial || (denial == current.denial && score > current.score)
+            });
+            if replacement {
+                self.denial_sacrifice = Some(DenialSacrifice {
+                    order,
+                    score,
+                    denial,
                 });
-                if replacement {
-                    self.denial_sacrifice = Some(DenialSacrifice {
-                        order,
-                        score: breakdown.total,
-                        denial: attack.capture_denial,
-                    });
-                }
             }
-            let score = breakdown.total;
-            if score > self.best {
-                self.best = score;
-                self.tied = 1;
+        }
+        if score > self.best {
+            self.best = score;
+            self.tied = 1;
+            self.chosen = Some(order);
+            if self.selection.ready {
+                let choice = &mut self.selection.choice;
+                choice.initial = Some(order);
+                choice.final_start = choice.draws.len();
+            }
+        } else if score == self.best && self.chosen.is_some() {
+            self.tied += 1;
+            if self.selection.ready {
+                self.selection.choice.draws.push((self.tied, order));
+            }
+            if self.rng.below(self.tied) == 0 {
                 self.chosen = Some(order);
-                if self.selection.ready {
-                    let choice = &mut self.selection.choice;
-                    choice.initial = Some(order);
-                    choice.final_start = choice.draws.len();
-                }
-            } else if score == self.best && self.chosen.is_some() {
-                self.tied += 1;
-                if self.selection.ready {
-                    self.selection.choice.draws.push((self.tied, order));
-                }
-                if self.rng.below(self.tied) == 0 {
-                    self.chosen = Some(order);
-                }
             }
         }
     }
@@ -3544,8 +3466,7 @@ impl<const RECORD: bool> LegalVisitor for GreedyVisitor<'_, RECORD> {
 
     fn visit_unit(&mut self, unit: UnitIdx) -> bool {
         self.flush();
-        if RECORD || self.chosen.is_none() || self.policy2.as_ref().is_some_and(|run| run.all_units)
-        {
+        if RECORD || self.chosen.is_none() || self.policy2.is_some() {
             return true;
         }
         let Some(bound) = self.scorer.unit_score_bound(unit, self.best) else {
@@ -5852,25 +5773,9 @@ mod tests {
         }
     }
 
-    /// The next-unit model takes the first unit with the highest utility of
-    /// those whose best greedy score is above zero, and its order gets the
-    /// highest best greedy score of those units.
-    #[test]
-    fn the_next_unit_is_the_best_unit_with_a_positive_score() {
-        let next = |bests: &[f64], utilities: &[f64]| next_unit(bests.iter().copied(), utilities);
-        // The unit with the highest utility has a best score of zero.
-        assert_eq!(next(&[5.0, 0.0, 3.0], &[0.1, 9.0, 0.4]), Some((2, 5.0)));
-        // A tie of utilities keeps the first unit.
-        assert_eq!(next(&[2.0, 7.0], &[1.0, 1.0]), Some((0, 7.0)));
-        // A negative best score never acts, nor counts for the high score.
-        assert_eq!(next(&[-4.0, 1.0], &[5.0, 0.0]), Some((1, 1.0)));
-        assert_eq!(next(&[0.0, -1.0], &[1.0, 2.0]), None);
-        assert_eq!(next(&[], &[]), None);
-    }
-
     #[test]
     fn at_strength_zero_the_move_model_ranks_orders_as_the_greedy_score() {
-        use move_policy::{MOVE_FEATURE_COUNT, set_greedy_features};
+        use move_policy::{MOVE_FEATURE_COUNT, set_score_features};
         let model = move_policy::model();
         let scores = [-40.0, 3.0, 119.0, 120.0, 800.0];
         let best = 800.0;
@@ -5879,7 +5784,7 @@ mod tests {
             .map(|score| {
                 let mut features = [0.0; MOVE_FEATURE_COUNT];
                 features[12] = 5.0;
-                set_greedy_features(best, *score, &mut features);
+                set_score_features(best, *score, AsinhInputs::default(), &mut features);
                 model.utility(UnitKind::Tank, &features, 0.0)
             })
             .collect();

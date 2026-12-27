@@ -69,9 +69,8 @@ pub const V8_MOVE_GREEDY_CONFIG: BaselineConfig = BaselineConfig {
     ..V8_GREEDY_CONFIG
 };
 
-/// The [`V8_GREEDY_CONFIG`] scoring with the tree move model and the
-/// next-unit model ([`crate::agents::Weights::move2`] and
-/// [`crate::agents::Weights::move2_order`]), which keeps playing on the last
+/// The [`V8_GREEDY_CONFIG`] scoring with the tree models
+/// ([`crate::agents::Weights::move2`]), which keeps playing on the last
 /// two days ([`crate::agents::Weights::play_last_days`]) and, on a map with
 /// no headquarters, gives every lab the headquarters weights
 /// ([`crate::agents::Weights::decisive_labs`]). In fog games, the models are
@@ -85,7 +84,6 @@ pub const V9_GREEDY_CONFIG: BaselineConfig = BaselineConfig {
         play_last_days: true,
         decisive_labs: true,
         move2: true,
-        move2_order: true,
         ..V8_GREEDY_CONFIG.weights
     },
     ..V8_GREEDY_CONFIG
@@ -504,7 +502,7 @@ mod tests {
     fn current_profile_fingerprints_are_locked() {
         assert_eq!(EASY.configuration_fingerprint(), "1f129fffc6556ade");
         assert_eq!(MEDIUM.configuration_fingerprint(), "ecbf12f32c9bbf7e");
-        assert_eq!(HARD.configuration_fingerprint(), "7e884c7bb3f9b13f");
+        assert_eq!(HARD.configuration_fingerprint(), "a88f748fb57097bd");
     }
 
     #[test]

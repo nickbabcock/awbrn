@@ -26,10 +26,9 @@ orders of the unit, and 25 features of the turn so far (`TurnLog`): the
 unit orders that the player gave in this turn before the decision. In a
 planner simulation each line, reply and rollout turn keeps its own log.
 
-`Weights::move2` plays the order with the highest tree score.
-`Weights::move2_order` adds the next-unit model: of the units whose best
-greedy score is above zero, the unit with the highest utility acts, and the
-move model chooses its order. The greedy scores still decide the builds,
+With `Weights::move2`, of the units whose best greedy score is above zero,
+the unit with the highest score of the next-unit model acts. It plays its
+order with the highest score of the move model. The greedy scores still decide the builds,
 the powers, the unloads and when the turn ends.
 
 ## Data
