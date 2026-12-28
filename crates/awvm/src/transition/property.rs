@@ -98,7 +98,7 @@ pub(super) fn production_cost(
             target: Some(position.into()),
         }));
     }
-    if state.settings.unit_bans.contains(&kind) {
+    if state.settings.bans_unit(state.player(seat).id(), kind) {
         return Err(violation(Violation::InvalidTarget {
             target: Some(kind.into()),
         }));

@@ -263,8 +263,8 @@ mod tests {
         );
     }
 
-    /// The build list at a base beside a Lab, under a match that bans Recon,
-    /// makes Infantry a Lab unit, and lists Mech in both.
+    /// The build list at a base beside a Lab, under a match that bans Recon
+    /// and makes Infantry and Mech Lab units, for a player who alone bans Mech.
     fn base_options_with_lab_owner(lab_owner: serde_json::Value) -> Vec<ProductionOption> {
         let fixture = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -278,7 +278,8 @@ mod tests {
         state["players"][0]["id"] = serde_json::json!("0");
         state["turn"]["active_player"] = serde_json::json!("0");
         state["turn"]["order"][0] = serde_json::json!("0");
-        state["settings"]["unit_bans"] = serde_json::json!(["mech", "recon"]);
+        state["settings"]["unit_bans"] = serde_json::json!(["recon"]);
+        state["settings"]["player_unit_bans"] = serde_json::json!({ "0": ["mech"] });
         state["settings"]["lab_units"] = serde_json::json!(["infantry", "mech"]);
         let state: State = serde_json::from_value(state.clone()).unwrap();
         let recipient = state.players[0].id().clone();

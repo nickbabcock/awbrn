@@ -847,7 +847,7 @@ pub struct MatchReviewOutline {
 ///
 /// What is absent is sent as `null`, as the fields' types say.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(missing_as_null)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewState {
     pub index: usize,
@@ -897,7 +897,7 @@ impl From<crate::Arrival> for MatchReviewArrival {
 /// board only as the tiles its action changed, by column and row: the board
 /// is nearly all of an observation, and an action changes little of it.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(missing_as_null)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum MatchReviewSeatStep {
     /// The seat's board just before the run.
@@ -1159,7 +1159,7 @@ pub struct WasmActionResponse {
 
 /// The board a watcher opens on, or `null` where the match shows them none.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(missing_as_null)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct SpectatorGameStateResponse {
     #[tsify(type = "MatchGameState | null")]
@@ -1367,6 +1367,10 @@ pub struct PlayerSetupInput {
     #[serde(default)]
     #[tsify(optional, type = "string | null")]
     pub ai_profile_id: Option<String>,
+    /// Unit kinds this seat may not build, on top of the match's own bans.
+    #[serde(default)]
+    #[tsify(optional)]
+    pub unit_bans: Vec<awvm::ruleset::UnitKind>,
 }
 
 impl PlayerSetupInput {
@@ -1394,6 +1398,7 @@ impl TryFrom<MatchSetupInput> for GameSetup {
                     team: player.team,
                     starting_funds: player.starting_funds,
                     co,
+                    unit_bans: player.unit_bans,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

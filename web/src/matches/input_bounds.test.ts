@@ -116,6 +116,11 @@ describe("what a request may carry", () => {
       settings({ teams: list(MAX_MATCH_SEATS + 1, 1) }),
     ],
     [
+      "unit bans for too many seats",
+      matchCreateRequestSchema,
+      settings({ seatUnitBans: list(MAX_MATCH_SEATS + 1, []) }),
+    ],
+    [
       "a long unit ban list",
       matchCreateRequestSchema,
       settings({ unitBans: list(65, "Infantry") }),

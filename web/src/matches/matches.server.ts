@@ -44,9 +44,11 @@ import { err, ok, type MatchFailure, type MatchResult } from "./match_protocol";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
 import { generateMatchId, MATCH_NOT_FOUND } from "./match_id";
 import { getMatchStub } from "./match_service";
-import { banDraft, canonicalBans, leavesACo, ownBans, seatBans, seatListsFor } from "./co_bans";
+import { banDraft, canonicalBans, leavesACo, ownBans, seatBans } from "./co_bans";
+import { storedSeats } from "./ban_lists";
 import { moveSeat, teamsProblem } from "./teams";
-import { labTiles } from "./unit_rules";
+import { canonicalUnits, labTiles, ownUnitBans, unitRules } from "./unit_rules";
+import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import { getMatchmakerStub } from "#/matchmaking/matchmaker_service.ts";
 import { logFailure } from "#/server_log.ts";
 import { mapUndefeatableFactionCodes } from "#/server_wasm.ts";
@@ -213,11 +215,15 @@ export async function createMatch(
     if ((input.settings.seatBannedCoIds?.length ?? 0) > maxPlayers) {
       return err("invalidSlot", "a seat's bans are outside the map's player count", 400);
     }
+    if ((input.settings.seatUnitBans?.length ?? 0) > maxPlayers) {
+      return err("invalidSlot", "a seat's bans are outside the map's player count", 400);
+    }
     const bans = canonicalBans(input.settings, maxPlayers);
     const settings: MatchSettings = {
       ...input.settings,
       bannedCoIds: bans.bannedCoIds,
       seatBannedCoIds: bans.seatBannedCoIds,
+      ...canonicalUnits(input.settings, maxPlayers),
       teams: teams.length > 0 ? teams : undefined,
     };
     for (let slotIndex = 0; slotIndex < maxPlayers; slotIndex += 1) {
@@ -919,7 +925,7 @@ export async function mutateMatch(
       break;
     }
     case "setSeatBans": {
-      const bansResult = await setSeatBans(matchId, viewer.id, action.slotIndex, action.coIds);
+      const bansResult = await setSeatBans(matchId, viewer.id, action.slotIndex, action);
       if (!bansResult.ok) {
         return bansResult;
       }
@@ -1243,7 +1249,7 @@ async function setSeatBans(
   matchId: string,
   userId: string,
   slotIndex: number,
-  coIds: readonly number[],
+  { coIds, unitBans }: { coIds?: readonly number[]; unitBans?: readonly UnitKind[] },
 ): Promise<MatchResult<void>> {
   const lobby = await loadHostLobby(matchId, userId);
   if (!lobby.ok) {
@@ -1259,10 +1265,13 @@ async function setSeatBans(
   }
 
   const { seats } = banDraft(match.settings, match.maxPlayers);
-  seats[slotIndex] = ownBans(coIds, match.settings.bannedCoIds);
+  if (coIds) seats[slotIndex] = ownBans(coIds, match.settings.bannedCoIds);
+  const units = unitRules(match.settings, match.maxPlayers).bans;
+  if (unitBans) units.seats[slotIndex] = ownUnitBans(unitBans, units.all);
   const settings: MatchSettings = {
     ...match.settings,
-    seatBannedCoIds: seatListsFor(seats, match.maxPlayers),
+    seatBannedCoIds: storedSeats(seats),
+    seatUnitBans: storedSeats(units.seats),
   };
   const banned = seatBans(settings, slotIndex);
   if (!leavesACo(banned)) {
@@ -1490,6 +1499,7 @@ async function buildMatchSetup(
       team: settings.value.teams?.[participant.slotIndex] ?? null,
       startingFunds: settings.value.startingFunds,
       coId: participant.coId!,
+      unitBans: settings.value.seatUnitBans?.[participant.slotIndex] ?? [],
     })),
   });
 }

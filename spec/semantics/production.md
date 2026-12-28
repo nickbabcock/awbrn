@@ -39,6 +39,8 @@ For pre-state `S`, acting player `p`, target coordinate `q`, and requested kind
 - `max-fuel(k)` and `max-ammo(k)` are the kind's `max_fuel` and `max_ammo` from
   `units.json`; a kind with no ammo has `max-ammo(k) = 0`.
 - `funds(p)` is `S.players[p].funds`.
+- `banned(p,k)` is true when `k` appears in `S.settings.unit_bans` or in
+  `S.settings.player_unit_bans[p]`. A teammate's bans do not apply to `p`.
 - `lab-gated(k)` is true exactly when `k` appears in `S.settings.lab_units`.
 - `owns-lab(S,p)` is true when at least one `lab` tile in `S` has owner `p`.
   A Lab owned by another member of `p`'s team does not satisfy this predicate.
@@ -73,7 +75,7 @@ INSUFFICIENT_FUNDS
   not match `domain(k)`. The production *site* is checked before the *kind* so
   that a bad site is reported deterministically when both are wrong.
 - `INVALID_TARGET` with `target` equal to `k` when the requested kind is not a
-  known unit kind, appears in `settings.unit_bans`, or both `lab-gated(k)` and
+  known unit kind, `banned(p,k)`, or both `lab-gated(k)` and
   `not owns-lab(S,p)`. An empty `settings.lab_units` array gates no kinds.
   Kinds absent from the array use ordinary production rules even on a map with
   no Labs. Unit bans remain authoritative when the player owns a Lab.

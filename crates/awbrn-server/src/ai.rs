@@ -267,6 +267,7 @@ mod tests {
                     team: None,
                     starting_funds: 10_000,
                     co: Co::Andy,
+                    unit_bans: Vec::new(),
                 })
                 .collect(),
             fog_enabled: false,

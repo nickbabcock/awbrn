@@ -704,7 +704,7 @@ fn owner_can_produce(state: &State, owner: PlayerIdx, position: Pos) -> bool {
         .any(|(_, tile)| tile.terrain == Terrain::Lab && tile.owner.is_owned_by(owner));
     UnitKind::ALL.iter().copied().any(|kind| {
         let profile = ruleset::profile(kind);
-        !state.settings.unit_bans.contains(&kind)
+        !state.settings.bans_unit(state.player(owner).id(), kind)
             && (!state.settings.lab_units.contains(&kind) || owns_lab)
             && commander::production_site(
                 state,
@@ -752,9 +752,6 @@ fn observation_owner_can_produce(
     if owner_status != PlayerStatus::Active {
         return false;
     }
-    if observation.settings.unit_bans.len() >= UnitKind::COUNT {
-        return false;
-    }
     let Some(owner_seat) = visible_state.player_index(owner) else {
         return false;
     };
@@ -774,7 +771,7 @@ fn observation_owner_can_produce(
         .any(|(_, tile)| tile.terrain == Terrain::Lab && tile.owner.is_owned_by(owner_seat));
     let terrain = observation.board.tile(position).terrain;
     UnitKind::ALL.iter().copied().any(|kind| {
-        !observation.settings.unit_bans.contains(&kind)
+        !observation.settings.bans_unit(owner, kind)
             && (!observation.settings.lab_units.contains(&kind) || owns_lab)
             && commander::production_site(
                 visible_state,

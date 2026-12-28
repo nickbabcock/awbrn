@@ -26,7 +26,9 @@ equality, stable ordering, and deterministic allocation.
 
 `settings.lab_units` is the unique array of valid unit-kind IDs whose production
 requires the producing player to own at least one Lab. It is not an on/off
-switch. Unit bans, Lab-gated production, and commander-slot bans constrain
+switch. `settings.unit_bans` holds for every player, and the optional
+`settings.player_unit_bans` maps a player ID to the kinds that player alone may
+not produce; an absent map or player adds no ban. Unit bans, Lab-gated production, and commander-slot bans constrain
 production and initial commander selection. They do not make an otherwise
 well-formed snapshot invalid: imported or predeployed states may contain a
 Lab-gated or banned unit, and commander changes are not yet specified. A match

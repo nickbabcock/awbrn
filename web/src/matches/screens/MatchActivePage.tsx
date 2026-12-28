@@ -1053,7 +1053,9 @@ function ActiveMatchScreen({
   // A seat that may still act: not a watcher's, a fallen army's, or any once
   // the match is over.
   const isSeatPlaying = isPlayer && !isViewerOut && result === null;
-  const labUnits = match.settings.labUnits ?? [];
+  // What a Lab would open to this seat: its own bans hold with or without one.
+  const seatUnitBans = match.settings.seatUnitBans?.[viewerArmy?.entry.playerId ?? -1] ?? [];
+  const labUnits = (match.settings.labUnits ?? []).filter((kind) => !seatUnitBans.includes(kind));
   const labReadout =
     viewerArmy && labUnits.length > 0
       ? { units: labUnits, ownsLab: (viewerArmy.entry.stats.labs ?? 0) > 0, factionCode }

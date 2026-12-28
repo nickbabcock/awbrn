@@ -113,6 +113,7 @@ pub fn initial_state_from_map(game: &AwbwGame, map: &AwbwMap) -> Result<State, A
             weather: weather_setting(&game.weather_type)?,
             lab_units: Vec::new(),
             unit_bans: Vec::new(),
+            player_unit_bans: Default::default(),
             commander_bans: CommanderBans {
                 lead: Vec::new(),
                 backup: Vec::new(),

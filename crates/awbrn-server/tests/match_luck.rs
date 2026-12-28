@@ -25,6 +25,7 @@ fn setup(seed: MatchSeed, pairs: u8, attacker: Unit, co: Co) -> GameSetup {
         team: None,
         starting_funds: 1000,
         co,
+        unit_bans: Vec::new(),
     };
     let mut map = AwbrnMap::new(Dimensions::new(pairs, 3), GraphicalTerrain::Plain);
     for x in 0..pairs {

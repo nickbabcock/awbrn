@@ -88,6 +88,7 @@ pub fn try_state_from_map(
                 // The same commander in every seat. A commander difference is
                 // a term the arena does not measure.
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             })
             .collect(),
         fog_enabled: fog,

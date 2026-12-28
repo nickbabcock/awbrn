@@ -1,6 +1,6 @@
 /*
- * Per-seat CO bans: the editor (a row of scope chips over the tier board) and
- * the read-back (one line per distinct list).
+ * Per-seat bans: the scope chips every ban editor starts with, the COs' editor
+ * and the COs' read-back (one line per distinct list).
  */
 
 import { Icon } from "@astryxdesign/core/Icon";
@@ -19,7 +19,8 @@ import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronUp } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
-import { banLines, setBans, type BanDraft, type SeatBanLists } from "../co_bans.ts";
+import type { BanDraft } from "../ban_lists.ts";
+import { banLines, setBans, type SeatBanLists } from "../co_bans.ts";
 import { sidesOf, slotsOn, teamLetter } from "../teams.ts";
 import { TeamTag } from "./Teams.tsx";
 
@@ -39,30 +40,29 @@ function tierOrder(tierList: CoTierList): (coId: number) => number {
 }
 
 /**
- * The ban editor: All, then a chip per side of two or more editable seats (a
- * shortcut that writes to each of them), then a chip per seat. In the lobby
- * All and the seats people hold are locked.
+ * Whose bans an editor writes: All, then a chip per side of two or more
+ * editable seats (a shortcut that writes to each of them), then a chip per
+ * seat. In the lobby All and the seats people hold are locked.
  */
-export function BanEditor({
+export function useBanScope<T>({
   draft,
   factionCodes,
   isAllLocked = false,
+  isSticky = false,
   lockedSlots,
   names,
-  onChange,
   teams,
-  tierList,
 }: {
-  draft: BanDraft;
+  draft: BanDraft<T>;
   /** Every seat's army, by slot index. */
   factionCodes: readonly string[];
   isAllLocked?: boolean;
+  /** Hold the chips under the sheet's head as the rest scrolls. */
+  isSticky?: boolean;
   lockedSlots?: ReadonlySet<number>;
   /** Who holds each seat, where someone does. */
   names: readonly (string | null)[];
-  onChange: (draft: BanDraft) => void;
   teams: readonly number[];
-  tierList: CoTierList;
 }) {
   const seatCount = draft.seats.length;
   const isLocked = (slot: number) => lockedSlots?.has(slot) ?? false;
@@ -96,23 +96,23 @@ export function BanEditor({
   const all = new Set(draft.all);
   const own = draft.seats.map((list) => new Set(list));
   const reach = target === "all" ? draft.seats.map((_, slot) => slot) : target;
-  const banned = new Set<number>(
+  const banned = new Set<T>(
     target === "all"
       ? draft.all
-      : [...own[reach[0]!]!].filter((coId) => reach.every((slot) => own[slot]!.has(coId))),
+      : [...own[reach[0]!]!].filter((id) => reach.every((slot) => own[slot]!.has(id))),
   );
-  const partialMarks = new Map<number, { label: string; mark: ReactNode }>();
-  for (const coId of new Set(reach.flatMap((slot) => [...own[slot]!]))) {
-    if (all.has(coId) || banned.has(coId)) continue;
-    const holders = reach.filter((slot) => own[slot]!.has(coId));
+  const marks = new Map<T, { label: string; mark: ReactNode }>();
+  for (const id of new Set(reach.flatMap((slot) => [...own[slot]!]))) {
+    if (all.has(id) || banned.has(id)) continue;
+    const holders = reach.filter((slot) => own[slot]!.has(id));
     const side = wholeSide(holders, teams);
-    partialMarks.set(coId, {
+    marks.set(id, {
       label:
         side !== null
           ? `Team ${teamLetter(side)}`
           : holders.length === 1
             ? `seat ${holders[0]! + 1}`
-            : `${holders.length} seats`,
+            : `seats ${holders.map((slot) => slot + 1).join(", ")}`,
       mark: <HoldersMark factionCodes={factionCodes} holders={holders} side={side} />,
     });
   }
@@ -200,16 +200,48 @@ export function BanEditor({
     }),
   ];
 
-  return (
-    <VStack xstyle={styles.editor}>
+  return {
+    /** What All bans, which a seat inherits. */
+    all,
+    /** What the target itself bans: every seat of it, for a side. */
+    banned,
+    chips: (
       <HStack
         aria-label="Banned for"
         onKeyDown={onRadioGroupKeyDown}
         role="radiogroup"
-        xstyle={[scopeChipStyles.chips, styles.chips]}
+        xstyle={[scopeChipStyles.chips, !isSticky && styles.chips]}
       >
         {chips}
       </HStack>
+    ),
+    hasTarget,
+    /** Bans only some of the target's seats hold: a corner mark, and those seats in words. */
+    marks,
+    target,
+  };
+}
+
+/** The commanders' ban editor: whose bans, over the tier board. */
+export function BanEditor({
+  draft,
+  onChange,
+  tierList,
+  ...seats
+}: {
+  draft: BanDraft;
+  factionCodes: readonly string[];
+  isAllLocked?: boolean;
+  lockedSlots?: ReadonlySet<number>;
+  names: readonly (string | null)[];
+  onChange: (draft: BanDraft) => void;
+  teams: readonly number[];
+  tierList: CoTierList;
+}) {
+  const { all, banned, chips, hasTarget, marks, target } = useBanScope({ draft, ...seats });
+  return (
+    <VStack xstyle={styles.editor}>
+      {chips}
       <TierPicker
         bannedCoIds={banned}
         inheritedCoIds={target === "all" ? undefined : all}
@@ -217,7 +249,7 @@ export function BanEditor({
         mode="ban"
         onSetTierBanned={(coIds, isBanned) => onChange(setBans(draft, target, coIds, isBanned))}
         onToggleBan={(coId) => onChange(setBans(draft, target, [coId], !banned.has(coId)))}
-        partialMarks={partialMarks}
+        partialMarks={marks}
         tierList={tierList}
       />
     </VStack>
@@ -408,8 +440,7 @@ function MoreKey({
   );
 }
 
-/** The editor's chip row: a scope here, a brush in the Units tab. */
-export const scopeChipStyles = stylex.create({
+const scopeChipStyles = stylex.create({
   // The chips hold still under the sheet's head while the tiers scroll.
   chips: {
     position: "sticky",
@@ -434,8 +465,13 @@ export const scopeChipStyles = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: "6px",
+    justifyContent: "center",
     minBlockSize: {
       default: "34px",
+      [pageLayout.phoneMedia]: "44px",
+    },
+    minInlineSize: {
+      default: null,
       [pageLayout.phoneMedia]: "44px",
     },
     paddingInline: {

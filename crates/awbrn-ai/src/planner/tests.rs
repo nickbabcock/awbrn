@@ -3549,6 +3549,7 @@ fn five_seats(teams: [u8; 5]) -> (State, Vec<PlayerIdx>) {
                 team: std::num::NonZeroU8::new(team),
                 starting_funds: 0,
                 co: awbrn_types::Co::Andy,
+                unit_bans: Vec::new(),
             })
             .collect(),
         fog_enabled: false,

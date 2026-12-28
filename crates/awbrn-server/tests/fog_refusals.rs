@@ -34,6 +34,7 @@ fn setup(
         team: None,
         starting_funds: 1000,
         co: Co::Andy,
+        unit_bans: Vec::new(),
     };
     let mut map = AwbrnMap::new(Dimensions::new(12, 3), GraphicalTerrain::Plain);
     for &(position, kind) in terrain {

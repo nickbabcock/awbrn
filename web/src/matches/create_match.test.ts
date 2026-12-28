@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq } from "drizzle-orm";
@@ -12,6 +13,7 @@ import {
 import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
 import { createMatch, listMatches, mutateMatch } from "./matches.server.ts";
 import { generateMatchId } from "./match_id.ts";
+import { matchDurableObjectName } from "./match_service.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import awbwMap from "../../../assets/maps/61748.json";
 import foreignInvasion from "../../../assets/maps/162795.json";
@@ -538,6 +540,51 @@ describe("teams and per-seat bans", () => {
 });
 
 describe("unit settings", () => {
+  it("edits one seat's units without touching its COs, and starts the match with them", async () => {
+    await seed();
+    const host = await seedHost("cmt-units-host");
+    const [co] = coRoster.map((entry) => entry.awbwId);
+    const created = await createMatch(
+      matchCreateRequestSchema.parse({
+        ...request,
+        map: mapRef,
+        settings: {
+          ...request.settings,
+          hotseatEnabled: true,
+          unitBans: ["stealth"],
+          seatUnitBans: [["mech"], ["tank"]],
+          seatBannedCoIds: [[], [co]],
+        },
+      }),
+      host,
+    );
+    if (!created.ok) throw new Error(created.error.message);
+    const { matchId } = created.value;
+    const edited = await mutateMatch(matchId, host, {
+      action: "setSeatBans",
+      slotIndex: 1,
+      unitBans: ["bomber", "stealth"],
+    });
+    if (!edited.ok) throw new Error(edited.error.message);
+    expect(edited.value.match.settings).toMatchObject({
+      unitBans: ["stealth"],
+      seatUnitBans: [["mech"], ["bomber"]],
+      seatBannedCoIds: [[], [co]],
+    });
+
+    for (const slotIndex of [0, 1]) {
+      const seat = { action: "updateParticipant", slotIndex } as const;
+      await mutateMatch(matchId, host, { action: "join", slotIndex, factionId: slotIndex + 1 });
+      await mutateMatch(matchId, host, { ...seat, coId: coRoster[1]!.awbwId });
+      await mutateMatch(matchId, host, { ...seat, ready: true });
+    }
+    const setup = await runInDurableObject(
+      env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId))),
+      (instance) => instance["readSetupEvent"](),
+    );
+    expect(setup?.players.map((player) => player.unitBans)).toEqual([["mech"], ["bomber"]]);
+  });
+
   const units = { unitBans: ["piperunner"], labUnits: ["neo-tank"] };
 
   it("refuses Lab units on a map with no Lab", async () => {

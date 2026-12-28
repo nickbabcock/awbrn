@@ -161,6 +161,7 @@ pub fn setup(players: usize, fog: bool) -> GameSetup {
                 team: None,
                 starting_funds: 10_000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             })
             .collect(),
         fog_enabled: fog,

@@ -1868,6 +1868,7 @@ pub(crate) mod tests {
             team: None,
             starting_funds: 1000,
             co: awbrn_types::Co::Andy,
+            unit_bans: Vec::new(),
         };
         let state = awbrn_game::state_from_setup(&awbrn_game::GameSetup {
             map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
