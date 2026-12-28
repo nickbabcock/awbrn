@@ -80,6 +80,13 @@ pub fn state_from_setup(setup: &GameSetup) -> Result<State, SetupError> {
             weather: WeatherSetting::Clear,
             lab_units: setup.lab_units.clone(),
             unit_bans: setup.unit_bans.clone(),
+            player_unit_bans: setup
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, player)| !player.unit_bans.is_empty())
+                .map(|(index, player)| (semantic_player_id(index), player.unit_bans.clone()))
+                .collect(),
             commander_bans: CommanderBans {
                 lead: Vec::new(),
                 backup: Vec::new(),
@@ -256,6 +263,7 @@ mod tests {
                     team: None,
                     starting_funds: STARTING_FUNDS,
                     co: Co::Andy,
+                    unit_bans: Vec::new(),
                 })
                 .collect(),
             fog_enabled: false,

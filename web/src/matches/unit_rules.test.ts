@@ -2,15 +2,24 @@ import { describe, expect, it } from "vitest";
 import beachNation from "../../../assets/maps/73021.json";
 import normandie from "../../../assets/maps/67073.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.js";
+import {
+  importAwbwMapDocument,
+  initSync,
+  WasmMatch,
+  WasmMatchReview,
+} from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { fogSetup } from "../../test/match_host_fixture.ts";
 import { defaultMatchClock, matchSettingsSchema } from "./schemas.ts";
 import {
+  canonicalUnits,
   labTiles,
-  setUnitState,
+  setLabUnit,
+  setUnitBans,
   unitCatalog,
+  unitLines,
+  unitRules,
   unitRulesForMap,
-  type UnitRules,
 } from "./unit_rules.ts";
 
 initSync({ module: serverWasmModule });
@@ -49,17 +58,53 @@ describe("unit settings", () => {
     expect(matchSettingsSchema.parse({ ...settings, unitBans: every }).unitBans).toEqual(every);
   });
 
-  it("moves a kind between the lists rather than keeping it in both", () => {
-    const banned = setUnitState({ unitBans: [], labUnits: ["tank"] }, ["tank"], "banned");
-    expect(banned).toEqual({ unitBans: ["tank"], labUnits: [] });
+  it("keeps a kind off the Lab list or out of All's bans, never in both", () => {
+    const lab = unitRules({ labUnits: ["tank"] }, 2);
+    const banned = setUnitBans(lab, "all", ["tank"], true);
+    expect(banned).toEqual(unitRules({ unitBans: ["tank"] }, 2));
+    expect(setLabUnit(banned, "tank", true)).toEqual(lab);
+  });
+
+  it("lets one seat ban a Lab unit the others may still build", () => {
+    const rules = setUnitBans(unitRules({ labUnits: ["tank"] }, 2), [1], ["tank"], true);
+    expect(rules).toEqual(unitRules({ labUnits: ["tank"], seatUnitBans: [[], ["tank"]] }, 2));
+  });
+
+  it("stores what every seat bans once, for All, and not as a Lab unit", () => {
+    expect(
+      canonicalUnits({ labUnits: ["tank"], seatUnitBans: [["tank"], ["tank", "mech"]] }, 2),
+    ).toEqual({ unitBans: ["tank"], seatUnitBans: [[], ["mech"]], labUnits: [] });
+  });
+
+  it("treats a ban each seat holds as a ban for All", () => {
+    const banned = unitRules({ seatUnitBans: [["tank", "mech"], ["tank"]] }, 2);
+    const listed = setLabUnit(banned, "tank", true);
+    expect(listed).toEqual({ bans: { all: [], seats: [["mech"], []] }, labUnits: ["tank"] });
+    const oneSeat = setUnitBans(listed, [0], ["tank"], true);
+    expect(oneSeat.labUnits).toEqual(["tank"]);
+    expect(setUnitBans(oneSeat, [1], ["tank"], true).labUnits).toEqual([]);
+  });
+
+  it("reads back a side's bans once, then what sets its seats apart", () => {
+    const { bans } = unitRules(
+      { seatUnitBans: [["bomber"], ["bomber", "tank"], ["tank"], ["tank"], []] },
+      5,
+    );
+    expect(unitLines(bans, [1, 1, 2, 2, 2])).toEqual([
+      { team: 1, slots: [0, 1], kinds: ["bomber"] },
+      { team: 1, slots: [1], kinds: ["tank"] },
+      { team: 2, slots: [2, 3], kinds: ["tank"] },
+    ]);
   });
 
   it("bans the Lab units on a map with no Lab, and keeps them on one with a Lab", () => {
-    const rules: UnitRules = { unitBans: ["stealth"], labUnits: ["neo-tank", "bomber"] };
-    expect(unitRulesForMap(rules, false)).toEqual({
-      unitBans: ["neo-tank", "bomber", "stealth"],
-      labUnits: [],
-    });
+    const rules = unitRules(
+      { unitBans: ["stealth"], seatUnitBans: [["bomber"], []], labUnits: ["neo-tank", "bomber"] },
+      2,
+    );
+    expect(unitRulesForMap(rules, false)).toEqual(
+      unitRules({ unitBans: ["neo-tank", "bomber", "stealth"] }, 2),
+    );
     expect(unitRulesForMap(rules, true)).toBe(rules);
   });
 
@@ -96,5 +141,29 @@ describe("unit settings in the engine", () => {
 
   it("builds a kind the match leaves alone", () => {
     expect(build(start({}), "infantry")).not.toThrow();
+  });
+});
+
+describe("the boards a match sends", () => {
+  // They travel as JSON, where a map would arrive empty.
+  it("all carry each seat's own bans", () => {
+    const setup = fogSetup(false, []);
+    const players = setup.players.map((player, slot) =>
+      slot === 0 ? { ...player, unitBans: ["tank" as const] } : player,
+    );
+    const banned = { ...setup, players };
+    const game = new WasmMatch(banned);
+    const review = new WasmMatchReview(banned, []);
+    const arrival = review.seek(0, 0, 0)?.arrival;
+    const boards = [
+      game.playerGameState(0).observation,
+      game.spectatorGameState().gameState?.observation,
+      arrival?.kind === "jump" ? arrival.observation : null,
+    ];
+    game.free();
+    review.free();
+    for (const board of boards) {
+      expect(JSON.parse(JSON.stringify(board)).settings.player_unit_bans).toEqual({ 0: ["tank"] });
+    }
   });
 });

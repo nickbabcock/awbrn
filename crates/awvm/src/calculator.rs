@@ -536,6 +536,7 @@ fn settings(weather: WeatherKind) -> Settings {
         },
         lab_units: Vec::new(),
         unit_bans: Vec::new(),
+        player_unit_bans: Default::default(),
         commander_bans: crate::semantic::CommanderBans {
             lead: Vec::new(),
             backup: Vec::new(),

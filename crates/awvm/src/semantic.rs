@@ -307,6 +307,14 @@ pub struct Settings {
     #[serde(deserialize_with = "deserialize_unit_kind_set")]
     pub lab_units: Vec<crate::ruleset::UnitKind>,
     pub unit_bans: Vec<crate::ruleset::UnitKind>,
+    /// Kinds one player may not build, on top of `unit_bans`. A player with no
+    /// bans of their own is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "typescript",
+        tsify(optional, type = "Record<string, UnitKind[]>")
+    )]
+    pub player_unit_bans: BTreeMap<PlayerId, Vec<crate::ruleset::UnitKind>>,
     pub commander_bans: CommanderBans,
     /// `null` on the wire where there is no limit, as the schema has it.
     #[cfg_attr(feature = "typescript", tsify(type = "number | null"))]
@@ -315,6 +323,17 @@ pub struct Settings {
     pub day_limit: Option<u64>,
     #[cfg_attr(feature = "typescript", tsify(type = "number | null"))]
     pub unit_limit: Option<u64>,
+}
+
+impl Settings {
+    /// Whether `player` may never build `kind`, whatever they own.
+    pub fn bans_unit(&self, player: &PlayerId, kind: crate::ruleset::UnitKind) -> bool {
+        self.unit_bans.contains(&kind)
+            || self
+                .player_unit_bans
+                .get(player)
+                .is_some_and(|kinds| kinds.contains(&kind))
+    }
 }
 
 fn deserialize_unit_kind_set<'de, D>(deserializer: D) -> Result<Vec<UnitKindId>, D::Error>

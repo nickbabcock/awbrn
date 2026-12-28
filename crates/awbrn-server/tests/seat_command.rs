@@ -14,6 +14,7 @@ fn two_player_setup(width: u8, height: u8) -> GameSetup {
         team: None,
         starting_funds: 1000,
         co: Co::Andy,
+        unit_bans: Vec::new(),
     };
     GameSetup {
         map: AwbrnMap::new(Dimensions::new(width, height), GraphicalTerrain::Plain),

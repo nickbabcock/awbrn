@@ -174,6 +174,7 @@ fn board(properties: &[(Pos, u16)]) -> State {
                 team: None,
                 starting_funds: 0,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             })
             .collect(),
         fog_enabled: false,

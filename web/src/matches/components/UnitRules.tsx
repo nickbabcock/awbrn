@@ -1,6 +1,6 @@
 /*
- * Unit bans and Lab units: the editor, the
- * read-back rows, and the one mark of the Lab rule.
+ * Unit bans and Lab units: the editors, the read-back rows, and the one mark
+ * of the Lab rule.
  */
 
 import { Icon } from "@astryxdesign/core/Icon";
@@ -16,22 +16,25 @@ import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
-import { unitSpriteStyle } from "#/components/game_sprites.ts";
+import { FactionLogo } from "#/components/FactionLogo.tsx";
+import { terrainSpriteStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronDown, IconChevronUp, IconLock } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import {
-  setUnitState,
+  isBannedForEverySeat,
+  LAB_SPRITE_INDEX,
+  setLabUnit,
+  setUnitBans,
   unitCatalog,
   unitGroups,
   unitName,
-  unitState,
   type UnitRules,
 } from "../unit_rules.ts";
-import { scopeChipStyles } from "./SeatBans.tsx";
+import { useBanScope } from "./SeatBans.tsx";
+import { TeamTag } from "./Teams.tsx";
 
 /** The rule's one phrase, everywhere it is said. */
 export const LAB_RULE = "Needs your own Lab";
@@ -63,22 +66,14 @@ export function UnitSprite({
 }
 
 /** The Lab rule's mark: `Lab`, or locked while you own no Lab. Its name is the rule. */
-export function LabTag({
-  id,
-  isLocked = false,
-  xstyle,
-}: {
-  id?: string;
-  isLocked?: boolean;
-  xstyle?: stylex.StyleXStyles;
-}) {
+export function LabTag({ id, isLocked = false }: { id?: string; isLocked?: boolean }) {
   return (
     <span
       aria-label={LAB_RULE}
       id={id}
       role="img"
       title={LAB_RULE}
-      {...stylex.props(styles.tag, isLocked && styles.tagLocked, xstyle)}
+      {...stylex.props(styles.tag, isLocked && styles.tagLocked)}
     >
       {isLocked ? <Icon icon={IconLock} size="xsm" xstyle={styles.tagLock} /> : null}
       Lab
@@ -86,115 +81,240 @@ export function LabTag({
   );
 }
 
-/**
- * The unit editor. A press sets a unit to the brush's state, and a second press
- * clears it; a group's key brushes the whole group. A map with no Lab has no
- * brush row, and a press bans.
- */
-export function UnitEditor({
+/** Every unit, a row to a domain. */
+function UnitBoard({
+  cell,
+  groupKey,
+}: {
+  cell: (kind: UnitKind) => ReactNode;
+  /** What stands at a row's head; without one, its name. */
+  groupKey?: (name: string, kinds: UnitKind[]) => ReactNode;
+}) {
+  return (
+    <VStack xstyle={styles.groups}>
+      {unitGroups.map(({ group, name }) => {
+        const kinds = unitCatalog
+          .filter((entry) => entry.group === group)
+          .map((entry) => entry.kind);
+        return (
+          <VStack aria-label={name} key={group} role="group" xstyle={styles.group}>
+            {groupKey ? (
+              groupKey(name, kinds)
+            ) : (
+              <b aria-hidden="true" {...stylex.props(styles.groupName, styles.groupHead)}>
+                {name}
+              </b>
+            )}
+            <HStack xstyle={styles.cells}>{kinds.map(cell)}</HStack>
+          </VStack>
+        );
+      })}
+    </VStack>
+  );
+}
+
+/** One unit to press, with its marks: Lab at the start, whose ban it is at the end. */
+function UnitCell({
+  corner,
   factionCode,
-  hasLab,
+  isBanned,
+  isDisabled = false,
+  isLab = false,
+  isListed = false,
+  isPressed,
+  kind,
+  onPress,
+  state,
+}: {
+  corner?: ReactNode;
+  factionCode: string;
+  isBanned: boolean;
+  isDisabled?: boolean;
+  isLab?: boolean;
+  /** On the list this board makes. */
+  isListed?: boolean;
+  isPressed: boolean;
+  kind: UnitKind;
+  onPress: () => void;
+  /** What the marks say, in words. */
+  state: readonly (string | false | undefined)[];
+}) {
+  return (
+    <button
+      aria-disabled={isDisabled ? true : undefined}
+      aria-label={[unitName(kind), ...state.filter(Boolean)].join(", ")}
+      aria-pressed={isPressed}
+      onClick={isDisabled ? undefined : onPress}
+      type="button"
+      {...stylex.props(
+        styles.key,
+        styles.cell,
+        isListed && styles.cellListed,
+        isDisabled && styles.cellLocked,
+      )}
+    >
+      <span {...stylex.props(styles.art)}>
+        <UnitSprite
+          factionCode={factionCode}
+          kind={kind}
+          xstyle={isBanned && styles.spriteBanned}
+        />
+        {isBanned ? <BannedBar /> : null}
+      </span>
+      <Text
+        color="inherit"
+        type="inherit"
+        xstyle={[styles.cellName, isBanned && styles.cellNameBanned]}
+      >
+        {unitName(kind)}
+      </Text>
+      {isLab ? (
+        <span aria-hidden="true" {...stylex.props(styles.cellMark, styles.cellLab)}>
+          Lab
+        </span>
+      ) : null}
+      {corner ? (
+        <span aria-hidden="true" {...stylex.props(styles.cellMark, styles.cellCorner)}>
+          {corner}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+/**
+ * The unit ban editor: whose bans, over every unit. A press bans a unit or
+ * lifts its ban, and a row's key does so for the row.
+ */
+export function UnitBanEditor({
+  factionCode,
+  onChange,
+  rules,
+  ...seats
+}: {
+  /** The army units are drawn in, but for one seat's own bans. */
+  factionCode: string;
+  factionCodes: readonly string[];
+  isAllLocked?: boolean;
+  lockedSlots?: ReadonlySet<number>;
+  names: readonly (string | null)[];
+  onChange: (rules: UnitRules) => void;
+  rules: UnitRules;
+  teams: readonly number[];
+}) {
+  const { all, banned, chips, hasTarget, marks, target } = useBanScope({
+    draft: rules.bans,
+    isSticky: true,
+    ...seats,
+  });
+  const inherited: ReadonlySet<UnitKind> = target === "all" ? new Set() : all;
+  const [only, second] = target === "all" ? [] : target;
+  const army =
+    (second === undefined && only !== undefined ? seats.factionCodes[only] : null) ?? factionCode;
+  const set = (kinds: readonly UnitKind[], isBanned: boolean) =>
+    onChange(setUnitBans(rules, target, kinds, isBanned));
+  return (
+    <VStack xstyle={styles.editor}>
+      {chips}
+      <UnitBoard
+        cell={(kind) => {
+          const isInherited = inherited.has(kind);
+          const isBanned = isInherited || banned.has(kind);
+          const mark = isBanned ? undefined : marks.get(kind);
+          const isLab = rules.labUnits.includes(kind);
+          return (
+            <UnitCell
+              corner={isInherited ? <span {...stylex.props(styles.cellAll)}>All</span> : mark?.mark}
+              factionCode={army}
+              isBanned={isBanned}
+              isDisabled={isInherited || !hasTarget}
+              isLab={isLab}
+              isPressed={isBanned}
+              key={kind}
+              kind={kind}
+              onPress={() => set([kind], !isBanned)}
+              state={[
+                isInherited ? "banned for every seat" : isBanned && "banned",
+                mark && `banned for ${mark.label}`,
+                isLab && "Lab only",
+              ]}
+            />
+          );
+        }}
+        groupKey={(name, kinds) => {
+          const own = kinds.filter((kind) => !inherited.has(kind));
+          const isBanned = own.every((kind) => banned.has(kind));
+          const word = isBanned ? "Allow all" : "Ban all";
+          return (
+            <button
+              aria-label={`${word}, ${name}`}
+              disabled={!hasTarget || own.length === 0}
+              onClick={() => set(own, !isBanned)}
+              type="button"
+              {...stylex.props(styles.key, styles.groupKey)}
+            >
+              <b {...stylex.props(styles.groupName)}>{name}</b>
+              {word}
+            </button>
+          );
+        }}
+      />
+    </VStack>
+  );
+}
+
+/** The Lab list's editor: what a player builds only while they own a Lab. */
+export function LabUnitEditor({
+  factionCode,
   onChange,
   rules,
 }: {
   factionCode: string;
-  hasLab: boolean;
   onChange: (rules: UnitRules) => void;
   rules: UnitRules;
 }) {
-  const [chosenBrush, setBrush] = useState<"banned" | "lab">("banned");
-  const brush = hasLab ? chosenBrush : "banned";
-
   return (
     <VStack xstyle={styles.editor}>
-      {hasLab ? (
-        <HStack
-          aria-label="Press to set"
-          onKeyDown={onRadioGroupKeyDown}
-          role="radiogroup"
-          xstyle={scopeChipStyles.chips}
-        >
-          {(["banned", "lab"] as const).map((state) => (
-            <button
-              aria-checked={brush === state}
-              key={state}
-              onClick={() => setBrush(state)}
-              role="radio"
-              tabIndex={brush === state ? 0 : -1}
-              type="button"
-              {...stylex.props(scopeChipStyles.chip, brush === state && scopeChipStyles.chipOn)}
-            >
-              {state === "banned" ? "Ban" : "Lab only"}
-            </button>
-          ))}
-        </HStack>
-      ) : null}
-      <VStack xstyle={styles.groups}>
-        {unitGroups.map(({ group, name }) => {
-          const kinds = unitCatalog
-            .filter((entry) => entry.group === group)
-            .map((entry) => entry.kind);
-          const isGroupSet = kinds.every((kind) => unitState(rules, kind) === brush);
-          const word = isGroupSet ? "Allow all" : brush === "banned" ? "Ban all" : "Lab only";
+      <HStack xstyle={styles.labHead}>
+        <span
+          aria-hidden="true"
+          style={terrainSpriteStyle(LAB_SPRITE_INDEX, 2)}
+          {...stylex.props(styles.sprite)}
+        />
+        <Text color="inherit" type="inherit" xstyle={styles.labRule}>
+          {LAB_RULE}
+        </Text>
+      </HStack>
+      <UnitBoard
+        cell={(kind) => {
+          const isLab = rules.labUnits.includes(kind);
+          const isBanned = isBannedForEverySeat(rules.bans, kind);
           return (
-            <VStack aria-label={name} key={group} role="group" xstyle={styles.group}>
-              <button
-                aria-label={`${word}, ${name}`}
-                onClick={() =>
-                  onChange(setUnitState(rules, kinds, isGroupSet ? "buildable" : brush))
-                }
-                type="button"
-                {...stylex.props(styles.key, styles.groupKey)}
-              >
-                <b {...stylex.props(styles.groupName)}>{name}</b>
-                {word}
-              </button>
-              <HStack xstyle={styles.cells}>
-                {kinds.map((kind) => {
-                  const state = unitState(rules, kind);
-                  return (
-                    <button
-                      aria-label={`${unitName(kind)}${state === "banned" ? ", banned" : state === "lab" ? ", Lab only" : ""}`}
-                      aria-pressed={state !== "buildable"}
-                      key={kind}
-                      onClick={() =>
-                        onChange(setUnitState(rules, [kind], state === brush ? "buildable" : brush))
-                      }
-                      type="button"
-                      {...stylex.props(styles.key, styles.cell, state === "lab" && styles.cellLab)}
-                    >
-                      <span {...stylex.props(styles.art)}>
-                        <UnitSprite
-                          factionCode={factionCode}
-                          kind={kind}
-                          xstyle={state === "banned" && styles.spriteBanned}
-                        />
-                        {state === "banned" ? <BannedBar /> : null}
-                      </span>
-                      <Text
-                        color="inherit"
-                        type="inherit"
-                        xstyle={[styles.cellName, state === "banned" && styles.cellNameBanned]}
-                      >
-                        {unitName(kind)}
-                      </Text>
-                      {state === "lab" ? <LabTag xstyle={styles.cellTag} /> : null}
-                    </button>
-                  );
-                })}
-              </HStack>
-            </VStack>
+            <UnitCell
+              factionCode={factionCode}
+              isBanned={isBanned}
+              isListed={isLab}
+              isPressed={isLab}
+              key={kind}
+              kind={kind}
+              onPress={() => onChange(setLabUnit(rules, kind, !isLab))}
+              state={[isBanned && "banned"]}
+            />
           );
-        })}
-      </VStack>
+        }}
+      />
     </VStack>
   );
 }
 
 /** A bar through a banned unit; its outline stays readable. */
-function BannedBar() {
+function BannedBar({ isSmall = false }: { isSmall?: boolean }) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 40 40" {...stylex.props(styles.bar)}>
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 40 40"
+      {...stylex.props(styles.bar, isSmall && styles.barSmall)}
+    >
       <path d="M4 36 36 4" />
     </svg>
   );
@@ -230,12 +350,15 @@ function RuleRow({
   itemSize,
   items,
   label,
+  name,
   named,
   note,
 }: {
   itemSize: number;
   items: readonly ReactNode[];
-  label: string;
+  label: ReactNode;
+  /** The row in words, which its key and its label say. */
+  name: string;
   /** The opened row's list of names; without one, the row opens only to wrap its items. */
   named?: ReactNode;
   /** Said under the closed row's items, and on the opened row's key line. */
@@ -251,7 +374,7 @@ function RuleRow({
   const opener = isOpen ? (
     <button
       aria-expanded="true"
-      aria-label="Show fewer"
+      aria-label={`Show fewer, ${name}`}
       onClick={() => setIsOpen(false)}
       type="button"
       {...stylex.props(styles.rowKey)}
@@ -261,7 +384,7 @@ function RuleRow({
   ) : hasKey ? (
     <button
       aria-expanded="false"
-      aria-label={named === undefined ? `Show all ${items.length}` : "Show names"}
+      aria-label={`${named === undefined ? `Show all ${items.length}` : "Show names"}, ${name}`}
       onClick={() => setIsOpen(true)}
       type="button"
       {...stylex.props(styles.rowKey, more > 0 && figureStyles.figure)}
@@ -273,9 +396,9 @@ function RuleRow({
   return (
     <>
       <HStack xstyle={[styles.row, !isOpen && note !== undefined && styles.rowNoted]}>
-        <Text color="inherit" type="inherit" xstyle={styles.rowLabel}>
+        <span aria-label={name} role="img" {...stylex.props(styles.rowLabel)}>
           {label}
-        </Text>
+        </span>
         <VStack xstyle={styles.rowBody}>
           {isNamedOpen ? (
             note ? (
@@ -320,35 +443,48 @@ export function CoRow({ coIds, label }: { coIds: readonly number[]; label: strin
         <CoFace coKey={co.key} key={co.key} xstyle={styles.sprite} />
       ))}
       label={label}
+      name={label}
     />
   );
 }
 
-/** A unit row of the read-back, in the reader's army. */
+/** A unit row of the read-back, in the reader's army: banned units, or Lab units and their rule. */
 export function UnitRow({
   factionCode,
   isLab = false,
   kinds,
   label,
+  name,
 }: {
   factionCode: string;
-  /** Lab units say the rule. */
   isLab?: boolean;
   kinds: readonly UnitKind[];
-  label: string;
+  label?: ReactNode;
+  /** The row in words. */
+  name: string;
 }) {
+  const sprite = (kind: UnitKind, isLabeled: boolean) => (
+    <span key={kind} {...stylex.props(styles.rowUnit)}>
+      <UnitSprite
+        factionCode={factionCode}
+        isLabeled={isLabeled}
+        kind={kind}
+        xstyle={!isLab && styles.spriteBanned}
+      />
+      {isLab ? null : <BannedBar isSmall />}
+    </span>
+  );
   return (
     <RuleRow
       itemSize={32}
-      items={kinds.map((kind) => (
-        <UnitSprite factionCode={factionCode} isLabeled key={kind} kind={kind} />
-      ))}
+      items={kinds.map((kind) => sprite(kind, true))}
       label={label}
+      name={name}
       named={
         <ul {...stylex.props(styles.named)}>
           {kinds.map((kind) => (
             <li key={kind} {...stylex.props(styles.namedItem)}>
-              <UnitSprite factionCode={factionCode} kind={kind} />
+              {sprite(kind, false)}
               <Text color="inherit" type="inherit" xstyle={styles.namedName}>
                 {unitName(kind)}
               </Text>
@@ -358,6 +494,35 @@ export function UnitRow({
       }
       note={isLab ? LAB_RULE : undefined}
     />
+  );
+}
+
+/** Whose own bans a unit row holds: the side's tag, and its seats' numbers and crests unless it is all of them. */
+export function SeatsLabel({
+  factionCodes,
+  isWholeSide,
+  slots,
+  team,
+  viewerTeam,
+}: {
+  factionCodes: readonly string[];
+  isWholeSide: boolean;
+  slots: readonly number[];
+  team: number | null;
+  viewerTeam: number | null;
+}) {
+  return (
+    <span {...stylex.props(styles.seats)}>
+      {team !== null ? <TeamTag isDecorative isMine={team === viewerTeam} team={team} /> : null}
+      {isWholeSide
+        ? null
+        : slots.map((slot) => (
+            <span key={slot} {...stylex.props(figureStyles.figure, styles.seat)}>
+              {slot + 1}
+              <FactionLogo factionCode={factionCodes[slot] ?? "os"} isLabelHidden size={14} />
+            </span>
+          ))}
+    </span>
   );
 }
 
@@ -628,6 +793,8 @@ const styles = stylex.create({
     minBlockSize: { default: "64px", [pageLayout.phoneMedia]: "44px" },
     paddingInline: { default: 0, [pageLayout.phoneMedia]: "12px" },
     boxShadow: `inset 0 0 0 2px ${awbrnVars.ruleStrong}`,
+    color: { default: colorVars["--color-text-primary"], ":disabled": awbrnVars.textTertiary },
+    cursor: { default: "pointer", ":disabled": "default" },
     fontFamily: awbrnVars.fontUi,
     fontSize: awbrnVars.text12,
     fontWeight: 750,
@@ -638,6 +805,9 @@ const styles = stylex.create({
     fontStretch: "62%",
     fontWeight: 820,
     lineHeight: "26px",
+  },
+  groupHead: {
+    paddingBlockStart: { default: "20px", [pageLayout.phoneMedia]: 0 },
   },
   cells: {
     display: {
@@ -666,11 +836,13 @@ const styles = stylex.create({
     paddingBlock: "12px 6px",
     paddingInline: 0,
   },
-  cellLab: {
-    backgroundColor: {
-      default: awbrnVars.paperWell,
-      ":hover": awbrnVars.paperWell,
-    },
+  cellLocked: {
+    backgroundColor: { default: "transparent", ":hover": "transparent" },
+    cursor: "default",
+  },
+  cellListed: {
+    backgroundColor: { default: awbrnVars.mark, ":hover": awbrnVars.mark },
+    color: awbrnVars.onMark,
   },
   art: {
     position: "relative",
@@ -693,6 +865,10 @@ const styles = stylex.create({
     stroke: awbrnVars.textOnInkStrong,
     strokeWidth: 3,
   },
+  barSmall: {
+    inlineSize: "32px",
+    blockSize: "32px",
+  },
   cellName: {
     maxInlineSize: "100%",
     overflow: "hidden",
@@ -704,21 +880,63 @@ const styles = stylex.create({
   },
   cellNameBanned: {
     color: awbrnVars.textTertiary,
-    textDecoration: "line-through",
   },
-  cellTag: {
+  cellMark: {
     position: "absolute",
-    insetBlockStart: "-7px",
-    insetInlineEnd: "-3px",
-    blockSize: "18px",
-    fontSize: awbrnVars.text11_5,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}, 0 0 0 2px ${awbrnVars.sheet}`,
+    insetBlockStart: 0,
+    fontSize: awbrnVars.text12,
+    fontWeight: 750,
+    lineHeight: "20px",
+  },
+  // In from the edges on a desk, so two cells' marks do not run together.
+  cellLab: {
+    insetInlineStart: { default: "6px", [pageLayout.phoneMedia]: 0 },
+    paddingInline: "4px",
+    backgroundColor: awbrnVars.ink950,
+  },
+  cellCorner: {
+    insetInlineEnd: { default: "6px", [pageLayout.phoneMedia]: 0 },
+  },
+  cellAll: {
+    display: "block",
+    paddingInline: "4px",
+    backgroundColor: awbrnVars.ink950,
+  },
+  labHead: {
+    alignItems: "end",
+    gap: "12px",
+    paddingBlock: "4px 14px",
+    paddingInline: { default: "20px", [pageLayout.phoneMedia]: "16px" },
+    borderBlockEndColor: awbrnVars.rule,
+    borderBlockEndStyle: "solid",
+    borderBlockEndWidth: "1px",
+  },
+  labRule: {
+    paddingBlockEnd: "5px",
+    fontSize: awbrnVars.text15,
+    fontWeight: 650,
+  },
+  rowUnit: {
+    position: "relative",
+    display: "block",
+    flexShrink: 0,
+  },
+  seats: {
+    display: "inline-flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "6px",
+  },
+  seat: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
   },
   well: {
     display: "grid",
     gridTemplateColumns: {
-      default: "max-content minmax(0, 1fr) 40px",
-      [pageLayout.phoneMedia]: "max-content minmax(0, 1fr) 36px",
+      default: "fit-content(40%) minmax(0, 1fr) 40px",
+      [pageLayout.phoneMedia]: "fit-content(40%) minmax(0, 1fr) 36px",
     },
     columnGap: "10px",
     rowGap: "4px",

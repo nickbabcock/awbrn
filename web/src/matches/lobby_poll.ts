@@ -45,6 +45,7 @@ export function lobbySignature(match: MatchSnapshot): string {
     match.phase,
     match.settings.teams,
     match.settings.seatBannedCoIds,
+    match.settings.seatUnitBans,
     match.participants.map((participant) => [
       participant.slotIndex,
       participant.userId,

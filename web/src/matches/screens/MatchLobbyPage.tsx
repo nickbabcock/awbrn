@@ -29,11 +29,14 @@ import {
 } from "#/matches/lobby_poll.ts";
 import { invitePath, lobbyStatus } from "#/matches/lobby_status.ts";
 import { ordinal } from "#/matches/match_history.ts";
-import { banDraft, seatBans, seatsAlike, type BanDraft } from "#/matches/co_bans.ts";
+import { isDraftAlike, type BanDraft } from "#/matches/ban_lists.ts";
+import { banDraft, seatBans, seatsAlike } from "#/matches/co_bans.ts";
 import { Restrictions } from "#/matches/components/Restrictions.tsx";
 import { BanEditor } from "#/matches/components/SeatBans.tsx";
+import { UnitBanEditor } from "#/matches/components/UnitRules.tsx";
 import { TeamKey, TeamShape, TeamTag } from "#/matches/components/Teams.tsx";
-import { labTiles } from "#/matches/unit_rules.ts";
+import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import { labTiles, unitRules, type UnitRules } from "#/matches/unit_rules.ts";
 import { mutateMatchFn } from "#/matches/matches.functions.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { useActor } from "#/auth/useActor.ts";
@@ -230,12 +233,15 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const areBansAlike = seatsAlike(match.settings, match.maxPlayers);
   // A 1v1 always waits on an open seat, so there the host's Edit shows only
   // once the lists differ: an ordinary 1v1 lobby stays as it was.
-  const canEditBans =
-    isHost && lockedBanSlots.size < match.maxPlayers && (match.maxPlayers > 2 || !areBansAlike);
+  const units = unitRules(match.settings, match.maxPlayers);
+  const hasEditableSeat = isHost && lockedBanSlots.size < match.maxPlayers;
+  const canEditBans = hasEditableSeat && (match.maxPlayers > 2 || !areBansAlike);
+  const canEditUnits = hasEditableSeat && (match.maxPlayers > 2 || !isDraftAlike(units.bans));
 
   // The lists as the editor opened, so a close saves only what this editor
   // changed, never an older copy of a seat edited elsewhere meanwhile.
   const [banEdit, setBanEdit] = useState<{ opened: BanDraft; draft: BanDraft } | null>(null);
+  const [unitEdit, setUnitEdit] = useState<{ opened: UnitRules; draft: UnitRules } | null>(null);
 
   // A seat opens on a commander (the player's last, else Andy), so the
   // briefing leads with a face and Ready is the filled key from the first look,
@@ -298,22 +304,27 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
    * seat, so a CPU picks again at most once and nobody watches a list change
    * face by face.
    */
-  async function saveSeatBans(opened: BanDraft, draft: BanDraft): Promise<void> {
+  async function saveSeatBans<T>(
+    opened: BanDraft<T>,
+    draft: BanDraft<T>,
+    kind: "bans" | "units",
+    listFor: (own: T[]) => { coIds: number[] } | { unitBans: UnitKind[] },
+  ): Promise<void> {
     if (pendingAction !== null || !isLobby) return;
-    const changed = draft.seats.flatMap((coIds, slotIndex) =>
-      !lockedBanSlots.has(slotIndex) && coIds.join() !== opened.seats[slotIndex]!.join()
-        ? [{ slotIndex, coIds }]
+    const changed = draft.seats.flatMap((own, slotIndex) =>
+      !lockedBanSlots.has(slotIndex) && own.join() !== opened.seats[slotIndex]!.join()
+        ? [{ slotIndex, ...listFor(own) }]
         : [],
     );
     if (changed.length === 0) return;
-    setPendingAction("bans");
+    setPendingAction(kind);
     setActionError(null);
     try {
       // A poll already in flight would land the old lists over the saved ones.
       await queryClient.cancelQueries({ queryKey: detailQueryOptions.queryKey });
-      for (const { slotIndex, coIds } of changed) {
+      for (const change of changed) {
         const response = await mutateMatchFn({
-          data: { matchId, action: { action: "setSeatBans", slotIndex, coIds } },
+          data: { matchId, action: { action: "setSeatBans", ...change } },
         });
         queryClient.setQueryData(detailQueryOptions.queryKey, response.match);
       }
@@ -338,10 +349,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const isLocked = pendingAction !== null || seatChanges.intents.size > 0 || !isLobby;
   const mapName = mapData?.metadata.name ?? mapEntry?.name ?? `Map ${match.mapId}`;
   const faction = seat ? getFactionById(seat.factionId) : null;
-  const unitBans = match.settings.unitBans ?? [];
-  const labUnits = match.settings.labUnits ?? [];
   // With Lab units set, the picture marks where the Labs stand.
-  const markedLabs = labUnits.length > 0 && mapData ? labTiles(mapData.terrain) : undefined;
+  const markedLabs = units.labUnits.length > 0 && mapData ? labTiles(mapData.terrain) : undefined;
   // Units are drawn in the reader's army.
   const unitFactionCode = faction?.code ?? factionCodeFor(0);
   const savingIntent =
@@ -469,6 +478,18 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
       xstyle={styles.bansEdit}
     />
   );
+  const unitEditKey = (
+    <Button
+      isDisabled={isLocked}
+      isLoading={pendingAction === "units"}
+      aria-label="Edit units"
+      label="Edit"
+      onClick={() => setUnitEdit({ opened: units, draft: units })}
+      size="sm"
+      xstyle={styles.bansEdit}
+    />
+  );
+  const seatNames = slots.map((slotIndex) => participantsBySlot.get(slotIndex)?.userName ?? null);
   // Two armies are the stage itself; a list is for a crowded table, or one player in both seats.
   const isSeatList = match.maxPlayers > 2 || match.settings.hotseatEnabled;
   // The open seat stands on the stage, so its status is only heard there.
@@ -726,7 +747,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                     teams={teams}
                     tierList={tierList}
                     unitFactionCode={unitFactionCode}
-                    units={{ labUnits, unitBans }}
+                    unitKey={canEditUnits ? unitEditKey : null}
+                    units={units}
                     viewerSlots={ownedSlots}
                     viewerTeam={viewerTeam}
                   />
@@ -796,7 +818,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           onOpenChange={(isOpen) => {
             if (isOpen || banEdit === null) return;
             setBanEdit(null);
-            void saveSeatBans(banEdit.opened, banEdit.draft);
+            void saveSeatBans(banEdit.opened, banEdit.draft, "bans", (coIds) => ({ coIds }));
           }}
           title="Commanders"
           width={1080}
@@ -807,10 +829,36 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
               factionCodes={slots.map(factionCodeFor)}
               isAllLocked
               lockedSlots={lockedBanSlots}
-              names={slots.map((slotIndex) => participantsBySlot.get(slotIndex)?.userName ?? null)}
+              names={seatNames}
               onChange={(draft) => setBanEdit({ ...banEdit, draft })}
               teams={teams}
               tierList={tierList}
+            />
+          ) : null}
+        </ModalSheet>
+
+        <ModalSheet
+          isOpen={unitEdit !== null}
+          onOpenChange={(isOpen) => {
+            if (isOpen || unitEdit === null) return;
+            setUnitEdit(null);
+            void saveSeatBans(unitEdit.opened.bans, unitEdit.draft.bans, "units", (unitBans) => ({
+              unitBans,
+            }));
+          }}
+          title="Units"
+          width={760}
+        >
+          {unitEdit ? (
+            <UnitBanEditor
+              factionCode={unitFactionCode}
+              factionCodes={slots.map(factionCodeFor)}
+              isAllLocked
+              lockedSlots={lockedBanSlots}
+              names={seatNames}
+              onChange={(draft) => setUnitEdit({ ...unitEdit, draft })}
+              rules={unitEdit.draft}
+              teams={teams}
             />
           ) : null}
         </ModalSheet>

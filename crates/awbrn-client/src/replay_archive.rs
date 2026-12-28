@@ -24,6 +24,8 @@ pub struct AwbrnReplayPlayer {
     pub team: Option<NonZeroU8>,
     pub starting_funds: u32,
     pub co_id: u32,
+    #[serde(default)]
+    pub unit_bans: Vec<awvm::ruleset::UnitKind>,
 }
 
 /// The setup a match started from, as the server archived it.
@@ -101,6 +103,7 @@ impl AwbrnReplayFile {
                     team: player.team,
                     starting_funds: player.starting_funds,
                     co,
+                    unit_bans: player.unit_bans.clone(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

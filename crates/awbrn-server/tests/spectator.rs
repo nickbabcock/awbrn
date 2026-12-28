@@ -44,6 +44,7 @@ fn mirrored_setup() -> GameSetup {
         team: None,
         starting_funds: 1000,
         co: Co::Sonja,
+        unit_bans: Vec::new(),
     };
     let mut map = AwbrnMap::new(Dimensions::new(WIDTH, 3), GraphicalTerrain::Plain);
     for x in 0..WIDTH {

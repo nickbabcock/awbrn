@@ -37,12 +37,14 @@ fn contested_setup(fog: bool) -> GameSetup {
                 team: None,
                 starting_funds: 10_000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
             PlayerSetup {
                 faction: PlayerFaction::BlueMoon,
                 team: None,
                 starting_funds: 10_000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
         ],
         fog_enabled: fog,
@@ -554,6 +556,7 @@ fn fogged_battle(actions: usize) -> (GameSetup, Vec<StoredActionEvent>) {
             team: None,
             starting_funds: 5_000,
             co: Co::Andy,
+            unit_bans: Vec::new(),
         })
         .collect();
     let armies: Vec<_> = players.iter().map(|player| player.faction).collect();
@@ -690,12 +693,14 @@ fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
                 team: None,
                 starting_funds: 0,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
             PlayerSetup {
                 faction: PlayerFaction::BlueMoon,
                 team: None,
                 starting_funds: 0,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
         ],
         fog_enabled: true,

@@ -298,6 +298,7 @@ c35c5ad4d7c2abd6  obs=4 ev=3  movement/teleporter-hidden-trap.json
 a667b0972784b891  obs=2 ev=2  production/lab-unit-owned-lab.json
 27fbb3b44f4ff618  obs=4 ev=0  production/lab-unit-teammate-lab.json
 4b82cfba7fa7ddf4  obs=2 ev=2  production/lab-unit-unlisted-kind.json
+72daa223f586ddb3  obs=2 ev=0  production/player-unit-ban.json
 63915ad9ae652551  obs=2 ev=2  production/produce-infantry-on-base.json
 3543ee59476ff5a3  obs=2 ev=0  production/produce-insufficient-funds.json
 744463c9bfc742fc  obs=2 ev=0  production/produce-occupied-facility.json

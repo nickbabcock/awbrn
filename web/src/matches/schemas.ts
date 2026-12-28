@@ -154,6 +154,9 @@ export const matchSettingsSchema = z
     // Unit kinds nobody may build, and those a player builds only while they
     // own a Lab. Both are fixed once the lobby opens; absent is empty.
     unitBans: unitKindsSchema.optional(),
+    // Each seat's own unit bans on top of `unitBans`, by slot index. Absent
+    // while no seat adds any.
+    seatUnitBans: z.array(unitKindsSchema).max(MAX_MATCH_SEATS).optional(),
     labUnits: unitKindsSchema.optional(),
     // Every match runs on a clock, so the settings always name one.
     clock: matchClockSchema,
@@ -224,11 +227,13 @@ export const matchMutationRequestSchema = z.discriminatedUnion("action", [
     slotIndex: slotIndexSchema,
     team: z.number().int().min(1).max(MAX_SIDES),
   }),
-  // Host only, in the lobby: an open or CPU seat's own bans.
+  // Host only, in the lobby: an open or CPU seat's own bans. A list left out
+  // stays as it is.
   z.object({
     action: z.literal("setSeatBans"),
     slotIndex: slotIndexSchema,
-    coIds: z.array(catalogIdSchema).max(MAX_ID_LIST),
+    coIds: z.array(catalogIdSchema).max(MAX_ID_LIST).optional(),
+    unitBans: unitKindsSchema.optional(),
   }),
   z.object({
     action: z.literal("updateParticipant"),
@@ -478,6 +483,8 @@ export const matchSetupPlayerSchema = z.object({
   team: z.number().int().min(1).max(MAX_SIDES).nullable(),
   startingFunds: z.number().int().nonnegative(),
   coId: z.number().int(),
+  /** Unit kinds this seat may not build, on top of the match's own bans. */
+  unitBans: z.array(unitKindSchema).default([]),
 });
 
 /** How a match's secret seed is stored: 32 lowercase hexadecimal digits. */

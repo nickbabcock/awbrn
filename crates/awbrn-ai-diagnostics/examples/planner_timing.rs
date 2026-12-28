@@ -159,6 +159,7 @@ fn crowded_state(map: &str, seats: usize, fog: bool, seed: u64) -> State {
             team: None,
             starting_funds: 0,
             co: awbrn_types::Co::Andy,
+            unit_bans: Vec::new(),
         })
         .collect();
     state_from_setup(&GameSetup {

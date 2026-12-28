@@ -37,11 +37,12 @@ import {
 } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry, MapCatalogFilter } from "#/maps/schemas.ts";
 import { aiSeatName } from "#/matches/ai_profiles.ts";
-import { banDraft, seatListsFor, type BanDraft } from "#/matches/co_bans.ts";
+import { storedSeats, type BanDraft } from "#/matches/ban_lists.ts";
+import { banDraft } from "#/matches/co_bans.ts";
 import { ClockSettings, validateClock } from "#/matches/components/ClockSettings.tsx";
 import { Restrictions } from "#/matches/components/Restrictions.tsx";
 import { BanEditor } from "#/matches/components/SeatBans.tsx";
-import { UnitEditor } from "#/matches/components/UnitRules.tsx";
+import { LabUnitEditor, UnitBanEditor } from "#/matches/components/UnitRules.tsx";
 import { TeamShape } from "#/matches/components/Teams.tsx";
 import { NO_AI_SEATS, SeatRoster } from "#/matches/components/SeatRoster.tsx";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
@@ -55,7 +56,13 @@ import {
 } from "#/matches/schemas.ts";
 import { humanTextProblem, normalizeHumanText } from "#/utils/human_text.ts";
 import { splitTeams } from "#/matches/teams.ts";
-import { labTiles, NO_UNIT_RULES, unitRulesForMap, type UnitRules } from "#/matches/unit_rules.ts";
+import {
+  labTiles,
+  NO_UNIT_RULES,
+  unitRules,
+  unitRulesForMap,
+  type UnitRules,
+} from "#/matches/unit_rules.ts";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { setupStyles } from "#/play/setup.tsx";
@@ -96,7 +103,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   // The map the player chose. Until they choose, the form stands on a default.
   const [pickedMap, setPickedMap] = useState<MapCatalogEntry | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const [restricting, setRestricting] = useState<"commanders" | "units" | null>(null);
+  const [restricting, setRestricting] = useState<"commanders" | "units" | "labs" | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const fundsRef = useRef<HTMLInputElement>(null);
 
@@ -157,6 +164,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
     setPickedArmies(null);
     setTeams(null);
     setBans((current) => ({ all: current.all, seats: [] }));
+    setUnits((current) => ({ ...current, bans: { all: current.bans.all, seats: [] } }));
     // A name the player cleared follows the map again.
     if (!ownName?.trim()) setOwnName(null);
   }
@@ -257,7 +265,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         mapRevisionQueryOptions(selectedMap.mapId, selectedMap.revision),
       );
       const armies = armiesFor(chosenRevision.slotFactionIds);
-      const unitRules = unitRulesForMap(units, labTiles(chosenRevision.terrain).length > 0);
+      const chosenUnits = unitRulesForMap(shownUnits, labTiles(chosenRevision.terrain).length > 0);
       const match = await createMatchMutation.mutateAsync({
         data: {
           name: normalizedName,
@@ -268,10 +276,11 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
             startingFunds,
             hotseatEnabled,
             bannedCoIds: bans.all,
-            seatBannedCoIds: seatListsFor(bans.seats, selectedMap.playerCount),
+            seatBannedCoIds: storedSeats(draft.seats),
             teams: teams ? [...teams] : undefined,
-            unitBans: [...unitRules.unitBans],
-            labUnits: [...unitRules.labUnits],
+            unitBans: chosenUnits.bans.all,
+            seatUnitBans: storedSeats(chosenUnits.bans.seats),
+            labUnits: [...chosenUnits.labUnits],
             clock,
           },
           aiSeats: [...aiSeats].map(([slotIndex, profileId]) => ({
@@ -313,8 +322,17 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const isSignedIn = session !== null;
   const seatCount = selectedMap?.playerCount ?? 0;
   const draft = banDraft({ bannedCoIds: bans.all, seatBannedCoIds: bans.seats }, seatCount);
+  const shownUnits = unitRules(
+    { unitBans: units.bans.all, seatUnitBans: units.bans.seats, labUnits: units.labUnits },
+    seatCount,
+  );
   const lists = { bannedCoIds: draft.all, seatBannedCoIds: draft.seats };
   const shownFactionCodes = shownArmies.map((factionId) => getFactionById(factionId)?.code ?? "os");
+  const seatNames = shownFactionCodes.map((_, slotIndex) => {
+    if (slotIndex === hostSlot) return session?.user.name ?? "You";
+    const profileId = aiSeats.get(slotIndex);
+    return profileId ? aiSeatName(profileId) : null;
+  });
   const tierList = coTierListFor({ fogEnabled, playerCount: selectedMap?.playerCount ?? 2 });
   const hostFactionCode = shownFactionCodes[hostSlot] ?? "os";
   const filterBar = (
@@ -376,6 +394,11 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         xstyle={isDock ? setupStyles.dockKey : undefined}
       />
     );
+
+  function changeUnits(next: UnitRules): void {
+    setCreateError(null);
+    setUnits(next);
+  }
 
   // A search left behind would narrow what the arrows turn through, unseen.
   function closePicker(): void {
@@ -579,7 +602,16 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                       size="sm"
                     />
                   }
-                  units={units}
+                  hasLab={hasLab === true}
+                  labKey={
+                    <Button
+                      aria-label="Edit Lab only units"
+                      label="Edit"
+                      onClick={() => setRestricting("labs")}
+                      size="sm"
+                    />
+                  }
+                  units={shownUnits}
                   viewerSlots={[hostSlot]}
                   viewerTeam={teams?.[hostSlot] ?? null}
                 />
@@ -704,11 +736,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
             <BanEditor
               draft={draft}
               factionCodes={shownFactionCodes}
-              names={shownFactionCodes.map((_, slotIndex) => {
-                if (slotIndex === hostSlot) return session?.user.name ?? "You";
-                const profileId = aiSeats.get(slotIndex);
-                return profileId ? aiSeatName(profileId) : null;
-              })}
+              names={seatNames}
               onChange={(next) => {
                 setCreateError(null);
                 setBans(next);
@@ -726,14 +754,28 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           width={760}
         >
           {restricting === "units" ? (
-            <UnitEditor
+            <UnitBanEditor
               factionCode={hostFactionCode}
-              hasLab={hasLab === true}
-              onChange={(next) => {
-                setCreateError(null);
-                setUnits(next);
-              }}
-              rules={units}
+              factionCodes={shownFactionCodes}
+              names={seatNames}
+              onChange={changeUnits}
+              rules={shownUnits}
+              teams={teams ?? []}
+            />
+          ) : null}
+        </ModalSheet>
+
+        <ModalSheet
+          isOpen={restricting === "labs"}
+          onOpenChange={(isOpen) => setRestricting(isOpen ? "labs" : null)}
+          title="Lab only"
+          width={760}
+        >
+          {restricting === "labs" ? (
+            <LabUnitEditor
+              factionCode={hostFactionCode}
+              onChange={changeUnits}
+              rules={shownUnits}
             />
           ) : null}
         </ModalSheet>

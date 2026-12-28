@@ -5,14 +5,21 @@ import type { ReactNode } from "react";
 import type { CoTierList } from "#/co_tiers.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { seatBans, seatsAlike, type SeatBanLists } from "../co_bans.ts";
-import type { UnitRules } from "../unit_rules.ts";
+import { isDraftAlike } from "../ban_lists.ts";
+import { slotsOn, teamLetter } from "../teams.ts";
+import { unitLines, unitList, type UnitRules } from "../unit_rules.ts";
 import { BanLines } from "./SeatBans.tsx";
-import { CoRow, RuleWell, UnitRow } from "./UnitRules.tsx";
+import { CoRow, RuleWell, SeatsLabel, UnitRow } from "./UnitRules.tsx";
 
-/** What a match allows: a row for its commanders and one for its units, said even when all are. */
+/**
+ * What a match allows: a row for its commanders and one for its units, said
+ * even when all are, and one for its Lab units where there may be any.
+ */
 export function Restrictions({
   commanderKey,
   factionCodes,
+  hasLab = false,
+  labKey,
   lists,
   teams,
   tierList,
@@ -26,6 +33,10 @@ export function Restrictions({
   commanderKey?: ReactNode;
   /** Every seat's army, by slot index. */
   factionCodes: readonly string[];
+  /** Whether the reader may still list Lab units, so an empty list is said too. */
+  hasLab?: boolean;
+  /** The key that edits the Lab units, where the reader may. */
+  labKey?: ReactNode;
   lists: SeatBanLists;
   teams: readonly number[];
   tierList: CoTierList;
@@ -37,7 +48,10 @@ export function Restrictions({
   viewerSlots: readonly number[];
   viewerTeam: number | null;
 }) {
-  const { labUnits, unitBans } = units;
+  const { bans, labUnits } = units;
+  const isBansAlike = isDraftAlike(bans);
+  const own = isBansAlike ? [] : unitLines(bans, teams);
+  const bannedForAll = isBansAlike ? unitList([...bans.all, ...(bans.seats[0] ?? [])]) : bans.all;
   const isAlike = seatsAlike(lists, factionCodes.length);
   const shared = [...seatBans(lists, 0)];
   return (
@@ -59,17 +73,51 @@ export function Restrictions({
         ) : null}
       </Restriction>
       <Restriction editKey={unitKey} label="Units">
-        {unitBans.length + labUnits.length > 0 ? (
+        {bannedForAll.length + own.length > 0 ? (
           <RuleWell>
-            {unitBans.length > 0 ? (
-              <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Banned" />
+            {bannedForAll.length > 0 ? (
+              <UnitRow
+                factionCode={unitFactionCode}
+                kinds={bannedForAll}
+                label={isBansAlike ? "Banned" : "All"}
+                name={isBansAlike ? "Banned" : "Banned, every seat"}
+              />
             ) : null}
-            {labUnits.length > 0 ? (
-              <UnitRow factionCode={unitFactionCode} isLab kinds={labUnits} label="Lab only" />
-            ) : null}
+            {own.map(({ kinds, slots, team }) => {
+              const isWholeSide = team !== null && slotsOn(teams, team).length === slots.length;
+              const side = team === null ? "" : `Team ${teamLetter(team)}, `;
+              const numbers = slots.map((slot) => slot + 1).join(", ");
+              const isMine = slots.some((slot) => viewerSlots.includes(slot));
+              return (
+                <UnitRow
+                  factionCode={factionCodes[slots[0]!] ?? unitFactionCode}
+                  key={`${slots.join()}:${kinds.join()}`}
+                  kinds={kinds}
+                  label={
+                    <SeatsLabel
+                      factionCodes={factionCodes}
+                      isWholeSide={isWholeSide}
+                      slots={slots}
+                      team={team}
+                      viewerTeam={viewerTeam}
+                    />
+                  }
+                  name={`Banned, ${side}${slots.length > 1 ? "seats" : "seat"} ${numbers}${isMine ? ", yours" : ""}`}
+                />
+              );
+            })}
           </RuleWell>
         ) : null}
       </Restriction>
+      {hasLab || labUnits.length > 0 ? (
+        <Restriction editKey={labKey} empty="None" label="Lab only">
+          {labUnits.length > 0 ? (
+            <RuleWell>
+              <UnitRow factionCode={unitFactionCode} isLab kinds={labUnits} name="Lab only" />
+            </RuleWell>
+          ) : null}
+        </Restriction>
+      ) : null}
     </VStack>
   );
 }
@@ -78,11 +126,14 @@ export function Restrictions({
 function Restriction({
   children,
   editKey,
+  empty = "All allowed",
   label,
 }: {
   /** Null while everything is allowed. */
   children: ReactNode;
   editKey?: ReactNode;
+  /** Said while there is nothing to show. */
+  empty?: string;
   label: string;
 }) {
   return (
@@ -93,7 +144,7 @@ function Restriction({
         </Text>
         {children === null ? (
           <Text color="secondary" xstyle={styles.allowed}>
-            All allowed
+            {empty}
           </Text>
         ) : null}
         {editKey ? (

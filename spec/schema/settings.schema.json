@@ -35,6 +35,15 @@
       "uniqueItems": true,
       "items": { "$ref": "common.schema.json#/$defs/unit-kind-id" }
     },
+    "player_unit_bans": {
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/player-id" },
+      "additionalProperties": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": { "$ref": "common.schema.json#/$defs/unit-kind-id" }
+      }
+    },
     "commander_bans": {
       "type": "object",
       "additionalProperties": false,

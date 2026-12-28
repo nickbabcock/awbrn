@@ -1,12 +1,24 @@
 /**
- * Unit bans and Lab units: two match-wide lists of unit kinds.
+ * Unit bans, per seat, and Lab units, for the whole match.
  *
- * A banned kind is built by nobody. A Lab unit is built only by a player who
- * owns a Lab of their own. The engine rules on both
- * (`spec/semantics/production.md`); this module only says what the lists are.
+ * A seat never builds a kind banned for All or for itself. A Lab unit is built
+ * only by a player who owns a Lab of their own. A ban beats the Lab. The
+ * engine rules on both (`spec/semantics/production.md`); this module only says
+ * what the lists are.
  */
 
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import {
+  canonicalDraft,
+  draftOf,
+  ownLines,
+  ownList,
+  setDraftBans,
+  storedSeats,
+  type BanCatalog,
+  type BanDraft,
+} from "./ban_lists.ts";
+import { slotsOn } from "./teams.ts";
 
 export type UnitGroup = "ground" | "air" | "sea";
 
@@ -69,34 +81,102 @@ export function unitList(kinds: Iterable<string>): UnitKind[] {
     .sort((left, right) => catalogOrder.get(left)! - catalogOrder.get(right)!);
 }
 
-/** The two lists. A kind is in at most one of them; in neither, anyone may build it. */
+/** What the match stores. */
+export interface UnitSettings {
+  unitBans?: readonly UnitKind[];
+  seatUnitBans?: readonly (readonly UnitKind[])[];
+  labUnits?: readonly UnitKind[];
+}
+
+/** What the editors hold. A Lab unit may be banned for a seat, but never for All. */
 export interface UnitRules {
-  unitBans: readonly UnitKind[];
+  bans: BanDraft<UnitKind>;
   labUnits: readonly UnitKind[];
 }
 
-export const NO_UNIT_RULES: UnitRules = { unitBans: [], labUnits: [] };
+export const NO_UNIT_RULES: UnitRules = { bans: { all: [], seats: [] }, labUnits: [] };
 
-export type UnitState = "buildable" | "banned" | "lab";
+/** A seat may lose every kind: its army is then the one the map deploys. */
+const unitBanCatalog: BanCatalog<UnitKind> = { list: unitList, leavesEnough: () => true };
 
-export function unitState(rules: UnitRules, kind: UnitKind): UnitState {
-  if (rules.unitBans.includes(kind)) return "banned";
-  if (rules.labUnits.includes(kind)) return "lab";
-  return "buildable";
+/** The rules with a list for each of `seatCount` seats. */
+export function unitRules(settings: UnitSettings, seatCount: number): UnitRules {
+  return {
+    bans: draftOf(settings.unitBans ?? [], settings.seatUnitBans, seatCount),
+    labUnits: settings.labUnits ?? [],
+  };
 }
 
-/** Put every one of `kinds` in `state`, taking each out of the other list. */
-export function setUnitState(
-  rules: UnitRules,
-  kinds: readonly UnitKind[],
-  state: UnitState,
-): UnitRules {
-  const moving = new Set(kinds);
-  const keep = (list: readonly UnitKind[]) => list.filter((kind) => !moving.has(kind));
+/** The rules as a new match stores them. A kind every seat bans is no Lab unit. */
+export function canonicalUnits(settings: UnitSettings, seatCount: number) {
+  const rules = unitRules(settings, seatCount);
+  const { all, seats } = canonicalDraft(unitBanCatalog, rules.bans);
   return {
-    unitBans: unitList([...keep(rules.unitBans), ...(state === "banned" ? kinds : [])]),
-    labUnits: unitList([...keep(rules.labUnits), ...(state === "lab" ? kinds : [])]),
+    unitBans: all,
+    seatUnitBans: storedSeats(seats),
+    labUnits: unitList(rules.labUnits).filter((kind) => !all.includes(kind)),
   };
+}
+
+/** One seat's own list as it is stored. */
+export function ownUnitBans(kinds: Iterable<UnitKind>, all: Iterable<UnitKind>): UnitKind[] {
+  return ownList(unitBanCatalog, kinds, all);
+}
+
+/** Whether no seat may build a kind: banned for All, or by every seat's own list. */
+export function isBannedForEverySeat(bans: BanDraft<UnitKind>, kind: UnitKind): boolean {
+  return (
+    bans.all.includes(kind) ||
+    (bans.seats.length > 0 && bans.seats.every((own) => own.includes(kind)))
+  );
+}
+
+/** Ban or lift kinds. A ban every seat holds takes the kind off the Lab list. */
+export function setUnitBans(
+  rules: UnitRules,
+  target: "all" | readonly number[],
+  kinds: readonly UnitKind[],
+  isBanned: boolean,
+): UnitRules {
+  const bans = setDraftBans(unitBanCatalog, rules.bans, target, kinds, isBanned);
+  return { bans, labUnits: rules.labUnits.filter((kind) => !isBannedForEverySeat(bans, kind)) };
+}
+
+/** Put a kind on the Lab list, which lifts a ban every seat holds, or take it off. */
+export function setLabUnit(rules: UnitRules, kind: UnitKind, isLab: boolean): UnitRules {
+  const { all, seats } = rules.bans;
+  const without = (kinds: UnitKind[]) => kinds.filter((entry) => entry !== kind);
+  return {
+    bans:
+      isLab && isBannedForEverySeat(rules.bans, kind)
+        ? { all: without(all), seats: seats.map(without) }
+        : rules.bans,
+    labUnits: isLab
+      ? unitList([...rules.labUnits, kind])
+      : rules.labUnits.filter((entry) => entry !== kind),
+  };
+}
+
+/**
+ * The read-back past All: what a whole side bans, once, then what sets seats
+ * apart, one line per distinct list.
+ */
+export function unitLines(
+  { seats }: BanDraft<UnitKind>,
+  teams: readonly number[],
+): { team: number | null; slots: number[]; kinds: UnitKind[] }[] {
+  const lines = ownLines(seats, teams, unitList);
+  return lines
+    .flatMap(({ apart, shared, slots, team }, index) => {
+      const isSidesFirst = lines.findIndex((line) => line.team === team) === index;
+      return [
+        ...(team !== null && isSidesFirst
+          ? [{ team, slots: slotsOn(teams, team), kinds: shared }]
+          : []),
+        { team, slots, kinds: apart },
+      ];
+    })
+    .filter((line) => line.kinds.length > 0);
 }
 
 /**
@@ -107,7 +187,7 @@ export function setUnitState(
 export function unitRulesForMap(rules: UnitRules, hasLab: boolean): UnitRules {
   return hasLab || rules.labUnits.length === 0
     ? rules
-    : { unitBans: unitList([...rules.unitBans, ...rules.labUnits]), labUnits: [] };
+    : setUnitBans(rules, "all", rules.labUnits, true);
 }
 
 /** The AWBW terrain ids of a Lab, neutral or held by any army. */
@@ -120,3 +200,6 @@ const LAB_TERRAIN_IDS: ReadonlySet<number> = new Set([
 export function labTiles(terrain: readonly number[]): number[] {
   return terrain.flatMap((id, index) => (LAB_TERRAIN_IDS.has(id) ? [index] : []));
 }
+
+/** A neutral Lab's cell in the terrain atlas. A test holds it to the map editor's palette. */
+export const LAB_SPRITE_INDEX = 286;

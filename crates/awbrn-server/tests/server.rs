@@ -214,12 +214,14 @@ fn two_player_setup(width: u8, height: u8) -> GameSetup {
                 team: None,
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
             PlayerSetup {
                 faction: PlayerFaction::BlueMoon,
                 team: None,
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
         ],
         fog_enabled: false,
@@ -337,12 +339,14 @@ fn allied_player_setup(width: u8, height: u8) -> GameSetup {
                 team: Some(NonZeroU8::new(1).unwrap()),
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
             PlayerSetup {
                 faction: PlayerFaction::BlueMoon,
                 team: Some(NonZeroU8::new(1).unwrap()),
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
         ],
         fog_enabled: false,
@@ -359,6 +363,7 @@ fn three_player_setup(width: u8, height: u8) -> GameSetup {
         team: None,
         starting_funds: 1000,
         co: Co::Andy,
+        unit_bans: Vec::new(),
     });
     setup
 }
@@ -405,6 +410,7 @@ fn state_conversion_rejects_more_than_255_players() {
                 team: None,
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             };
             256
         ],
@@ -1192,12 +1198,14 @@ fn allied_units_are_friendly_to_each_seat_of_the_team() {
                 team: Some(NonZeroU8::new(1).unwrap()),
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
             PlayerSetup {
                 faction: PlayerFaction::BlueMoon,
                 team: Some(NonZeroU8::new(1).unwrap()),
                 starting_funds: 1000,
                 co: Co::Andy,
+                unit_bans: Vec::new(),
             },
         ],
         fog_enabled: false,
@@ -2341,6 +2349,33 @@ fn full_hp_infantry_captures_property_in_two_capture_actions() {
         Some(20),
         "a captured property starts over"
     );
+}
+
+/// A seat's own bans bind that seat alone, and owning a Lab does not lift them.
+#[test]
+fn a_seats_unit_bans_bind_only_that_seat() {
+    let tank = awvm::ruleset::UnitKind::Tank;
+    let mut setup = two_player_setup_with_funds(4, 1, 50_000);
+    setup.lab_units = vec![tank];
+    setup.players[0].unit_bans = vec![tank];
+    setup.players[1].starting_funds = 50_000;
+    for (x, faction) in [(0, PlayerFaction::OrangeStar), (2, PlayerFaction::BlueMoon)] {
+        let owner = TerrainFaction::Player(faction);
+        set_property(&mut setup, Pos::new(x, 0), Property::Base(owner));
+        set_property(&mut setup, Pos::new(x + 1, 0), Property::Lab(owner));
+    }
+    let mut server = GameServer::new(setup).unwrap();
+
+    server
+        .submit_command(p1(), build_command(Pos::new(0, 0), Unit::Tank))
+        .expect_err("the first seat bans it");
+    server
+        .submit_command(p1(), build_command(Pos::new(0, 0), Unit::Recon))
+        .expect("and nothing else");
+    server.submit_command(p1(), GameCommand::EndTurn).unwrap();
+    server
+        .submit_command(p2(), build_command(Pos::new(2, 0), Unit::Tank))
+        .expect("the second seat does not");
 }
 
 /// The match's unit settings reach the engine: a banned kind is never built,

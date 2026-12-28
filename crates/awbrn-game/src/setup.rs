@@ -23,6 +23,8 @@ pub struct PlayerSetup {
     pub team: Option<NonZeroU8>,
     pub starting_funds: u32,
     pub co: Co,
+    /// Unit kinds this player may not build, on top of the match's own bans.
+    pub unit_bans: Vec<UnitKind>,
 }
 
 /// Configuration for creating a new game.

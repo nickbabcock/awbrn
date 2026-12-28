@@ -37,6 +37,7 @@ fn setup() -> GameSetup {
             team: None,
             starting_funds: 0,
             co: Co::from_awbw_id(AwbwCoId::new(1)).expect("an AWBW commander"),
+            unit_bans: Vec::new(),
         })
         .collect();
     let armies: Vec<_> = players.iter().map(|player| player.faction).collect();
