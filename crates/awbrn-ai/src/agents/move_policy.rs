@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 
 use awvm::combat::Forecast;
 use awvm::ruleset::{self, Domain, FireMode, TerrainTrait, UnitKind};
-use awvm::semantic::{Location, Pos, TileOwner, UnitId};
+use awvm::semantic::{CellIdx, Location, Pos, TileOwner, UnitId};
 use awvm::session::{Order, OrderKind};
 
 use super::GreedyScoreBreakdown;
@@ -101,8 +101,36 @@ pub const MOVE_FEATURE_COUNT: usize = MOVE_FEATURES.len();
 /// The features of one order.
 pub type MoveFeatures = [f64; MOVE_FEATURE_COUNT];
 
+/// A move feature in the precision of its model: double for the linear model,
+/// single for the trees ([`super::move_policy2`]), whose values are those of
+/// the double features in single precision.
+pub(super) trait FeatureValue: Copy {
+    fn new(value: f64) -> Self;
+    fn asinh(value: f64) -> Self;
+}
+
+impl FeatureValue for f64 {
+    fn new(value: f64) -> Self {
+        value
+    }
+
+    fn asinh(value: f64) -> Self {
+        value.asinh()
+    }
+}
+
+impl FeatureValue for f32 {
+    fn new(value: f64) -> Self {
+        value as f32
+    }
+
+    fn asinh(value: f64) -> Self {
+        value.asinh() as f32
+    }
+}
+
 const GREEDY: usize = 0;
-const GREEDY_GAP: usize = 1;
+pub(super) const GREEDY_GAP: usize = 1;
 const GREEDY_TOP: usize = 2;
 /// The first feature that is not a greedy score feature.
 const OWN_START: usize = 3;
@@ -452,8 +480,8 @@ fn distance_field(targets: &[Pos], width: usize, height: usize, out: &mut Vec<u8
 /// The values of one unit that all its orders read.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct UnitBasis {
-    origin: Pos,
-    origin_cell: usize,
+    pub(super) origin: Pos,
+    pub(super) origin_cell: CellIdx,
     allowance: f64,
     origin_pull: f64,
 }
@@ -493,35 +521,45 @@ impl Scorer<'_> {
         .max(1);
         Some(UnitBasis {
             origin,
-            origin_cell: usize::from(origin_index.get()),
+            origin_cell: origin_index,
             allowance: allowance as f64,
             origin_pull: self.pull(Order::new(index, origin_index, OrderKind::Wait)),
         })
     }
 
-    /// The features of one unit order, without the greedy score features.
-    /// `None` only when [`Scorer::has_move_features`] is false.
-    pub(super) fn move_features(
+    /// Set the features of one unit order, without those of
+    /// [`set_score_features`], and return the values for these. `out` is all
+    /// zero before, and also after when [`Scorer::has_move_features`] is
+    /// false.
+    pub(super) fn move_features<T: FeatureValue>(
         &self,
         context: &MoveContext,
         basis: &UnitBasis,
         order: Order,
         forecast: Option<&ForecastValues>,
         breakdown: &GreedyScoreBreakdown,
-    ) -> Option<MoveFeatures> {
-        let unit = self.unit(order.unit()?)?;
+        out: &mut [T; MOVE_FEATURE_COUNT],
+    ) -> AsinhInputs {
+        let mut asinh = AsinhInputs::default();
+        let Some(unit) = order.unit().and_then(|index| self.unit(index)) else {
+            return asinh;
+        };
         let origin = basis.origin;
-        let dimensions = self.board.state.board.dimensions();
-        let destination = dimensions.position_of(order.destination())?;
+        let board = &self.board.state.board;
+        let Some(destination) = board.dimensions().position_of(order.destination()) else {
+            return asinh;
+        };
+        let Some(tile) = board.get(destination) else {
+            return asinh;
+        };
         let cell = usize::from(order.destination().get());
-        let origin_cell = basis.origin_cell;
+        let origin_cell = usize::from(basis.origin_cell.get());
         let profile = ruleset::profile(unit.kind);
         let unit_cost = cost(unit.kind).max(1.0);
         let hp = f64::from(unit.hp) / 100.0;
-        let mut f = [0.0; MOVE_FEATURE_COUNT];
         let flag = |value: bool| if value { 1.0 } else { 0.0 };
         let mut dealt_value = 0.0;
-        let mut set = |name: Feature, value: f64| f[name as usize] = value;
+        let mut set = |name: Feature, value: f64| out[name as usize] = T::new(value);
 
         match order.kind() {
             OrderKind::Wait => {}
@@ -581,10 +619,6 @@ impl Scorer<'_> {
             }
             if let Some(attack) = breakdown.attack {
                 set(Feature::Denial, flag(attack.capture_denial > 0.0));
-                set(
-                    Feature::ThreatReduction,
-                    (attack.target_threat_reduction / 20.0).asinh(),
-                );
             }
         }
 
@@ -605,7 +639,6 @@ impl Scorer<'_> {
         set(Feature::ThreatValue, immediate.min(unit_cost) * hp / 1000.0);
 
         // The destination tile.
-        let tile = self.board.state.board.get(destination)?;
         if profile.domain != Domain::Air {
             set(
                 Feature::Defense,
@@ -660,10 +693,6 @@ impl Scorer<'_> {
         }
 
         // The distances.
-        set(
-            Feature::PullGain,
-            ((self.pull(order) - basis.origin_pull) / 20.0).asinh(),
-        );
         let enemy_after = MoveContext::at(&context.enemy_distance.values, cell);
         let enemy_before = MoveContext::at(&context.enemy_distance.values, origin_cell);
         set(
@@ -718,8 +747,21 @@ impl Scorer<'_> {
             if context.late { threat_share } else { 0.0 },
         );
         set(Feature::UnitHp, hp);
-        Some(f)
+        if let Some(attack) = breakdown.attack {
+            asinh.threat_reduction = attack.target_threat_reduction / 20.0;
+        }
+        asinh.pull_gain = (self.pull(order) - basis.origin_pull) / 20.0;
+        asinh
     }
+}
+
+/// The values of one order whose features are an inverse hyperbolic sine.
+/// The next-unit model reads only the highest over the orders of a unit and
+/// two orders of it, so its other orders need no sine.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct AsinhInputs {
+    pub(super) pull_gain: f64,
+    pub(super) threat_reduction: f64,
 }
 
 /// The index of each feature in [`MOVE_FEATURES`].
@@ -775,12 +817,20 @@ enum Feature {
     UnitHp,
 }
 
-/// Set the greedy score features of one order from its greedy score and the
-/// highest greedy score of the orders of its unit.
-pub fn set_greedy_features(best: f64, score: f64, features: &mut MoveFeatures) {
-    features[GREEDY] = (score / GREEDY_SCALE).asinh();
-    features[GREEDY_GAP] = ((best - score) / GREEDY_SCALE).asinh();
-    features[GREEDY_TOP] = if score >= best { 1.0 } else { 0.0 };
+/// Set the features of one order that are an inverse hyperbolic sine, and the
+/// other greedy score feature, from its greedy score and the highest greedy
+/// score of the orders of its unit.
+pub(super) fn set_score_features<T: FeatureValue>(
+    best: f64,
+    score: f64,
+    asinh: AsinhInputs,
+    features: &mut [T; MOVE_FEATURE_COUNT],
+) {
+    features[GREEDY] = T::asinh(score / GREEDY_SCALE);
+    features[GREEDY_GAP] = T::asinh((best - score) / GREEDY_SCALE);
+    features[Feature::PullGain as usize] = T::asinh(asinh.pull_gain);
+    features[Feature::ThreatReduction as usize] = T::asinh(asinh.threat_reduction);
+    features[GREEDY_TOP] = T::new(if score >= best { 1.0 } else { 0.0 });
 }
 
 /// Which unit group a coefficient vector of the model is for.

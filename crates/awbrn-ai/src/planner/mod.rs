@@ -424,9 +424,8 @@ impl PlannerConfig {
     /// planner-v8 with these additions:
     ///
     /// - The greedy policy [`crate::profile::V9_GREEDY_CONFIG`]: the tree
-    ///   move model with the next-unit model, which chooses
-    ///   which unit acts next ([`crate::agents::Weights::move2`] and
-    ///   [`crate::agents::Weights::move2_order`]), on the scoring of
+    ///   models, which choose which unit acts next and its order
+    ///   ([`crate::agents::Weights::move2`]), on the scoring of
     ///   planner-v8 that plays the last two days and, on a map with no
     ///   headquarters, gives every lab, of any owner, the headquarters
     ///   weights ([`crate::agents::Weights::decisive_labs`]). Each simulated

@@ -76,7 +76,7 @@ wait_for = ["build:wasm:compile", "build:wasm:bevy:compile", "build:wasm:server:
 dir = "web"
 usage = 'arg "<wasm>" help="The bound module under src, such as wasm/awbrn_wasm"'
 run = [
-    'wasm-opt --enable-bulk-memory-opt --enable-nontrapping-float-to-int -O2 ./src/{{ usage.wasm }}_bg.wasm -o ./src/{{ usage.wasm }}_bg.wasm'
+    'wasm-opt --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-simd -O2 ./src/{{ usage.wasm }}_bg.wasm -o ./src/{{ usage.wasm }}_bg.wasm'
 ]
 
 [tasks."build:web"]

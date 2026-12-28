@@ -39,7 +39,11 @@ use awvm::ruleset::UnitKind;
 use awvm::semantic::{Location, PlayerIdx, Pos, State, Unit, UnitAction, UnitId};
 use awvm::session::{Order, OrderKind};
 
-use super::move_policy::{MOVE_FEATURE_COUNT, MoveFeatures, MoveGroup};
+use super::forest::{Forest, ForestBuffers};
+use super::greedy::{Board, Candidate};
+use super::move_policy::{
+    AsinhInputs, GREEDY_GAP, MOVE_FEATURE_COUNT, MoveGroup, UnitBasis, set_score_features,
+};
 
 /// The board features of one order.
 pub const LOCAL_FEATURES: [&str; 18] = [
@@ -120,6 +124,9 @@ const TURN_START: usize = RELATIVE_START + 3 * RELATIVE.len() + 3;
 
 /// The number of features of one order.
 pub const POLICY2_FEATURE_COUNT: usize = TURN_START + TURN_FEATURES.len();
+
+/// The move features of one order in the precision of the trees.
+pub(super) type MoveValues = [f32; MOVE_FEATURE_COUNT];
 
 /// The features of one order ([`policy2_feature_names`]).
 pub type Policy2Features = [f32; POLICY2_FEATURE_COUNT];
@@ -489,36 +496,35 @@ fn turn_features(
     d
 }
 
-/// The features of the orders of one unit. `orders` and `moves` are the
-/// candidate orders of the unit and their move features (the greedy score
-/// features set), in the order of the legal orders. The features go to
-/// `out`, one entry for each order.
-#[allow(clippy::too_many_arguments)]
+/// The features of the orders of one unit. `orders` are the candidate orders of
+/// the unit, in the order of the legal orders, and `best` is their highest
+/// greedy score. The features go to `out`, one entry for each order.
 pub(super) fn order_features(
     context: &Policy2Context,
     log: &TurnLog,
-    state: &State,
-    seat: PlayerIdx,
+    board: &Board<'_>,
     unit: &Unit,
-    origin: Pos,
-    orders: &[Order],
-    moves: &[MoveFeatures],
+    best: f64,
+    orders: &[Candidate],
     out: &mut Vec<Policy2Features>,
 ) {
     out.clear();
     let count = orders.len();
+    let Location::Board { position: origin } = unit.location else {
+        return;
+    };
     if count == 0 {
         return;
     }
+    let state = board.state;
     let dimensions = state.board.dimensions();
     let turn = turn_features(context, log, unit, count);
     let last = log.last_destination();
     let group = MoveGroup::of(unit.kind) as usize;
-    for (order, features) in orders.iter().zip(moves) {
+    for entry in orders {
+        let order = entry.order;
         let mut x = [0.0_f32; POLICY2_FEATURE_COUNT];
-        for (slot, value) in x.iter_mut().zip(features.iter()) {
-            *slot = *value as f32;
-        }
+        x[..MOVE_FEATURE_COUNT].copy_from_slice(&entry.features(best));
         if let Some(destination) = dimensions.position_of(order.destination()) {
             let l = &mut x[LOCAL_START..GROUP_START];
             l[0] = manhattan(origin, destination) as f32;
@@ -560,7 +566,7 @@ pub(super) fn order_features(
             if let Some(tile) = state.board.get(destination) {
                 match tile.owner {
                     awvm::semantic::TileOwner::Owned(owner)
-                        if crate::threat::hostile(state, seat, owner) =>
+                        if crate::threat::hostile(state, board.seat, owner) =>
                     {
                         l[15] = 1.0;
                     }
@@ -570,33 +576,14 @@ pub(super) fn order_features(
             }
             l[17] = orders
                 .iter()
-                .filter(|other| other.destination() == order.destination())
+                .filter(|other| other.order.destination() == order.destination())
                 .count() as f32;
         }
         x[GROUP_START + group] = 1.0;
         x[TURN_START..].copy_from_slice(&turn);
         out.push(x);
     }
-    // The sibling comparison, in single precision as the fit computed it.
-    for (slot, index) in RELATIVE.iter().enumerate() {
-        let column = RELATIVE_START + 3 * slot;
-        let mut high = f32::NEG_INFINITY;
-        let mut low = f32::INFINITY;
-        let mut sum = 0.0_f64;
-        for x in out.iter() {
-            let value = x[*index];
-            high = high.max(value);
-            low = low.min(value);
-            sum += f64::from(value);
-        }
-        let mean = (sum / count as f64) as f32;
-        for x in out.iter_mut() {
-            let value = x[*index];
-            x[column] = value - high;
-            x[column + 1] = value - low;
-            x[column + 2] = value - mean;
-        }
-    }
+    compare_orders(out);
     // The rank of the greedy score, highest first; a tie keeps the order of
     // the legal orders.
     let mut ranked: Vec<usize> = (0..count).collect();
@@ -615,61 +602,86 @@ pub(super) fn order_features(
     }
 }
 
+/// Set the difference of 16 move features to the highest, the lowest and the
+/// mean value of the orders, in single precision as the fit computed it.
+fn compare_orders(rows: &mut [Policy2Features]) {
+    for (slot, index) in RELATIVE.iter().enumerate() {
+        let column = RELATIVE_START + 3 * slot;
+        let mut high = f32::NEG_INFINITY;
+        let mut low = f32::INFINITY;
+        let mut sum = 0.0_f64;
+        for x in rows.iter() {
+            let value = x[*index];
+            high = high.max(value);
+            low = low.min(value);
+            sum += f64::from(value);
+        }
+        let mean = (sum / rows.len() as f64) as f32;
+        for x in rows.iter_mut() {
+            let value = x[*index];
+            x[column] = value - high;
+            x[column + 1] = value - low;
+            x[column + 2] = value - mean;
+        }
+    }
+}
+
 /// The fields and move feature blocks of one unit for the next-unit model.
-/// `totals` are the greedy scores of the orders. The comparisons with the
+/// `best` is the highest greedy score of `orders`. The comparisons with the
 /// other units and the turn features are set by [`finish_unit_rows`].
-#[allow(clippy::too_many_arguments)]
 pub(super) fn unit_row(
     context: &Policy2Context,
     log: &TurnLog,
     unit: &Unit,
-    origin: Pos,
-    orders: &[Order],
-    moves: &[MoveFeatures],
-    totals: &[f64],
-    origin_cell: awvm::semantic::CellIdx,
+    basis: &UnitBasis,
+    best: f64,
+    orders: &[Candidate],
 ) -> UnitFeatures {
+    let origin = basis.origin;
     let mut row = [0.0_f32; UNIT_FEATURE_COUNT];
     row[MoveGroup::of(unit.kind) as usize] = 1.0;
     row[4] = f32::from(unit.hp) / 10.0;
     let base = UNIT_BLOCKS;
-    let mut best = f64::NEG_INFINITY;
-    let mut best_index = None;
-    let mut stay_index = None;
-    let mut high = [f64::NEG_INFINITY; MOVE_FEATURE_COUNT];
-    for (index, ((order, features), total)) in orders.iter().zip(moves).zip(totals).enumerate() {
-        for (slot, value) in high.iter_mut().zip(features.iter()) {
+    let mut worst = f64::INFINITY;
+    let mut stay = None;
+    let mut high = [f32::NEG_INFINITY; MOVE_FEATURE_COUNT];
+    for entry in orders {
+        for (slot, value) in high.iter_mut().zip(entry.moves.iter()) {
             *slot = if *value > *slot { *value } else { *slot };
         }
-        if *total > best {
-            best = *total;
-            best_index = Some(index);
-        }
-        if order.kind() == OrderKind::Wait && order.destination() == origin_cell {
-            stay_index = Some(index);
+        worst = worst.min(entry.total);
+        if entry.order.kind() == OrderKind::Wait && entry.order.destination() == basis.origin_cell {
+            stay = Some(entry);
         }
     }
     row[5] = best as f32;
     row[6] = orders.len() as f32;
-    for (slot, value) in row[base..base + MOVE_FEATURE_COUNT].iter_mut().zip(high) {
-        *slot = value as f32;
+    let (max_block, rest) = row[base..].split_at_mut(MOVE_FEATURE_COUNT);
+    let (best_block, rest) = rest.split_at_mut(MOVE_FEATURE_COUNT);
+    // The inverse hyperbolic sine is monotone, so the highest feature is that
+    // of the highest value. The highest gap to the best score is that of the
+    // lowest score.
+    let highest = |value: fn(&AsinhInputs) -> f64| {
+        orders
+            .iter()
+            .map(|entry| value(&entry.asinh))
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let asinh_high = AsinhInputs {
+        pull_gain: highest(|values| values.pull_gain),
+        threat_reduction: highest(|values| values.threat_reduction),
+    };
+    set_score_features(best, worst, asinh_high, &mut high);
+    let gap = high[GREEDY_GAP];
+    set_score_features(best, best, asinh_high, &mut high);
+    high[GREEDY_GAP] = gap;
+    max_block.copy_from_slice(&high);
+    if let Some(entry) = orders.iter().find(|entry| entry.total == best) {
+        best_block.copy_from_slice(&entry.features(best));
     }
-    if let Some(index) = best_index {
-        for (slot, value) in row[base + MOVE_FEATURE_COUNT..base + 2 * MOVE_FEATURE_COUNT]
-            .iter_mut()
-            .zip(moves[index].iter())
-        {
-            *slot = *value as f32;
-        }
-    }
-    if let Some(index) = stay_index {
+    if let Some(entry) = stay {
+        rest[..MOVE_FEATURE_COUNT].copy_from_slice(&entry.features(best));
         row[11] = 1.0;
-        for (slot, value) in row[base + 2 * MOVE_FEATURE_COUNT..base + 3 * MOVE_FEATURE_COUNT]
-            .iter_mut()
-            .zip(moves[index].iter())
-        {
-            *slot = *value as f32;
-        }
     }
     row[7] = context
         .own
@@ -691,6 +703,15 @@ pub(super) fn unit_row(
         .last_destination()
         .map_or(FAR as f32, |last| manhattan(last, origin).min(FAR) as f32);
     row
+}
+
+impl Candidate {
+    /// The move features. `best` is the highest greedy score of the unit.
+    fn features(&self, best: f64) -> MoveValues {
+        let mut features = self.moves;
+        set_score_features(best, self.total, self.asinh, &mut features);
+        features
+    }
 }
 
 /// Set the comparisons of each unit with the other units of the decision,
@@ -768,34 +789,13 @@ pub(super) fn finish_unit_rows(context: &Policy2Context, log: &TurnLog, rows: &m
 /// precision value at or below `t`, so the trees keep that value and compare
 /// in single precision with the same result.
 ///
-/// Each tree keeps its nodes together, with child indices inside the tree,
-/// so that one tree is a few hundred bytes. [`TreeEnsemble::score_rows`]
-/// walks each tree for all the orders of a unit before the next tree.
+/// The policy finds the best row with the [`Forest`] of the ensemble. The
+/// exact scores decide between rows that are very close.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TreeEnsemble {
+struct TreeEnsemble {
     features: usize,
     trees: Vec<Tree>,
     nodes: Vec<Node>,
-    leaves: Vec<f64>,
-    /// The same trees as complete binary trees of one depth, when no tree
-    /// is deeper than [`COMPLETE_DEPTH`]: a walk is then a fixed number of
-    /// steps with no branch.
-    complete: Option<Complete>,
-}
-
-/// The deepest trees that [`Complete`] holds.
-const COMPLETE_DEPTH: usize = 8;
-
-/// Complete binary trees of depth `depth`, in level order. A leaf above the
-/// last level is a node that always goes left (threshold infinity), down to
-/// a leaf with its value.
-#[derive(Clone, Debug, PartialEq)]
-struct Complete {
-    depth: usize,
-    /// For each tree, `2^depth - 1` features and thresholds.
-    features: Vec<u16>,
-    thresholds: Vec<f32>,
-    /// For each tree, `2^depth` leaves.
     leaves: Vec<f64>,
 }
 
@@ -841,7 +841,6 @@ impl TreeEnsemble {
             trees: Vec::with_capacity(roots.len()),
             nodes: Vec::with_capacity(nodes.len()),
             leaves: Vec::with_capacity(leaves.len()),
-            complete: None,
         };
         for root in roots {
             let tree = Tree {
@@ -852,92 +851,39 @@ impl TreeEnsemble {
             let root = out.copy(&tree, *root, nodes, leaves, 0)?;
             out.trees.push(Tree { root, ..tree });
         }
-        let depth = out
-            .trees
-            .iter()
-            .map(|tree| out.depth(tree, tree.root))
-            .max()
-            .unwrap_or(0);
-        if depth <= COMPLETE_DEPTH {
-            out.complete = Some(out.complete_trees(depth.max(1)));
-        }
         Ok(out)
     }
 
-    fn depth(&self, tree: &Tree, at: i16) -> usize {
-        if at < 0 {
-            return 0;
-        }
-        let node = &self.nodes[tree.nodes as usize + at as usize];
-        1 + self
-            .depth(tree, node.left)
-            .max(self.depth(tree, node.right))
-    }
-
-    fn complete_trees(&self, depth: usize) -> Complete {
-        let inner = (1 << depth) - 1;
-        let mut complete = Complete {
-            depth,
-            features: vec![0; inner * self.trees.len()],
-            thresholds: vec![f32::INFINITY; inner * self.trees.len()],
-            leaves: vec![0.0; (inner + 1) * self.trees.len()],
-        };
-        for (index, tree) in self.trees.iter().enumerate() {
-            self.fill(tree, tree.root, 0, 0, depth, index, &mut complete);
-        }
-        complete
-    }
-
-    /// Put the subtree at `at` of `tree` at `slot` (level order, at `level`)
-    /// of complete tree `index`.
-    #[allow(clippy::too_many_arguments)]
-    fn fill(
-        &self,
-        tree: &Tree,
-        at: i16,
-        slot: usize,
-        level: usize,
-        depth: usize,
-        index: usize,
-        complete: &mut Complete,
-    ) {
-        let inner = (1 << depth) - 1;
-        if at < 0 {
-            // Every leaf below `slot`; the walk reaches the leftmost one,
-            // because the nodes below keep the infinite threshold.
-            let value = self.leaves[tree.leaves as usize + !at as usize];
-            let mut first = slot;
-            let mut last = slot;
-            for _ in level..depth {
-                first = 2 * first + 1;
-                last = 2 * last + 2;
+    /// The trees as complete trees of one depth, for [`Forest::new`]. A leaf
+    /// above the last level is a node that always goes left, down to a leaf
+    /// with its value.
+    fn forest(&self) -> Result<Forest, String> {
+        let inner = (1 << Forest::DEPTH) - 1;
+        let mut nodes = vec![(0, f32::INFINITY); inner * self.trees.len()];
+        let mut leaves = vec![0.0; (inner + 1) * self.trees.len()];
+        for ((tree, nodes), leaves) in self
+            .trees
+            .iter()
+            .zip(nodes.chunks_exact_mut(inner))
+            .zip(leaves.chunks_exact_mut(inner + 1))
+        {
+            // The place of each node and leaf in level order.
+            let mut open = vec![(tree.root, 0)];
+            while let Some((at, slot)) = open.pop() {
+                if at >= 0 {
+                    let node = &self.nodes[tree.nodes as usize + at as usize];
+                    let place = nodes.get_mut(slot).ok_or("a model tree is too deep")?;
+                    *place = (node.feature, node.threshold);
+                    open.push((node.left, 2 * slot + 1));
+                    open.push((node.right, 2 * slot + 2));
+                } else if slot < inner {
+                    open.push((at, 2 * slot + 1));
+                } else {
+                    leaves[slot - inner] = self.leaves[tree.leaves as usize + !at as usize];
+                }
             }
-            for leaf in first..=last {
-                complete.leaves[index * (inner + 1) + leaf - inner] = value;
-            }
-            return;
         }
-        let node = &self.nodes[tree.nodes as usize + at as usize];
-        complete.features[index * inner + slot] = node.feature;
-        complete.thresholds[index * inner + slot] = node.threshold;
-        self.fill(
-            tree,
-            node.left,
-            2 * slot + 1,
-            level + 1,
-            depth,
-            index,
-            complete,
-        );
-        self.fill(
-            tree,
-            node.right,
-            2 * slot + 2,
-            level + 1,
-            depth,
-            index,
-            complete,
-        );
+        Forest::new(self.features, &nodes, &leaves)
     }
 
     /// Copy the subtree at `at` (a global node, or the complement of a
@@ -1000,117 +946,10 @@ impl TreeEnsemble {
         self.leaves[tree.leaves as usize + !at as usize]
     }
 
-    /// The raw score of one row, by the walk of the nodes.
-    #[cfg(test)]
+    /// The raw score of one row.
     fn score(&self, x: &[f32]) -> f64 {
         debug_assert_eq!(x.len(), self.features);
-        let mut sum = 0.0;
-        for tree in &self.trees {
-            sum += self.leaf(tree, x);
-        }
-        sum
-    }
-
-    /// The raw score of each row, the same values as [`TreeEnsemble::score`].
-    pub fn score_rows<const N: usize>(&self, rows: &[[f32; N]], out: &mut Vec<f64>) {
-        debug_assert_eq!(N, self.features);
-        // The two walks disagree on NaN: the walk of the nodes sends it to the
-        // right and the complete trees send it to the left, and LightGBM, with
-        // a missing value rule, could send it either way. The features are
-        // always finite.
-        debug_assert!(
-            rows.iter().flatten().all(|value| value.is_finite()),
-            "a feature is not finite"
-        );
-        out.clear();
-        out.resize(rows.len(), 0.0);
-        if let Some(complete) = &self.complete {
-            complete.score_rows(rows, out);
-            return;
-        }
-        for tree in &self.trees {
-            for (sum, x) in out.iter_mut().zip(rows) {
-                *sum += self.leaf(tree, x);
-            }
-        }
-    }
-
-    /// The raw score of each row by the walk of the nodes, for a test of
-    /// the complete trees.
-    #[cfg(test)]
-    fn score_rows_by_nodes<const N: usize>(&self, rows: &[[f32; N]]) -> Vec<f64> {
-        rows.iter().map(|x| self.score(x)).collect()
-    }
-
-    /// The number of trees.
-    pub fn trees(&self) -> usize {
-        self.trees.len()
-    }
-}
-
-impl Complete {
-    /// Add the score of each tree to each row, tree by tree, so that one
-    /// tree stays in the cache for all rows. Eight rows walk together, then
-    /// four, then one: the walk of one row is a chain of dependent loads,
-    /// and eight chains hide more of the latency than four.
-    fn score_rows<const N: usize>(&self, rows: &[[f32; N]], out: &mut [f64]) {
-        let depth = self.depth;
-        let inner = (1 << depth) - 1;
-        let trees = self.thresholds.len() / inner;
-        for tree in 0..trees {
-            let features = &self.features[tree * inner..(tree + 1) * inner];
-            let thresholds = &self.thresholds[tree * inner..(tree + 1) * inner];
-            let leaves = &self.leaves[tree * (inner + 1)..(tree + 1) * (inner + 1)];
-            let step = |x: &[f32; N], at: usize| {
-                2 * at + 1 + usize::from(x[usize::from(features[at])] > thresholds[at])
-            };
-            let (chunks, rest) = rows.as_chunks::<8>();
-            let (sums, rest_sums) = out.as_chunks_mut::<8>();
-            for (x, sum) in chunks.iter().zip(sums) {
-                let (mut a, mut b, mut c, mut d) = (0, 0, 0, 0);
-                let (mut e, mut f, mut g, mut h) = (0, 0, 0, 0);
-                for _ in 0..depth {
-                    a = step(&x[0], a);
-                    b = step(&x[1], b);
-                    c = step(&x[2], c);
-                    d = step(&x[3], d);
-                    e = step(&x[4], e);
-                    f = step(&x[5], f);
-                    g = step(&x[6], g);
-                    h = step(&x[7], h);
-                }
-                sum[0] += leaves[a - inner];
-                sum[1] += leaves[b - inner];
-                sum[2] += leaves[c - inner];
-                sum[3] += leaves[d - inner];
-                sum[4] += leaves[e - inner];
-                sum[5] += leaves[f - inner];
-                sum[6] += leaves[g - inner];
-                sum[7] += leaves[h - inner];
-            }
-            let (chunks, rest) = rest.as_chunks::<4>();
-            let (sums, rest_sums) = rest_sums.as_chunks_mut::<4>();
-            for (x, sum) in chunks.iter().zip(sums) {
-                let (mut a, mut b, mut c, mut d) = (0, 0, 0, 0);
-                for _ in 0..depth {
-                    a = step(&x[0], a);
-                    b = step(&x[1], b);
-                    c = step(&x[2], c);
-                    d = step(&x[3], d);
-                }
-                sum[0] += leaves[a - inner];
-                sum[1] += leaves[b - inner];
-                sum[2] += leaves[c - inner];
-                sum[3] += leaves[d - inner];
-            }
-            for (x, sum) in rest.iter().zip(rest_sums) {
-                let mut at = 0;
-                for _ in 0..depth {
-                    at = step(x, at);
-                }
-                *sum += leaves[at - inner];
-            }
-        }
+        self.trees.iter().map(|tree| self.leaf(tree, x)).sum()
     }
 }
 
@@ -1221,40 +1060,41 @@ impl ModelFile {
     }
 }
 
-/// The second move model: trees over [`policy2_feature_names`]. The
-/// utility of an order is its tree score, the log-odds of the human choice.
+/// A fitted model over rows of `N` features. The utility of a row is its tree
+/// score, the log-odds of the human choice.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Move2Model {
+pub(super) struct TreeModel<const N: usize> {
     trees: TreeEnsemble,
+    forest: Forest,
 }
 
-impl Move2Model {
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let file = ModelFile::parse(bytes, &policy2_feature_names())?;
-        Ok(Self { trees: file.trees })
-    }
-
-    /// The utility of each order of a unit.
-    pub fn utilities(&self, rows: &[Policy2Features], out: &mut Vec<f64>) {
-        self.trees.score_rows(rows, out);
-    }
-}
+/// The second move model: trees over [`policy2_feature_names`].
+pub(super) type Move2Model = TreeModel<POLICY2_FEATURE_COUNT>;
 
 /// The next-unit model: trees over [`unit_feature_names`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct UnitModel {
-    trees: TreeEnsemble,
+pub(super) type UnitModel = TreeModel<UNIT_FEATURE_COUNT>;
+
+impl Move2Model {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::new(ModelFile::parse(bytes, &policy2_feature_names())?.trees)
+    }
 }
 
 impl UnitModel {
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let file = ModelFile::parse(bytes, &unit_feature_names())?;
-        Ok(Self { trees: file.trees })
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::new(ModelFile::parse(bytes, &unit_feature_names())?.trees)
+    }
+}
+
+impl<const N: usize> TreeModel<N> {
+    fn new(trees: TreeEnsemble) -> Result<Self, String> {
+        let forest = trees.forest()?;
+        Ok(Self { trees, forest })
     }
 
-    /// The utility of each unit.
-    pub fn utilities(&self, rows: &[UnitFeatures], out: &mut Vec<f64>) {
-        self.trees.score_rows(rows, out);
+    /// The first row with the highest utility.
+    pub(super) fn best(&self, rows: &[[f32; N]], buffers: &mut ForestBuffers) -> Option<usize> {
+        self.forest.best(rows, |row| self.trees.score(row), buffers)
     }
 }
 
@@ -1265,7 +1105,7 @@ macro_rules! asset {
 }
 
 /// The tree model for games without fog.
-pub fn tree_model() -> &'static Move2Model {
+pub(super) fn tree_model() -> &'static Move2Model {
     static MODEL: LazyLock<Move2Model> = LazyLock::new(|| {
         Move2Model::from_bytes(include_bytes!(asset!("move2-nofog.awt")))
             .expect("the move2 model is valid")
@@ -1274,7 +1114,7 @@ pub fn tree_model() -> &'static Move2Model {
 }
 
 /// The tree model for games with fog.
-pub fn fog_tree_model() -> &'static Move2Model {
+pub(super) fn fog_tree_model() -> &'static Move2Model {
     static MODEL: LazyLock<Move2Model> = LazyLock::new(|| {
         Move2Model::from_bytes(include_bytes!(asset!("move2-fog.awt")))
             .expect("the fog move2 model is valid")
@@ -1283,7 +1123,7 @@ pub fn fog_tree_model() -> &'static Move2Model {
 }
 
 /// The next-unit model for games without fog.
-pub fn unit_model() -> &'static UnitModel {
+pub(super) fn unit_model() -> &'static UnitModel {
     static MODEL: LazyLock<UnitModel> = LazyLock::new(|| {
         UnitModel::from_bytes(include_bytes!(asset!("unit2-nofog.awt")))
             .expect("the next-unit model is valid")
@@ -1292,7 +1132,7 @@ pub fn unit_model() -> &'static UnitModel {
 }
 
 /// The next-unit model for games with fog.
-pub fn fog_unit_model() -> &'static UnitModel {
+pub(super) fn fog_unit_model() -> &'static UnitModel {
     static MODEL: LazyLock<UnitModel> = LazyLock::new(|| {
         UnitModel::from_bytes(include_bytes!(asset!("unit2-fog.awt")))
             .expect("the fog next-unit model is valid")
@@ -1363,45 +1203,8 @@ mod tests {
     fn assert_scores(trees: &TreeEnsemble, name: &str) {
         let (columns, x, raw) = fixture(name);
         assert!(raw.len() >= 50, "{name} has enough rows");
-        let mut batch = Vec::new();
-        match columns {
-            POLICY2_FEATURE_COUNT => {
-                let rows: Vec<Policy2Features> = x
-                    .chunks(columns)
-                    .map(|row| row.try_into().unwrap())
-                    .collect();
-                trees.score_rows(&rows, &mut batch);
-            }
-            UNIT_FEATURE_COUNT => {
-                let rows: Vec<UnitFeatures> = x
-                    .chunks(columns)
-                    .map(|row| row.try_into().unwrap())
-                    .collect();
-                trees.score_rows(&rows, &mut batch);
-            }
-            _ => panic!("{name} has {columns} columns"),
-        }
-        if columns == POLICY2_FEATURE_COUNT {
-            let rows: Vec<Policy2Features> = x
-                .chunks(columns)
-                .map(|row| row.try_into().unwrap())
-                .collect();
-            let walked = trees.score_rows_by_nodes(&rows);
-            assert!(
-                walked
-                    .iter()
-                    .zip(&batch)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()),
-                "{name}: the complete trees score as the nodes"
-            );
-        }
-        for ((row, expected), batched) in x.chunks(columns).zip(&raw).zip(&batch) {
+        for (row, expected) in x.chunks(columns).zip(&raw) {
             let score = trees.score(row);
-            assert_eq!(
-                score.to_bits(),
-                batched.to_bits(),
-                "{name}: batch and row agree"
-            );
             assert!(
                 (score - expected).abs() <= 1e-9 * expected.abs().max(1.0),
                 "{name}: {score} against LightGBM {expected}"
@@ -1418,70 +1221,78 @@ mod tests {
         assert_scores(&fog_unit_model().trees, "unit2-fog.rows");
     }
 
-    /// Rows from the fixture rows with some values replaced by a threshold
-    /// of the model, the value just below or just above it, so that many
-    /// splits are decided by the smallest margin, in batches of 1 to 37 rows
-    /// (every path of eight, four and one row together).
-    fn assert_random_rows<const N: usize>(trees: &TreeEnsemble, name: &str, seed: u64) {
-        assert!(trees.complete.is_some(), "{name} has complete trees");
+    /// The model takes the first row with the highest exact score. The rows are
+    /// fixture rows with some values replaced by a threshold of the model or a
+    /// value next to it, so that many splits are decided by the smallest margin.
+    /// A batch has up to 80 rows that share most features, with repeated rows
+    /// (ties), and keeps the buffers of the batch before, also of another model.
+    /// The second choice of a batch comes from memory.
+    fn assert_best_rows<const N: usize>(
+        model: &TreeModel<N>,
+        name: &str,
+        seed: u64,
+        buffers: &mut ForestBuffers,
+    ) {
         let (columns, x, _) = fixture(name);
         assert_eq!(columns, N);
-        let base: Vec<[f32; N]> = x.chunks(N).map(|row| row.try_into().unwrap()).collect();
+        let base = x.as_chunks::<N>().0;
         let mut thresholds = vec![Vec::new(); N];
-        for node in &trees.nodes {
+        for node in &model.trees.nodes {
             thresholds[usize::from(node.feature)].push(node.threshold);
         }
         let mut rng = Rng::from_seed(seed);
-        let mut rows = Vec::new();
-        for _ in 0..4_000 {
-            let mut row = base[rng.below(base.len() as u64) as usize];
-            for (feature, value) in row.iter_mut().enumerate() {
-                let near = &thresholds[feature];
-                if near.is_empty() || rng.below(4) != 0 {
-                    continue;
+        let mut ties = 0;
+        for _ in 0..400 {
+            let mut rows = vec![base[rng.below(base.len() as u64) as usize]];
+            for _ in 0..rng.below(80) {
+                let mut row = rows[rng.below(rows.len() as u64) as usize];
+                for _ in 0..rng.below(20) {
+                    let feature = rng.below(N as u64) as usize;
+                    let near = &thresholds[feature];
+                    if near.is_empty() {
+                        continue;
+                    }
+                    let threshold = near[rng.below(near.len() as u64) as usize];
+                    row[feature] = match rng.below(3) {
+                        0 => threshold.next_down(),
+                        1 => threshold,
+                        _ => threshold.next_up(),
+                    };
                 }
-                let threshold = near[rng.below(near.len() as u64) as usize];
-                *value = match rng.below(3) {
-                    0 => threshold.next_down(),
-                    1 => threshold,
-                    _ => threshold.next_up(),
-                };
+                rows.push(row);
             }
-            rows.push(row);
-        }
-        let mut scores = Vec::new();
-        let mut at = 0;
-        while at < rows.len() {
-            let batch = &rows[at..(at + 1 + rng.below(37) as usize).min(rows.len())];
-            trees.score_rows(batch, &mut scores);
-            for (row, score) in batch.iter().zip(&scores) {
-                assert_eq!(
-                    trees.score(row).to_bits(),
-                    score.to_bits(),
-                    "{name}: the complete trees score as the nodes"
-                );
+            let scores: Vec<f64> = rows.iter().map(|row| model.trees.score(row)).collect();
+            let high = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let expected = scores.iter().position(|score| *score == high);
+            ties += usize::from(scores.iter().filter(|score| **score == high).count() > 1);
+            for choice in ["first", "second"] {
+                assert_eq!(model.best(&rows, buffers), expected, "{name}, {choice}");
             }
-            at += batch.len();
         }
-    }
-
-    /// The batch scoring of the complete trees gives the bits of the walk of
-    /// the nodes on rows near the thresholds.
-    #[test]
-    fn the_complete_trees_score_as_the_nodes() {
-        assert_random_rows::<POLICY2_FEATURE_COUNT>(&tree_model().trees, "move2-nofog.rows", 1);
-        assert_random_rows::<POLICY2_FEATURE_COUNT>(&fog_tree_model().trees, "move2-fog.rows", 2);
-        assert_random_rows::<UNIT_FEATURE_COUNT>(&unit_model().trees, "unit2-nofog.rows", 3);
-        assert_random_rows::<UNIT_FEATURE_COUNT>(&fog_unit_model().trees, "unit2-fog.rows", 4);
+        assert!(ties > 10, "{name}: only {ties} ties");
     }
 
     #[test]
-    fn the_models_load() {
-        assert!(tree_model().trees.trees() > 0);
-        assert!(fog_tree_model().trees.trees() > 0);
-        assert!(unit_model().trees.trees() > 0);
-        assert!(fog_unit_model().trees.trees() > 0);
-        assert_ne!(tree_model(), fog_tree_model());
+    fn the_best_row_has_the_highest_score() {
+        let buffers = &mut ForestBuffers::new();
+        assert_best_rows(tree_model(), "move2-nofog.rows", 1, buffers);
+        assert_best_rows(unit_model(), "unit2-nofog.rows", 3, buffers);
+        assert_best_rows(fog_tree_model(), "move2-fog.rows", 2, buffers);
+        assert_best_rows(fog_unit_model(), "unit2-fog.rows", 4, buffers);
+    }
+
+    /// In fixed point, 1.4 units round to 1 and 1.2 units to 2, so the exact sums
+    /// must decide. The two models have the same rows and share the memory.
+    #[test]
+    fn rows_that_are_very_close_compare_by_their_exact_scores() {
+        let buffers = &mut ForestBuffers::new();
+        let nodes = [(0, 0.5, !0, !1), (0, 0.5, !2, !3)];
+        for (leaves, best) in [([0.6, 1.4, 0.6, 0.0], 1), ([1.4, 0.6, 0.0, 0.6], 0)] {
+            let leaves = leaves.map(|value| value * 2.0_f64.powi(-29));
+            let trees = TreeEnsemble::new(1, &[0, 1], &nodes, &leaves).expect("two trees");
+            let model = TreeModel::<1>::new(trees).expect("a model");
+            assert_eq!(model.best(&[[0.0], [1.0]], buffers), Some(best));
+        }
     }
 
     #[test]
@@ -1668,19 +1479,11 @@ mod tests {
     #[test]
     fn play_reads_the_features_that_the_extractor_writes() {
         let base = crate::profile::V8_GREEDY_CONFIG.weights;
-        for weights in [
-            crate::agents::Weights {
-                move2: true,
-                ..base
-            },
-            crate::agents::Weights {
-                move2: true,
-                move2_order: true,
-                ..base
-            },
-        ] {
-            assert!(check_game(false, weights) > 1_000);
-            assert!(check_game(true, weights) > 1_000);
-        }
+        let weights = crate::agents::Weights {
+            move2: true,
+            ..base
+        };
+        assert!(check_game(false, weights) > 1_000);
+        assert!(check_game(true, weights) > 1_000);
     }
 }
