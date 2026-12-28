@@ -1,246 +1,306 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  radiusVars,
-  spacingVars,
-  typeScaleVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import { getCoAbilities, type CoAbilities, type CoPowerText } from "#/co_abilities.ts";
-import { coRoster, DEFAULT_CO_PORTRAIT_KEY, getCoById } from "#/co_roster.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
-import { UiSprite } from "#/components/UiSprite.tsx";
+import type { ReactNode } from "react";
+import { getCoAbilities, type CoPowerText } from "#/co_abilities.ts";
+import { coRoster, getCoById, type CoRosterEntry } from "#/co_roster.ts";
+import { STAR } from "#/play/star.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { IconChevronDown, IconChevronUp } from "#/ui/icons.tsx";
-import { useState, type ReactNode } from "react";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { shellVars } from "#/ui/shell.stylex.ts";
 
-const everyBrief = coRoster.map((co) => ({ key: co.key, abilities: getCoAbilities(co.key) }));
+/** What describes a commander's key: its texts in the briefing named `briefId`. */
+export function coBriefIds(briefId: string, coKey: string): string {
+  return ["day", "power", "super"].map((part) => `${briefId}-${part}-${coKey}`).join(" ");
+}
 
 /**
- * The briefing for one commander. `coId` is the seat's own, or one the player
- * is pointing at before choosing.
+ * A commander's name and powers, over the faces it is picked from. Every
+ * commander's text is laid in the same cells and only one is seen, so the
+ * longest sets the size and the faces under it never move.
  */
 export function CoBrief({
   coId,
   factionCode,
-  headingId,
+  id,
+  isBanned = false,
+  isInSheet = false,
+  isMarked = false,
 }: {
   coId: number | null;
+  /** The picking player's army. */
   factionCode: string | null;
-  headingId?: string;
+  id: string;
+  isBanned?: boolean;
+  /** In a modal sheet: beside the faces where it is wide enough, else held under its head. */
+  isInSheet?: boolean;
+  /** In the army's full color: the pick, where others can be looked at. */
+  isMarked?: boolean;
 }) {
-  const co = getCoById(coId);
-  const abilities = co ? getCoAbilities(co.key) : null;
-  const [isPowersOpen, setIsPowersOpen] = useState(false);
-
-  return (
-    <VStack xstyle={styles.brief}>
-      <HStack xstyle={styles.head}>
-        <CoStamp
-          coKey={co?.key ?? DEFAULT_CO_PORTRAIT_KEY}
-          factionCode={co ? factionCode : null}
-          isDecorative
-          size="lg"
-        />
-        <Heading id={headingId} level={2} xstyle={[styles.name, co ? null : styles.noCo]}>
-          {co ? co.displayName : "No commander"}
-        </Heading>
-      </HStack>
-      {/* Each part is as tall as the longest commander's, so pointing from one
-          stamp to the next never moves the keys below the brief. */}
-      <dl {...stylex.props(styles.abilities)}>
-        <VStack>
-          {abilities?.dayToDay ? (
-            <dt>
-              <VisuallyHidden>Day to day</VisuallyHidden>
-            </dt>
-          ) : null}
-          <dd {...stylex.props(styles.text)}>
-            <EveryCo current={co?.key} render={(brief) => brief.dayToDay} />
-          </dd>
-        </VStack>
-      </dl>
-      {/* Held, unseen, while no commander is chosen, for the same reason. */}
-      <details
-        onToggle={(event) => setIsPowersOpen(event.currentTarget.open)}
-        open={isPowersOpen}
-        {...stylex.props(styles.more, co === null && styles.unseen)}
-      >
-        <summary {...stylex.props(styles.summary)}>
-          <Text color="inherit" type="inherit">
-            <EveryCo
-              current={co?.key}
-              render={(brief) =>
-                [brief.power?.name, brief.superPower.name].filter(Boolean).join(" · ")
-              }
-            />
-          </Text>
-          <Icon
-            icon={isPowersOpen ? IconChevronUp : IconChevronDown}
-            size="sm"
-            xstyle={styles.chevron}
-          />
-        </summary>
-        {/* Only the closed brief is held still: a player who opened the
-            powers is reading, and the longest of them all would leave a
-            short one in a well of blank space. */}
-        {abilities ? (
-          <dl {...stylex.props(styles.abilities, styles.powers)}>
-            {abilities.power ? <Power label="Power" power={abilities.power} /> : null}
-            <Power isSuper label="Super power" power={abilities.superPower} />
-          </dl>
-        ) : null}
-      </details>
-    </VStack>
-  );
-}
-
-/**
- * One part of the brief drawn for every commander in the same cell, with only
- * `current`'s seen, so the cell keeps the height of the longest.
- */
-function EveryCo({
-  current,
-  render,
-}: {
-  current: string | undefined;
-  render: (abilities: CoAbilities) => ReactNode;
-}) {
-  return (
-    <HStack as="span" xstyle={styles.everyCo}>
-      {everyBrief.map(({ key, abilities }) =>
-        abilities ? (
-          <HStack as="span" key={key} xstyle={[styles.layer, key !== current && styles.unseen]}>
-            {render(abilities)}
-          </HStack>
-        ) : null,
-      )}
-    </HStack>
-  );
-}
-
-function Power({
-  isSuper = false,
-  label,
-  power,
-}: {
-  isSuper?: boolean;
-  label: string;
-  power: CoPowerText;
-}) {
-  return (
-    <VStack>
-      <dt {...stylex.props(styles.powerKey)}>
-        {label}
-        <HStack
-          as="span"
-          aria-label={`${power.stars} ${power.stars === 1 ? "star" : "stars"}`}
-          role="img"
-          xstyle={styles.stars}
+  const shown = getCoById(coId);
+  const cells = (
+    part: string,
+    body: (co: CoRosterEntry) => ReactNode,
+    xstyle: stylex.StyleXStyles,
+  ) => (
+    <Stack xstyle={[styles.stack, xstyle]}>
+      {coRoster.map((co) => (
+        <Stack
+          id={`${id}-${part}-${co.key}`}
+          key={co.key}
+          xstyle={[styles.cell, co === shown && styles.shown]}
         >
-          {Array.from({ length: power.stars }, (_, index) => (
-            <UiSprite key={index} name="TerrainStar.png" scale={isSuper ? 2 : 1} />
-          ))}
-        </HStack>
-      </dt>
-      <dd {...stylex.props(styles.text)}>
-        <b>{power.name}.</b> {power.effect}
-      </dd>
+          {body(co)}
+        </Stack>
+      ))}
+    </Stack>
+  );
+  return (
+    <Stack
+      xstyle={[
+        styles.brief,
+        isInSheet && [styles.inSheet, sideStyles.brief],
+        factionCode !== null &&
+          (isMarked
+            ? styles.ground(
+                factionColorVar(factionCode, "accent"),
+                factionColorVar(factionCode, "on"),
+              )
+            : styles.ground(factionColorVar(factionCode, "wash"), awbrnVars.textOnInkStrong)),
+      ]}
+    >
+      {cells("name", (co) => co.displayName, [styles.name, isInSheet && sideStyles.name])}
+      {shown ? null : (
+        <Stack xstyle={[styles.name, isInSheet && sideStyles.name]}>No commander</Stack>
+      )}
+      {isBanned ? (
+        <Stack as="span" xstyle={[styles.banned, isInSheet && sideStyles.banned]}>
+          Banned
+        </Stack>
+      ) : null}
+      <Stack as="span" xstyle={[styles.dayLabel, isInSheet && sideStyles.dayLabel]}>
+        Every day
+      </Stack>
+      {cells("day", (co) => getCoAbilities(co.key)?.dayToDay ?? "None", [
+        styles.day,
+        isInSheet && sideStyles.day,
+      ])}
+      {cells(
+        "power",
+        (co) => (
+          <Power label="Power" power={getCoAbilities(co.key)?.power ?? null} />
+        ),
+        [styles.power, isInSheet && sideStyles.power],
+      )}
+      {cells(
+        "super",
+        (co) => (
+          <Power label="Super" power={getCoAbilities(co.key)?.superPower ?? null} />
+        ),
+        [styles.superPower, isInSheet && sideStyles.superPower],
+      )}
+    </Stack>
+  );
+}
+
+function Power({ label, power }: { label: string; power: CoPowerText | null }) {
+  return (
+    <VStack gap={0} xstyle={styles.powerText}>
+      <HStack as="span" xstyle={styles.cost}>
+        {label}
+        {power ? <Stars count={power.stars} /> : null}
+      </HStack>
+      <b {...stylex.props(styles.powerName)}>{power?.name ?? "None"}</b>
+      {power ? <span {...stylex.props(styles.effect)}>{power.effect}</span> : null}
     </VStack>
+  );
+}
+
+function Stars({ count }: { count: number }) {
+  return (
+    <svg
+      aria-label={`${count} stars`}
+      fill="currentColor"
+      height={12}
+      role="img"
+      viewBox={`0 0 ${count * 16} 16`}
+      width={count * 12}
+    >
+      {Array.from({ length: count }, (_, index) => (
+        <path d={STAR} key={index} transform={`translate(${index * 16} 0)`} />
+      ))}
+    </svg>
   );
 }
 
 const styles = stylex.create({
+  // It stays over the faces while they scroll, so a tap low down is still read.
   brief: {
+    position: "sticky",
+    insetBlockStart: `calc(${shellVars.topBarSpace} + ${shellVars.noticeSpace} + env(safe-area-inset-top, 0px))`,
+    zIndex: 1,
     display: "grid",
-    gap: spacingVars["--spacing-4"],
+    gridTemplateColumns: {
+      default: "repeat(3, minmax(0, 1fr))",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr) auto auto",
+    },
+    gridTemplateRows: { default: "auto 18px auto", [pageLayout.phoneMedia]: "24px auto auto auto" },
+    columnGap: { default: "24px", [pageLayout.phoneMedia]: "10px" },
+    rowGap: { default: 0, [pageLayout.phoneMedia]: "6px" },
+    paddingBlock: { default: "16px 18px", [pageLayout.phoneMedia]: "6px" },
+    paddingInline: { default: "20px", [pageLayout.phoneMedia]: "16px" },
+    backgroundColor: awbrnVars.ink700,
+    color: awbrnVars.textOnInkStrong,
+    fontSize: { default: awbrnVars.text14, [pageLayout.phoneMedia]: awbrnVars.text13 },
+    fontWeight: 550,
+    lineHeight: { default: "19px", [pageLayout.phoneMedia]: "16px" },
   },
-  head: {
-    alignItems: "center",
-    gap: awbrnVars.spacing3_5,
+  inSheet: {
+    insetBlockStart: awbrnVars.sheetHead,
   },
-  name: {
+  ground: (color: string, on: string) => ({
+    backgroundColor: color,
+    color: on,
+  }),
+  stack: {
+    display: "grid",
     minInlineSize: 0,
-    overflowWrap: "anywhere",
   },
-  // No commander yet: a quiet title-size line beside the open-seat stamp,
-  // not a CO name in display type.
-  noCo: {
-    color: colorVars["--color-text-secondary"],
-    fontFamily: typographyVars["--font-family-body"],
-    fontSize: typeScaleVars["--text-heading-3-size"],
-    fontWeight: typeScaleVars["--text-heading-3-weight"],
-    lineHeight: typeScaleVars["--text-heading-3-leading"],
-    fontStretch: "100%",
-    letterSpacing: "normal",
-    wordSpacing: "normal",
-  },
-  everyCo: {
-    display: "grid",
-  },
-  layer: {
+  cell: {
     display: "block",
     gridArea: "1 / 1",
-  },
-  unseen: {
+    minInlineSize: 0,
     visibility: "hidden",
   },
-  abilities: {
+  shown: {
+    visibility: "visible",
+  },
+  name: {
+    gridArea: { default: "1 / 1 / 2 / 3", [pageLayout.phoneMedia]: "1 / 1" },
+    marginBlockEnd: { default: "10px", [pageLayout.phoneMedia]: 0 },
+    fontSize: { default: "34px", [pageLayout.phoneMedia]: "22px" },
+    fontStretch: "125%",
+    fontWeight: 900,
+    letterSpacing: "-0.025em",
+    lineHeight: { default: "40px", [pageLayout.phoneMedia]: "24px" },
+    whiteSpace: "nowrap",
+  },
+  banned: {
+    display: "block",
+    gridArea: { default: "1 / 3", [pageLayout.phoneMedia]: "1 / 2" },
+    justifySelf: "end",
+    alignSelf: "center",
+    marginBlockEnd: { default: "10px", [pageLayout.phoneMedia]: 0 },
+    paddingInline: { default: "10px", [pageLayout.phoneMedia]: "7px" },
+    backgroundColor: awbrnVars.ink950,
+    color: awbrnVars.textOnInkStrong,
+    fontSize: { default: awbrnVars.text14, [pageLayout.phoneMedia]: awbrnVars.text12 },
+    fontWeight: 800,
+    lineHeight: { default: "28px", [pageLayout.phoneMedia]: "20px" },
+  },
+  dayLabel: {
+    display: "block",
+    gridArea: { default: "2 / 1", [pageLayout.phoneMedia]: "1 / 3" },
+    fontSize: awbrnVars.text12,
+    fontWeight: 750,
+    lineHeight: { default: "18px", [pageLayout.phoneMedia]: "24px" },
+  },
+  day: {
+    gridArea: { default: "3 / 1", [pageLayout.phoneMedia]: "2 / 1 / 3 / 4" },
+    marginBlockStart: { default: "2px", [pageLayout.phoneMedia]: "-6px" },
+  },
+  power: {
+    gridArea: { default: "2 / 2 / 4 / 3", [pageLayout.phoneMedia]: "3 / 1 / 4 / 4" },
+  },
+  superPower: {
+    gridArea: { default: "2 / 3 / 4 / 4", [pageLayout.phoneMedia]: "4 / 1 / 5 / 4" },
+  },
+  powerText: {
     display: "grid",
-    gap: awbrnVars.spacing3_5,
-    margin: 0,
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr)",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr) auto",
+    },
+    alignContent: "start",
   },
-  powers: {
-    paddingBlock: `${spacingVars["--spacing-3"]} ${spacingVars["--spacing-1"]}`,
-  },
-  text: {
-    margin: 0,
-    fontSize: awbrnVars.text14_5,
-    lineHeight: 1.45,
-    textWrap: "pretty",
-  },
-  more: {
-    borderRadius: radiusVars["--radius-element"],
-  },
-  summary: {
-    display: "flex",
+  cost: {
+    gridArea: { default: "auto", [pageLayout.phoneMedia]: "1 / 2" },
+    flexDirection: { default: "row", [pageLayout.phoneMedia]: "row-reverse" },
     alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-    minBlockSize: "48px",
-    paddingInline: spacingVars["--spacing-3"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.paper,
-    fontWeight: typeScaleVars["--text-label-weight"],
-    listStyle: "none",
-    cursor: "pointer",
-    "::-webkit-details-marker": {
-      display: "none",
+    gap: "7px",
+    fontSize: awbrnVars.text12,
+    fontWeight: 750,
+    lineHeight: "18px",
+  },
+  powerName: {
+    fontSize: { default: awbrnVars.text16, [pageLayout.phoneMedia]: awbrnVars.text14 },
+    fontStretch: "112%",
+    fontWeight: 850,
+    lineHeight: { default: "22px", [pageLayout.phoneMedia]: "18px" },
+    whiteSpace: "nowrap",
+  },
+  effect: {
+    gridColumn: "1 / -1",
+  },
+});
+
+// In a sheet with the width, one column of its parts.
+const sideStyles = stylex.create({
+  brief: {
+    gridTemplateColumns: {
+      default: "repeat(3, minmax(0, 1fr))",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr) auto auto",
+      [pageLayout.wideSheetMedia]: "minmax(0, 1fr)",
+    },
+    gridTemplateRows: {
+      default: "auto 18px auto",
+      [pageLayout.phoneMedia]: "24px auto auto auto",
+      [pageLayout.wideSheetMedia]: "auto",
+    },
+    alignContent: "start",
+  },
+  name: {
+    gridArea: {
+      default: "1 / 1 / 2 / 3",
+      [pageLayout.phoneMedia]: "1 / 1",
+      [pageLayout.wideSheetMedia]: "1 / 1",
     },
   },
-  chevron: {
-    marginInlineStart: "auto",
-    color: colorVars["--color-text-secondary"],
+  banned: {
+    gridArea: {
+      default: "1 / 3",
+      [pageLayout.phoneMedia]: "1 / 2",
+      [pageLayout.wideSheetMedia]: "1 / 1",
+    },
   },
-  powerKey: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacingVars["--spacing-2"],
-    color: colorVars["--color-text-secondary"],
-    fontSize: typeScaleVars["--text-heading-5-size"],
-    fontWeight: typeScaleVars["--text-heading-5-weight"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    fontStretch: "85%",
+  dayLabel: {
+    gridArea: {
+      default: "2 / 1",
+      [pageLayout.phoneMedia]: "1 / 3",
+      [pageLayout.wideSheetMedia]: "2 / 1",
+    },
   },
-  stars: {
-    display: "inline-flex",
-    alignItems: "flex-end",
-    gap: "1px",
+  day: {
+    gridArea: {
+      default: "3 / 1",
+      [pageLayout.phoneMedia]: "2 / 1 / 3 / 4",
+      [pageLayout.wideSheetMedia]: "3 / 1",
+    },
+    marginBlockEnd: { default: 0, [pageLayout.wideSheetMedia]: "16px" },
+  },
+  power: {
+    gridArea: {
+      default: "2 / 2 / 4 / 3",
+      [pageLayout.phoneMedia]: "3 / 1 / 4 / 4",
+      [pageLayout.wideSheetMedia]: "4 / 1",
+    },
+    marginBlockEnd: { default: 0, [pageLayout.wideSheetMedia]: "16px" },
+  },
+  superPower: {
+    gridArea: {
+      default: "2 / 3 / 4 / 4",
+      [pageLayout.phoneMedia]: "4 / 1 / 5 / 4",
+      [pageLayout.wideSheetMedia]: "5 / 1",
+    },
   },
 });

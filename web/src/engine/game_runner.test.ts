@@ -190,7 +190,6 @@ describe("a disposed GameRunner", () => {
     runner.dispose();
     const asks: Promise<unknown>[] = [
       runner.readMovePlanner(new Uint8Array()),
-      runner.drawSeatedSmallMap({} as AwbrnMapDocument, []),
       runner.forecastBattle({} as never),
       runner.loadBattleCatalog(),
       runner.loadEditorPalette(null),
@@ -448,6 +447,7 @@ const matchExports = () => ({
   editorCommand: settles(),
   readEditorDocument: vi.fn().mockResolvedValue({}),
   zoomStep: settles(),
+  nameTarget: settles(),
 });
 
 describe("GameRunner board requests", () => {
@@ -469,8 +469,9 @@ describe("GameRunner board requests", () => {
     const board = runner.loadLiveMatch(page, map, [], {}, 3);
     void runner.applyLiveTransition(page, 4, move(4));
     void runner.enterBoardReview(page, board.ticket);
-    void runner.applyReviewState(page, board.ticket, move(2));
+    void runner.applyReviewState(page, board.ticket, move(2), { x: 1, y: 2 });
     void runner.zoomStep(1);
+    void runner.nameTarget({ x: 1, y: 2 }, false);
     void runner.exitBoardReview(page, board.ticket);
     expect(calls()).toEqual([]);
     await ready();
@@ -482,19 +483,15 @@ describe("GameRunner board requests", () => {
       "reviewEnter",
       "reviewShow",
       "zoomStep",
+      "nameTarget",
       "reviewExit",
     ]);
     // Each step of the reading names the page's board: the live one.
-    expect(calls().find(({ name }) => name === "reviewEnter")!.args).toEqual([board.ticket]);
-    expect(calls().find(({ name }) => name === "loadLiveMatch")!.args).toEqual([
-      map,
-      [],
-      {},
-      "m1",
-      3,
-      false,
-      board.ticket,
-    ]);
+    const argsOf = (asked: string) => calls().find(({ name }) => name === asked)!.args;
+    expect(argsOf("reviewEnter")).toEqual([board.ticket]);
+    expect(argsOf("reviewShow")).toEqual([board.ticket, move(2), { x: 1, y: 2 }]);
+    expect(argsOf("nameTarget")).toEqual([{ x: 1, y: 2 }, false]);
+    expect(argsOf("loadLiveMatch")).toEqual([map, [], {}, "m1", 3, false, board.ticket]);
     runner.dispose();
   });
 
@@ -1256,14 +1253,12 @@ describe("GameRunner camera", () => {
     await runner.fitBoard();
     await runner.restoreView();
     await runner.centerOn({ x: 7, y: 9 });
-    await runner.centerOn({ x: 1, y: 2 }, false);
 
     expect(game.zoomStep).toHaveBeenNthCalledWith(1, 1, undefined);
     expect(game.zoomStep).toHaveBeenNthCalledWith(2, -1, { x: 40, y: 12 });
     expect(game.fitBoard).toHaveBeenCalledOnce();
     expect(game.restoreView).toHaveBeenCalledOnce();
-    expect(game.centerOn).toHaveBeenNthCalledWith(1, { x: 7, y: 9 }, true);
-    expect(game.centerOn).toHaveBeenNthCalledWith(2, { x: 1, y: 2 }, false);
+    expect(game.centerOn).toHaveBeenCalledExactlyOnceWith({ x: 7, y: 9 });
     runner.dispose();
   });
 

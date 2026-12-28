@@ -107,6 +107,8 @@ export interface GameInstance {
   ) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
+  /** Take the selected unit's aim at a target in reach, or fire on it. */
+  nameTarget: (target: Tile, fires: boolean) => Promise<void>;
   /**
    * Let go of the orders. Settles true when the engine kept them open: the
    * page may show again orders it put away at once.
@@ -116,7 +118,11 @@ export interface GameInstance {
   rejectPendingCommand: () => Promise<void>;
   /** The steps of a reading of the board the page numbered `ticket`, in order. */
   reviewEnter: (ticket: number) => Promise<void>;
-  reviewShow: (ticket: number, transition: unknown) => Promise<void>;
+  reviewShow: (
+    ticket: number,
+    transition: unknown,
+    at: { x: number; y: number } | null,
+  ) => Promise<void>;
   /** The last step forward of a reading, played out, and then the board back to play. */
   reviewLand: (ticket: number, transition: unknown) => Promise<void>;
   reviewExit: (ticket: number) => Promise<void>;
@@ -131,7 +137,7 @@ export interface GameInstance {
   fitBoard: () => Promise<void>;
   restoreView: () => Promise<void>;
   openView: (scale: number) => Promise<void>;
-  centerOn: (tile: Tile, ease: boolean) => Promise<void>;
+  centerOn: (tile: Tile) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;
@@ -297,26 +303,6 @@ export const forecastBattle = async (
 /** The name, game and players of a move planner file. */
 export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSummary> => {
   return (await engine()).glue.move_planner_players(data);
-};
-
-/**
- * A match's map as a smallmap, as a PNG, with each seat's holdings in the
- * army it sat in. A top-level export: the picture needs the match, not a
- * board.
- *
- * The engine draws the pixels and the browser encodes them, so the engine
- * carries no image encoder.
- */
-export const drawSeatedSmallMap = async (
-  map: AwbrnMapDocument,
-  players: MatchPlayers,
-): Promise<Blob> => {
-  const pixels = (await engine()).glue.seated_small_map(map, players);
-  const canvas = new OffscreenCanvas(pixels.width, pixels.height);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("No 2D canvas to draw the minimap on.");
-  context.putImageData(pixels, 0, 0);
-  return await canvas.convertToBlob({ type: "image/png" });
 };
 
 /**
@@ -507,8 +493,12 @@ export const createGame = async (
     applyLiveTransition: async (matchId: string, index: number, transition: ObservedTransition) => {
       app.apply_live_transition(matchId, index, transition);
     },
-    reviewShow: async (ticket: number, transition: unknown) => {
-      app.review_show(ticket, transition);
+    reviewShow: async (
+      ticket: number,
+      transition: unknown,
+      at: { x: number; y: number } | null,
+    ) => {
+      app.review_show(ticket, transition, at?.x, at?.y);
     },
     reviewLand: async (ticket: number, transition: unknown) => {
       app.review_land(ticket, transition);

@@ -8,7 +8,6 @@ import {
   matchReplayDownloadPath,
   matchReplayJoinSlug,
   matchReplayPath,
-  matchReplaysExist,
   parseMatchReplay,
   uploadMatchReplay,
 } from "./replay_archive";
@@ -211,23 +210,5 @@ describe("matchReplayPath", () => {
     );
     expect(matchReplayJoinSlug(new URL("https://awbrn.test/replays/x.json?join="))).toBeNull();
     expect(matchReplayJoinSlug(new URL("https://awbrn.test/replays/x.json"))).toBeNull();
-  });
-});
-
-describe("matchReplaysExist", () => {
-  it("reports only the matches that have a stored archive", async () => {
-    const head = vi.fn(async (key: string) => (key.includes("kept") ? {} : null));
-
-    const stored = await matchReplaysExist({ head } as unknown as R2Bucket, ["kept", "missing"]);
-
-    expect(stored).toEqual(new Set(["kept"]));
-    expect(head).toHaveBeenCalledWith("replays/kept.json");
-    expect(head).toHaveBeenCalledWith("replays/missing.json");
-  });
-
-  it("checks nothing when no match is named", async () => {
-    const head = vi.fn();
-    expect(await matchReplaysExist({ head } as unknown as R2Bucket, [])).toEqual(new Set());
-    expect(head).not.toHaveBeenCalled();
   });
 });

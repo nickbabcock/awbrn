@@ -43,3 +43,20 @@ export function lobbyStatus(
     ? `Waiting for ${waitingOn[0]!.name}`
     : `Waiting for ${waitingOn.length} players`;
 }
+
+/**
+ * The path that brings someone to an open seat. Null with none open, and for a
+ * private lobby's guest, who is not told its invite.
+ */
+export function invitePath({
+  isPrivate,
+  joinSlug,
+  matchId,
+  maxPlayers,
+  participants,
+}: Pick<MatchSnapshot, "isPrivate" | "joinSlug" | "matchId" | "maxPlayers" | "participants">):
+  | string
+  | null {
+  if (participants.length >= maxPlayers || (isPrivate && !joinSlug)) return null;
+  return `/matches/${matchId}${isPrivate ? `?join=${joinSlug}` : ""}`;
+}

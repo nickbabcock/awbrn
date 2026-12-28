@@ -17,18 +17,13 @@ export function clockTerms(clock: MatchClock): string {
   return preset ? `${preset.name} ${terms}` : terms;
 }
 
-/** Seats as a figure: `1 / 2`. */
-export function seatsFigure(taken: number, total: number): string {
-  return `${taken} / ${total}`;
-}
-
 /**
  * Time left as the figure a row shows (`3m 42s`, `2d 6h`), or `0s` once the
  * deadline has passed. Lists name an overdue turn with the figure and its
  * accessible label rather than a word in the figure's place.
  */
 export function timeLeftFigure(remainingMs: number): string {
-  return formatClockDuration(Math.max(0, remainingMs));
+  return formatClockDuration(remainingMs);
 }
 
 /** What a screen reader hears for a time-left figure. */

@@ -18,7 +18,6 @@ import type {
   EditorCommand,
   EditorPalette,
   EditorStateChanged,
-  EndTurnRequested,
   GameEvent,
   MatchPlayers,
   MoveCommandRequested,
@@ -103,6 +102,8 @@ export interface GameRunnerOptions {
    * runner draws with Pixi alone.
    */
   compareView?: () => Promise<CompareView>;
+  /** The board is only watched, so it opens at any scale, however small for a finger. */
+  isWatched?: boolean;
 }
 
 /**
@@ -256,7 +257,7 @@ export class GameRunner {
    */
   private editorState: EditorStateChanged | undefined;
   private liveCommandHandler: ((command: PlayerCommand) => void) | undefined;
-  private endTurnRequestHandler: ((request: EndTurnRequested) => void) | undefined;
+  private endTurnRequestHandler: (() => void) | undefined;
   private rawWorker: Worker | undefined;
   private surfaceVersion = 0;
   private disposed = false;
@@ -268,7 +269,7 @@ export class GameRunner {
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
   };
-  private readonly pointerQuery = coarsePointerQuery();
+  private readonly pointerQuery: MediaQueryList | undefined;
   /**
    * A screen that becomes a finger's, such as a tablet folding its keyboard
    * away. The engine latches a touch session, so only the change to a finger
@@ -287,6 +288,7 @@ export class GameRunner {
       Object.defineProperty(this, key, { enumerable: false, writable: true, value: undefined });
     }
     this.motionQuery?.addEventListener?.("change", this.forwardMotionPreference);
+    this.pointerQuery = this.options.isWatched ? undefined : coarsePointerQuery();
     this.pointerQuery?.addEventListener?.("change", this.forwardCoarsePointer);
   }
 
@@ -345,14 +347,6 @@ export class GameRunner {
       read: replayBytes(source),
       isCurrent,
     });
-  }
-
-  /**
-   * A match's map as a smallmap, as a PNG, drawn as its board draws it: each
-   * seat's holdings in the army it sat in. No board is needed.
-   */
-  async drawSeatedSmallMap(map: AwbrnMapDocument, players: MatchPlayers): Promise<Blob> {
-    return this.getWorker().drawSeatedSmallMap(map, players);
   }
 
   /** The name, game and players of a move planner file, read without a board. */
@@ -834,7 +828,7 @@ export class GameRunner {
    * The board never ends one. It asks, and the page decides whether the
    * question needs putting to the player first.
    */
-  setEndTurnRequestHandler(handler: ((request: EndTurnRequested) => void) | undefined): void {
+  setEndTurnRequestHandler(handler: (() => void) | undefined): void {
     this.endTurnRequestHandler = handler;
   }
 
@@ -1025,7 +1019,7 @@ export class GameRunner {
       case "ProductionOptionsChanged": {
         useGameStore
           .getState()
-          .actions.setProductionOptions(event.site === undefined ? null : event);
+          .actions.setProductionOptions(event.site ? { ...event, site: event.site } : null);
         break;
       }
       case "UnitInspectionChanged": {
@@ -1052,7 +1046,7 @@ export class GameRunner {
         break;
       }
       case "AttackPreviewChanged": {
-        useGameStore.getState().actions.setAttackPreview(event.aim ?? null);
+        useGameStore.getState().actions.setAttackPreview(event.preview ?? null);
         break;
       }
       case "TurnReadinessChanged": {
@@ -1060,7 +1054,7 @@ export class GameRunner {
         break;
       }
       case "EndTurnRequested": {
-        this.endTurnRequestHandler?.(event);
+        this.endTurnRequestHandler?.();
         break;
       }
       case "EditorStateChanged": {
@@ -1135,6 +1129,11 @@ export class GameRunner {
     return this.post((game) => game.chooseUnitAction(index));
   }
 
+  /** Take the selected unit's aim at a target in reach, or fire on it. */
+  nameTarget(target: Tile, fires: boolean): Promise<void> {
+    return this.post((game) => game.nameTarget(target, fires));
+  }
+
   /**
    * Read an earlier moment of the match instead of playing on it.
    *
@@ -1161,9 +1160,14 @@ export class GameRunner {
     return this.reviewStep(board, (game) => game.reviewExit(ticket));
   }
 
-  /** Show a position the host answered a review request with. */
-  applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void> {
-    return this.reviewStep(board, (game) => game.reviewShow(ticket, transition));
+  /** Show a position the host answered a review request with, and the tile `at` it, if any. */
+  applyReviewState(
+    board: MatchBoardKey,
+    ticket: number,
+    transition: unknown,
+    at: { x: number; y: number } | null,
+  ): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewShow(ticket, transition, at));
   }
 
   /** A reading's last step forward: the newest action plays out on the way back to live. */
@@ -1264,12 +1268,9 @@ export class GameRunner {
     return this.post((game) => game.restoreView());
   }
 
-  /**
-   * Move the view to `tile` at the same scale, sliding there unless `ease` is
-   * false. Under `prefers-reduced-motion` the engine always jumps.
-   */
-  centerOn(tile: Tile, ease = true): Promise<void> {
-    return this.post((game) => game.centerOn(tile, ease));
+  /** Slide the view to `tile` at the same scale, or jump under `prefers-reduced-motion`. */
+  centerOn(tile: Tile): Promise<void> {
+    return this.post((game) => game.centerOn(tile));
   }
 
   /**

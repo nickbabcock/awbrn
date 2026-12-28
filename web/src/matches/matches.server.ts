@@ -32,7 +32,6 @@ import {
   encodeMatchHistoryCursor,
   MATCH_HISTORY_PAGE_SIZE,
 } from "./match_history";
-import { matchReplaysExist } from "./replay_archive";
 import {
   MATCH_BROWSE_PAGE_SIZE,
   decodeMatchBrowseCursor,
@@ -65,7 +64,6 @@ import {
   isNotNull,
   isNull,
   lt,
-  ne,
   notExists,
   or,
   sql,
@@ -712,20 +710,7 @@ export async function listMyMatches(viewerUserId: string): Promise<MatchResult<M
     myMatches.push(toMyMatchSummary(groupedRows, settings.value));
   }
 
-  const hasPlayed = myMatches.length > 0 || (await viewerHasPlayed(viewerUserId));
-  return ok({ matches: myMatches, hasPlayed });
-}
-
-/** Whether the viewer holds a seat in any match but a canceled one, which nobody played. */
-async function viewerHasPlayed(viewerUserId: string): Promise<boolean> {
-  const row = await db
-    .select({ matchId: matchParticipants.matchId })
-    .from(matchParticipants)
-    .innerJoin(matches, eq(matches.id, matchParticipants.matchId))
-    .where(and(eq(matchParticipants.userId, viewerUserId), ne(matches.phase, "cancelled")))
-    .limit(1)
-    .get();
-  return row !== undefined;
+  return ok({ matches: myMatches });
 }
 
 /**
@@ -837,10 +822,7 @@ export async function listCompletedMatches(
     });
   }
 
-  const [rows, storedReplays] = await Promise.all([
-    queryMatchHistoryRows(matchIds),
-    matchReplaysExist(env.CONTENT, matchIds),
-  ]);
+  const rows = await queryMatchHistoryRows(matchIds);
 
   const rowsByMatchId = new Map<string, MatchHistoryRow[]>();
   for (const row of rows) {
@@ -859,9 +841,7 @@ export async function listCompletedMatches(
       return settings;
     }
 
-    history.push(
-      toMatchHistoryEntry(matchRows, settings.value, playerUserId, storedReplays.has(matchId)),
-    );
+    history.push(toMatchHistoryEntry(matchRows, settings.value, playerUserId));
   }
 
   const lastVisibleRow = visibleRows[visibleRows.length - 1] ?? null;
@@ -1913,7 +1893,6 @@ function toMatchHistoryEntry(
   rows: MatchHistoryRow[],
   settings: MatchSettings,
   playerUserId: string,
-  hasReplay: boolean,
 ): MatchHistoryEntry {
   const row = rows[0]!;
   const seats: MatchHistorySeat[] = rows.map((seatRow) => ({
@@ -1947,7 +1926,6 @@ function toMatchHistoryEntry(
       .map((seat) => seat.slotIndex),
     pool: row.pool,
     seats,
-    hasReplay,
   };
 }
 

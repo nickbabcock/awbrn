@@ -9,20 +9,20 @@ const ignore = () => {};
 function orderable(funds: number | null): string[] {
   const html = renderToStaticMarkup(
     <BuildMenu
-      anchor={null}
       factionCode="os"
       funds={funds}
-      isEnabled
       onBuild={ignore}
       onDismiss={ignore}
       onRestoreFocus={ignore}
-      options={[
-        { unit: "infantry", name: "Infantry", cost: 1000, affordable: true, labLocked: false },
-        { unit: "tank", name: "Tank", cost: 7000, affordable: true, labLocked: false },
-        { unit: "md-tank", name: "Md. Tank", cost: 16000, affordable: false, labLocked: false },
-      ]}
+      menu={{
+        options: [
+          { unit: "infantry", name: "Infantry", cost: 1000, affordable: true, labLocked: false },
+          { unit: "tank", name: "Tank", cost: 7000, affordable: true, labLocked: false },
+          { unit: "md-tank", name: "Md. Tank", cost: 16000, affordable: false, labLocked: false },
+        ],
+        site: { x: 1, y: 2, facility: "base" },
+      }}
       presentation="board"
-      site={{ x: 1, y: 2, facility: "base" }}
     />,
   );
   return buttons(html)

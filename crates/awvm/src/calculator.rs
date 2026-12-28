@@ -19,7 +19,7 @@
 //! attacks is choosing between two trades, and a percentage cannot say whether
 //! 60% of a Mega Tank is worth 90% of a Recon.
 
-use crate::combat::{CounterStep, DamageRange, HEALTH_STEP, HpRange, Weapon};
+use crate::combat::{CounterStep, DamageRange, Fate, HEALTH_STEP, HpRange, Weapon};
 use crate::commander::{Holdings, PowerLevel};
 use crate::ruleset::{self, CommanderKind, Terrain, UnitKind};
 use crate::semantic::{
@@ -148,19 +148,15 @@ pub struct Engagement {
     pub damage: DamageRange,
     /// What comes back, when anything can. `None` is not a counter of zero: an
     /// indirect draws no reply at all, and that is a different fact from a reply
-    /// that happens to land nothing. When [`Engagement::may_destroy`] is set the
+    /// that happens to land nothing. When [`Engagement::fate`] is `MayFall` the
     /// low end is zero, because the roll that finishes the target is the roll
     /// that answers with nothing.
     pub counter: Option<DamageRange>,
     /// Whether the defending commander answers before the shot that provoked
     /// it, which is what makes the attacker's own damage depend on the reply.
     pub counter_first: bool,
-    /// Whether even the weakest roll finishes the target, wherever in its bar
-    /// it is.
-    pub destroys: bool,
-    /// Whether some roll finishes it at some health in its bar, when the
-    /// weakest does not finish the whole bar.
-    pub may_destroy: bool,
+    /// What becomes of the target, over every roll and health in its bar.
+    pub fate: Fate,
     /// Funds taken off the target. Priced on what lands, not on the raw figure:
     /// overkill is real information about the attack and no information at all
     /// about the trade, because a destroyed unit costs its owner what it was
@@ -341,8 +337,7 @@ fn score(
         damage: forecast.attack,
         counter: forecast.counter,
         counter_first: forecast.counter_first,
-        destroys: forecast.destroys(),
-        may_destroy: forecast.may_destroy(),
+        fate: forecast.target_fate(),
         value_dealt,
         value_taken,
         counter_steps: forecast.counter_steps,
@@ -586,7 +581,7 @@ mod tests {
         // spread of eight points above it once the star scales the roll down.
         assert_eq!(engagement.damage, DamageRange { low: 49, high: 57 });
         assert!(engagement.counter.is_some());
-        assert!(!engagement.destroys);
+        assert_eq!(engagement.fate, Fate::Survives);
     }
 
     #[test]
@@ -651,7 +646,7 @@ mod tests {
         overkill.defending_units[0].hp = 10;
         let engagement = only(&forecast(&overkill).unwrap());
 
-        assert!(engagement.destroys);
+        assert_eq!(engagement.fate, Fate::Falls);
         // A tenth of an Infantry is destroyed, and the target was worth a tenth
         // of one. Nothing is paid for the part of the shot that hit air.
         assert_eq!(engagement.value_dealt.low, engagement.target_value);
@@ -728,7 +723,7 @@ mod tests {
         request.defending_units[0].hp = 38;
         let engagement = only(&forecast(&request).unwrap());
 
-        assert!(engagement.may_destroy);
+        assert_eq!(engagement.fate, Fate::MayFall);
         let counter = engagement
             .counter
             .expect("the weakest roll leaves a survivor");
@@ -752,7 +747,11 @@ mod tests {
         request.defending_units[0].hp = 10;
         let report = forecast(&request).unwrap();
         let engagement = only(&report);
-        assert!(engagement.destroys, "a Md Tank finishes a spent infantry");
+        assert_eq!(
+            engagement.fate,
+            Fate::Falls,
+            "a Md Tank finishes a spent infantry"
+        );
         assert!(
             engagement.counter_steps.is_empty(),
             "nothing that is gone answers"
@@ -920,20 +919,17 @@ mod tests {
                             span(|exact| exact.counter.unwrap_or(DamageRange { low: 0, high: 0 })),
                             "{case}"
                         );
-                        assert_eq!(
-                            known.destroys(),
-                            exact.iter().all(|exact| exact.destroys()),
-                            "{case}"
-                        );
-                        assert_eq!(
-                            known.destroys() || known.may_destroy(),
-                            exact
-                                .iter()
-                                .any(|exact| exact.destroys() || exact.may_destroy()),
-                            "{case}"
-                        );
+                        let fates = || exact.iter().map(crate::combat::Forecast::target_fate);
+                        let fate = if fates().all(|fate| fate == Fate::Falls) {
+                            Fate::Falls
+                        } else if fates().all(|fate| fate == Fate::Survives) {
+                            Fate::Survives
+                        } else {
+                            Fate::MayFall
+                        };
+                        assert_eq!(known.target_fate(), fate, "{case}");
                         counter_first += u32::from(known.counter_first);
-                        chances += u32::from(known.may_destroy());
+                        chances += u32::from(known.target_fate() == Fate::MayFall);
                     }
                 }
             }

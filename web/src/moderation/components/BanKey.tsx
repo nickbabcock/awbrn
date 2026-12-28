@@ -254,14 +254,14 @@ export function BanKey({
                     onReload();
                   }}
                   ref={reloadRef}
-                  variant="ink"
+                  variant="secondary"
                 />
               ) : null}
             </>
           ) : step === "form" ? (
             <>
               <Button label="Cancel" onClick={() => setIsOpen(false)} variant="secondary" />
-              <Button label="Review ban" onClick={handleReview} variant="ink" />
+              <Button label="Review ban" onClick={handleReview} variant="secondary" />
             </>
           ) : (
             <>
@@ -430,7 +430,6 @@ const styles = stylex.create({
     maxBlockSize: "168px",
     overflowY: "auto",
     paddingInlineStart: "28px",
-    borderRadius: "6px",
   },
   waveOff: {
     color: colorVars["--color-text-secondary"],

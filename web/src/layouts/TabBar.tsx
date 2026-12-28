@@ -3,11 +3,10 @@ import { borderVars, spacingVars, typeScaleVars } from "@astryxdesign/core/theme
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AwaitingCount } from "#/ui/CountBadge.tsx";
-import { IconHome } from "#/ui/icons.tsx";
+import { AwaitingCount } from "#/ui/AwaitingCount.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellVars } from "#/ui/shell.stylex.ts";
-import { SITE_SECTIONS, sectionForPath } from "#/ui/site_sections.ts";
+import { sectionForPath, sectionsFor } from "#/ui/site_sections.ts";
 
 export function TabBar({
   awaiting,
@@ -18,27 +17,22 @@ export function TabBar({
   isSignedIn: boolean;
   pathname: string;
 }) {
-  const current = sectionForPath(pathname);
-  const sections = SITE_SECTIONS.filter((section) => isSignedIn || !section.requiresSession);
-  const tabs = [
-    ...(isSignedIn
-      ? [{ id: "home", label: "Home", icon: IconHome, to: "/", isCurrent: pathname === "/" }]
-      : []),
-    ...sections.map((section) => ({ ...section, isCurrent: current?.id === section.id })),
-  ];
+  const current = sectionForPath(pathname, isSignedIn);
+  // A visitor has fewer sections, so all of them fit.
+  const tabs = sectionsFor(isSignedIn).filter((section) => !isSignedIn || !section.isMinor);
 
   return (
     <nav aria-label="Main navigation" {...stylex.props(styles.bar, styles.columns(tabs.length))}>
       {tabs.map((tab) => (
         <Link
-          aria-current={tab.isCurrent ? "page" : undefined}
+          aria-current={tab.id === current?.id ? "page" : undefined}
           key={tab.id}
           to={tab.to}
-          {...stylex.props(styles.tab, tab.isCurrent && styles.current)}
+          {...stylex.props(styles.tab, tab.id === current?.id && styles.current)}
         >
           <Icon icon={tab.icon} size="lg" xstyle={styles.icon} />
           {tab.label}
-          {tab.id === "mine" ? <AwaitingCount count={awaiting} xstyle={styles.count} /> : null}
+          {tab.id === "play" ? <AwaitingCount count={awaiting} xstyle={styles.count} /> : null}
         </Link>
       ))}
     </nav>
@@ -90,8 +84,6 @@ const styles = stylex.create({
       insetInline: "22%",
       blockSize: awbrnVars.currentMark,
       backgroundColor: awbrnVars.textOnInkStrong,
-      borderEndStartRadius: awbrnVars.currentMark,
-      borderEndEndRadius: awbrnVars.currentMark,
     },
   },
   icon: {

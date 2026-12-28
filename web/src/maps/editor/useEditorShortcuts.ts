@@ -1,18 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import { BRUSH_TABS, eraserOfTab, stepBrush, type BrushTab } from "#/maps/map_editor.ts";
 import type { Brush, PaletteCell } from "#/wasm/awbrn_wasm.js";
-
-export function isField(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
-/** Keys for a field or an open menu belong to it, not to the editor. */
-export function isKeyedElsewhere(target: EventTarget | null): boolean {
-  return (
-    isField(target) || (target instanceof HTMLElement && target.closest('[role="dialog"]') !== null)
-  );
-}
 
 /**
  * The rail's keys. Undo, pick up and zoom are the board's own, so they are

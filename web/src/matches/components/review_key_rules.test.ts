@@ -11,7 +11,7 @@ import {
 } from "#/matches/components/review_key_rules.ts";
 
 /**
- * The keys of a board under review, pressed on the board's canvas, with what
+ * The keys of a board under review, with what
  * the review did and what reached the board, in order.
  */
 function board({ isReviewing = true } = {}) {
@@ -21,7 +21,7 @@ function board({ isReviewing = true } = {}) {
   const heard: string[] = [];
   const press = (
     key: string,
-    { isOnBoard = true, ...options }: Partial<PagePress> & { isOnBoard?: boolean } = {},
+    { isKeyed = false, ...options }: Partial<PagePress> & { isKeyed?: boolean } = {},
   ) => {
     const event: PagePress = {
       key,
@@ -33,7 +33,7 @@ function board({ isReviewing = true } = {}) {
       defaultPrevented: false,
       ...options,
     };
-    const { state, isTaken, action } = reviewKeyDown(held, event, isOnBoard, reviewing);
+    const { state, isTaken, action } = reviewKeyDown(held, event, isKeyed, reviewing);
     held = state;
     if (action?.kind === "step") did.push(`step ${action.delta}`);
     if (action?.kind === "leave") did.push("leave");
@@ -67,12 +67,12 @@ describe("the keys of a board under review", () => {
     expect(keys.heard).toEqual(["ArrowUp"]);
   });
 
-  it("leave a chord, a press taken already, one off the board, and a live board's to the page", () => {
+  it("leave a chord, a press taken already, one in a field, and a live board's to the page", () => {
     const keys = board();
     keys.press("ArrowRight", { shiftKey: true });
     keys.press("ArrowRight", { ctrlKey: true });
     keys.press("ArrowLeft", { defaultPrevented: true });
-    keys.press("End", { isOnBoard: false });
+    keys.press("End", { isKeyed: true });
     expect(keys.did).toEqual([]);
     expect(keys.heard).toEqual(["ArrowRight", "ArrowRight", "ArrowLeft", "End"]);
     const live = board({ isReviewing: false });

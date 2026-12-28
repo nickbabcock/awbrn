@@ -1,6 +1,5 @@
+use crate::core::coords::TILE_SIZE;
 use crate::core::{DrawLayer, VisualFootprint};
-use crate::visuals::UiAtlas;
-use awbrn_content::UiFrame;
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
@@ -10,105 +9,100 @@ pub(crate) const COURSE_ARROW_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     z_index: DrawLayer::COURSE_ARROW,
 };
 
-/// The ink a course arrow is cased in.
-///
-/// The arrow is red, and so is one army in four: drawn straight over an Orange
-/// Star unit or a red roof, its edge was guesswork. Sprite art outlines a shape
-/// in dark ink before coloring it, and the field boundaries already do
-/// (`visuals::outline`). The arrow's ink is solid, as the units' own outlines
-/// are: it is a solid shape on the board rather than a hairline around one,
-/// and the board blends in linear light, where a translucent dark edge comes
-/// out little darker than what it lies on.
-pub(crate) const COURSE_ARROW_CASING_COLOR: Color = Color::srgb(0.06, 0.05, 0.08);
+/// The line a route is drawn in, and the ink on both sides of it, which keeps
+/// it apart from snow and a gray road alike.
+const ROUTE_LINE_COLOR: Color = Color::WHITE;
+const ROUTE_INK_COLOR: Color = Color::srgb(0.075, 0.067, 0.094);
 
-/// The arrow's own art, untinted, so the route proposed and the route walked
-/// are one arrow.
-pub(crate) const COURSE_ARROW_COLOR: Color = Color::WHITE;
+/// The line of a route the unit cannot take.
+const REFUSED_LINE_COLOR: Color = Color::srgb(0.56, 0.545, 0.596);
 
-/// Where the casing stands out past the art: one texel each way across both
-/// axes. Four copies of the piece in ink, under it, make the outline; the
-/// diagonals stay open, as a hand-drawn outline leaves them.
-const CASING_OFFSETS: [Vec2; 4] = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y];
+/// How wide the line and its ink are, in texels.
+const ROUTE_LINE_WIDTH: f32 = 2.0;
+const ROUTE_INK_WIDTH: f32 = 4.0;
 
-/// The depths one course arrow is drawn at.
-///
-/// Every fill of an arrow shares one depth: the pieces are a tile each and
-/// never overlap. A casing reaches a texel into the next tile, so it sits under
-/// every fill, and each of its four copies has a depth of its own: two copies
-/// that point the same way, of two pieces, are the same shift of two tiles
-/// that do not overlap, so they do not either, while two copies that point
-/// different ways would overlap at one depth and be drawn in no set order.
+/// How a course is drawn: the depths of its line and ink, and the line's
+/// color. The ink of one piece never lies over the line of another.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CourseArrowDepth {
-    fill: f32,
-    casing: f32,
+pub(crate) struct CourseArrowLook {
+    line: Color,
+    line_z: f32,
+    ink_z: f32,
 }
 
-impl CourseArrowDepth {
-    /// A route being proposed lies on the ground as well, under the units it
-    /// passes and the one it may end on, so the arrow never hides who stands
-    /// in the way. It sits a little over the walked depths, so the two never
-    /// share one in the frame the walk takes over from the proposal.
+impl CourseArrowLook {
+    /// A route being proposed lies on the ground, under the units it passes
+    /// and the one it may end on, so it never hides who stands in the way. It
+    /// sits a little over the walked depths, so the two never share one in the
+    /// frame the walk takes over from the proposal.
     pub(crate) const PROPOSED: Self = Self {
-        fill: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.75,
-        casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.4,
+        line: ROUTE_LINE_COLOR,
+        line_z: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.75,
+        ink_z: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.4,
     };
 
-    /// A route the unit cannot take lies under the range's glass, whole and
-    /// cased, so the glass fades it as one layer over it: the arrow keeps its
-    /// shape, and reads as a way the range does not offer. Faded sprite by
-    /// sprite instead, the casing's copies stacked to near solid ink where
-    /// they overlap, and the fill alone had no edge to read.
+    /// A route the unit cannot take: the same line, gone gray.
     pub(crate) const REFUSED: Self = Self {
-        fill: DrawLayer::MOVE_RANGE_OVERLAY as f32 - 0.25,
-        casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 - 0.6,
+        line: REFUSED_LINE_COLOR,
+        ..Self::PROPOSED
     };
 
-    /// A route being walked lies on the ground, over the range glass and
-    /// under every unit, so the walker is never under its own arrow: it
-    /// covers the arrow as it goes, and the pieces it has passed are gone.
+    /// A route being walked lies under every unit, so the walker is never
+    /// under its own route: it covers the line as it goes, and the pieces it
+    /// has passed are gone.
     pub(crate) const WALKED: Self = Self {
-        fill: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.6,
-        casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.3,
+        line: ROUTE_LINE_COLOR,
+        line_z: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.6,
+        ink_z: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.3,
     };
-
-    fn casing(self, copy: usize) -> f32 {
-        self.casing + copy as f32 * 0.01
-    }
 }
 
-/// The sprites that draw one piece of a course arrow, its fill first.
+/// The rectangles that draw one piece of a course.
 ///
 /// `center` is the middle of the piece's tile; its depth is ignored for
-/// `depth`'s.
+/// `look`'s. The rectangles of one color never overlap, so a fading route
+/// fades evenly.
 pub(crate) fn course_arrow_piece(
     spawn: &CourseArrowSpawn,
     center: Vec3,
-    depth: CourseArrowDepth,
-    ui_atlas: &UiAtlas,
-) -> [(Sprite, Transform); 5] {
+    look: CourseArrowLook,
+) -> Vec<(Sprite, Transform)> {
     let rotation = Quat::from_rotation_z(spawn.rotation_degrees.to_radians());
-    let at = |offset: Vec2, z: f32| {
-        Transform::from_translation((center.truncate() + offset).extend(z)).with_rotation(rotation)
-    };
-    let sprite = |color: Color| {
-        let mut sprite = ui_atlas.sprite(spawn.kind.frame());
-        sprite.color = color;
-        sprite
-    };
-    let casing = |copy: usize| {
-        (
-            sprite(COURSE_ARROW_CASING_COLOR),
-            at(CASING_OFFSETS[copy], depth.casing(copy)),
-        )
-    };
-    [
-        (sprite(COURSE_ARROW_COLOR), at(Vec2::ZERO, depth.fill)),
-        casing(0),
-        casing(1),
-        casing(2),
-        casing(3),
-    ]
+    let half = TILE_SIZE * 0.5;
+    let mut pieces = Vec::with_capacity(4);
+    for (color, width, z) in [
+        (look.line, ROUTE_LINE_WIDTH, look.line_z),
+        (ROUTE_INK_COLOR, ROUTE_INK_WIDTH, look.ink_z),
+    ] {
+        let side = width * 0.5;
+        // As a rectangle's corners about the tile's middle, y up, for a route
+        // that comes in from the top.
+        let rects = match spawn.kind {
+            CourseArrowSpriteKind::Body => {
+                vec![Rect::new(-side, -half, side, half)]
+            }
+            CourseArrowSpriteKind::Curved => vec![
+                Rect::new(-side, side, side, half),
+                Rect::new(-half, -side, side, side),
+            ],
+            // The end of a route is a square on the tile it leads to.
+            CourseArrowSpriteKind::Tip => {
+                let end = side + 2.0;
+                vec![
+                    Rect::new(-side, end, side, half),
+                    Rect::new(-end, -end, end, end),
+                ]
+            }
+        };
+        pieces.extend(rects.into_iter().map(|rect| {
+            let at = center.truncate() + (rotation * rect.center().extend(0.0)).truncate();
+            (
+                Sprite::from_color(color, rect.size()),
+                Transform::from_translation(at.extend(z)).with_rotation(rotation),
+            )
+        }));
+    }
+    pieces
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,16 +110,6 @@ pub(crate) enum CourseArrowSpriteKind {
     Body,
     Curved,
     Tip,
-}
-
-impl CourseArrowSpriteKind {
-    pub(crate) fn frame(self) -> UiFrame {
-        match self {
-            Self::Body => UiFrame::ArrowBody,
-            Self::Curved => UiFrame::ArrowCurved,
-            Self::Tip => UiFrame::ArrowTip,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

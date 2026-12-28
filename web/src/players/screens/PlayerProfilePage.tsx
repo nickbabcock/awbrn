@@ -1,19 +1,20 @@
 import { Heading } from "@astryxdesign/core/Heading";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Stack, VStack } from "@astryxdesign/core/Stack";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { CoArt } from "#/components/CoArt.tsx";
 import { OPEN_RANKED_POOLS } from "#/matchmaking/ranked_display.ts";
-import { headingLooks } from "#/play/headings.ts";
+import { fitHeadline } from "#/play/front_shape.ts";
+import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet } from "#/ui/EmptySheet.tsx";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { LocalDay } from "#/ui/LocalDay.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark, usePostmarkDate } from "#/ui/Postmark.tsx";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
-import { YouChip } from "#/ui/YouChip.tsx";
 import { layoutBunting } from "../bunting.ts";
 import { Bunting } from "../components/Bunting.tsx";
 import { ProfileRename } from "../components/ProfileRename.tsx";
@@ -26,7 +27,7 @@ import type { PlayerProfile } from "../schemas.ts";
 
 /**
  * A player's profile: how good and how active in one look (the bunting), then
- * what they play now, what they played, and whom they play as.
+ * what they play now and what they played.
  */
 export function PlayerProfilePage({ userId }: { userId: string }) {
   const { data: profile } = useSuspenseQuery(playerProfileQueryOptions(userId));
@@ -38,59 +39,35 @@ export function PlayerProfilePage({ userId }: { userId: string }) {
 
   const ranked = <RankedSheet profile={profile} />;
   const historySlot = hasHistory ? (
-    <ProfileHistory isViewer={profile.isViewer} userId={userId} />
+    <ProfileHistory userId={userId} />
   ) : hasGames ? null : (
     <EmptySheet
       action={
         profile.isViewer ? (
-          <RouterButton label="Open lobbies" to="/matches" variant="ink" />
+          <RouterButton label="Pick a fight" to="/" variant="primary" />
         ) : undefined
       }
       title="No games yet"
     />
   );
 
-  // No games and no rating: one centered list, as My games stands.
-  if (!hasGames && profile.pools.length === 0) {
-    return (
-      <Page width="narrow">
-        <ProfileHead key={userId} profile={profile} />
+  return (
+    <VStack gap={0}>
+      <ProfileHead key={userId} profile={profile} />
+      {profile.ongoing.length > 0 ? <ProfileOngoing matches={profile.ongoing} /> : null}
+      <Page>
         {ranked}
         {historySlot}
       </Page>
-    );
-  }
-
-  const ongoing = profile.ongoing.length > 0 ? <ProfileOngoing matches={profile.ongoing} /> : null;
-
-  // Ongoing is placed twice, one copy hidden at each width, so the one shown
-  // sits in reading and tab order where it is seen: in the rail beside the
-  // main column, between Ranked and History below it.
-  return (
-    <Page>
-      <ProfileHead key={userId} profile={profile} />
-      <VStack xstyle={styles.grid}>
-        <VStack xstyle={styles.column}>
-          <VStack xstyle={styles.slot}>{ranked}</VStack>
-          {ongoing ? <VStack xstyle={[styles.slot, styles.belowRailOnly]}>{ongoing}</VStack> : null}
-          {historySlot ? <VStack xstyle={styles.slot}>{historySlot}</VStack> : null}
-        </VStack>
-        <VStack xstyle={styles.column}>
-          {ongoing ? <VStack xstyle={[styles.slot, styles.railOnly]}>{ongoing}</VStack> : null}
-          {profile.cos.length > 0 ? (
-            <VStack xstyle={styles.slot}>
-              <ProfileCos cos={profile.cos} />
-            </VStack>
-          ) : null}
-        </VStack>
-      </VStack>
-    </Page>
+    </VStack>
   );
 }
 
-/** The name, YOU on your own, and the day they joined as a postmark. */
+/** The player's name on the ground of the army they lead most, with their commanders. */
 function ProfileHead({ profile }: { profile: PlayerProfile }) {
-  const joined = usePostmarkDate(profile.joinedAt);
+  const lead = profile.cos[0];
+  const army = lead ? seatArmy(lead) : HIDDEN_ARMY;
+  const code = army.factionCode;
   const [isRenaming, setIsRenaming] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const wasRenaming = useRef(false);
@@ -102,28 +79,53 @@ function ProfileHead({ profile }: { profile: PlayerProfile }) {
   }, [isRenaming]);
 
   return (
-    <HStack as="header" xstyle={styles.head}>
-      {isRenaming ? (
-        <ProfileRename name={profile.name} onDone={() => setIsRenaming(false)} />
-      ) : (
-        /* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */
-        <Heading level={1} ref={headingRef} tabIndex={-1} xstyle={styles.name}>
-          {profile.name}
-        </Heading>
+    <header
+      {...stylex.props(
+        styles.head,
+        styles.ground(
+          code ? factionColorVar(code, "accent") : awbrnVars.ink200,
+          code ? factionColorVar(code, "on") : awbrnVars.ink900,
+        ),
       )}
-      {profile.isViewer && !isRenaming ? <YouChip xstyle={styles.you} /> : null}
-      {profile.isViewer && !isRenaming ? (
-        <Button onClick={() => setIsRenaming(true)} label="Rename" variant="ghost" />
-      ) : null}
-      <Postmark
-        arcText="JOINED"
-        figure={joined.year}
-        label={`Joined ${joined.long}`}
-        size={64}
-        word={joined.month}
-        xstyle={styles.joined}
-      />
-    </HStack>
+    >
+      <Stack aria-hidden="true" as="span" xstyle={styles.art}>
+        <CoArt coKey={army.coKey} facing="left" x="0px" y={36} />
+      </Stack>
+      <VStack gap={2} xstyle={styles.words}>
+        {isRenaming ? (
+          <ProfileRename name={profile.name} onDone={() => setIsRenaming(false)} />
+        ) : (
+          /* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */
+          <Heading
+            level={1}
+            ref={headingRef}
+            tabIndex={-1}
+            xstyle={[
+              styles.name,
+              styles.nameSize(
+                fitHeadline(profile.name, 760, 88),
+                fitHeadline(profile.name, 350, 50),
+              ),
+            ]}
+          >
+            {profile.name}
+          </Heading>
+        )}
+        <span {...stylex.props(styles.joined)}>
+          Joined <LocalDay at={profile.joinedAt} />
+        </span>
+        {profile.isViewer && !isRenaming ? (
+          <Button
+            label="Rename"
+            onClick={() => setIsRenaming(true)}
+            size="sm"
+            variant="secondary"
+            xstyle={styles.rename}
+          />
+        ) : null}
+        {profile.cos.length > 0 ? <ProfileCos cos={profile.cos} /> : null}
+      </VStack>
+    </header>
   );
 }
 
@@ -145,7 +147,7 @@ function RankedSheet({ profile }: { profile: PlayerProfile }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
+        <Heading accessibilityLevel={2} id={headingId} level={3}>
           Ranked
         </Heading>
       </SheetHead>
@@ -156,72 +158,51 @@ function RankedSheet({ profile }: { profile: PlayerProfile }) {
 
 const styles = stylex.create({
   head: {
-    display: "flex",
-    alignItems: "center",
-    gap: {
-      default: awbrnVars.spacing3_5,
-      [pageLayout.phoneMedia]: awbrnVars.spacing2_5,
-    },
-    minInlineSize: 0,
-  },
-  // A long name gives way first; the postmark never shrinks.
-  name: {
-    minInlineSize: 0,
+    position: "relative",
     overflow: "hidden",
+    minBlockSize: "264px",
+    paddingBlock: { default: "24px 28px", [pageLayout.phoneMedia]: "16px 20px" },
+    paddingInlineStart: {
+      default: `max(${pageLayout.gutterDesktop}, calc((100% - ${pageLayout.standardWidth}) / 2 + ${pageLayout.gutterDesktop}))`,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
+    },
+    paddingInlineEnd: { default: "340px", [pageLayout.phoneMedia]: pageLayout.gutterPhone },
+  },
+  ground: (backgroundColor: string, color: string) => ({ backgroundColor, color }),
+  art: {
+    position: "absolute",
+    insetBlockStart: { default: 0, [pageLayout.phoneMedia]: "64px" },
+    insetInlineEnd: {
+      default: `max(160px, calc((100% - ${pageLayout.standardWidth}) / 2 + 160px))`,
+      [pageLayout.phoneMedia]: "76px",
+    },
+    inlineSize: 0,
+    blockSize: 0,
+  },
+  words: {
+    position: "relative",
+    alignItems: "flex-start",
+  },
+  name: {
+    maxInlineSize: "100%",
+    overflow: "hidden",
+    color: "inherit",
+    letterSpacing: "-0.035em",
+    lineHeight: 1.15,
+    outlineColor: "currentColor",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-    paddingBlockEnd: "0.06em",
   },
-  you: {
-    marginBlockStart: spacingVars["--spacing-1-5"],
-  },
+  nameSize: (desk: number, small: number) => ({
+    fontSize: {
+      default: `${desk}px`,
+      [pageLayout.belowRailMedia]: `${small}px`,
+    },
+  }),
+  // On the army's color, so it takes the ink of the name.
+  rename: { borderColor: "currentColor", color: "inherit" },
   joined: {
-    marginInlineStart: {
-      default: spacingVars["--spacing-1-5"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-0-5"],
-    },
-  },
-  // The main column and the rail; below the rail width the sheets fall into
-  // one column in the order a visitor asks: how good, now, before, who.
-  grid: {
-    display: {
-      default: "grid",
-      [pageLayout.belowRailMedia]: "flex",
-    },
-    flexDirection: "column",
-    gridTemplateColumns: `minmax(0, 1fr) ${pageLayout.profileRailWidth}`,
-    alignItems: {
-      default: "start",
-      [pageLayout.belowRailMedia]: "stretch",
-    },
-    gap: {
-      default: spacingVars["--spacing-6"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
-    },
-  },
-  column: {
-    display: {
-      default: "flex",
-      [pageLayout.belowRailMedia]: "contents",
-    },
-    flexDirection: "column",
-    gap: spacingVars["--spacing-6"],
-    minInlineSize: 0,
-  },
-  slot: {
-    display: "block",
-    minInlineSize: 0,
-  },
-  railOnly: {
-    display: {
-      default: "block",
-      [pageLayout.belowRailMedia]: "none",
-    },
-  },
-  belowRailOnly: {
-    display: {
-      default: "none",
-      [pageLayout.belowRailMedia]: "block",
-    },
+    fontSize: awbrnVars.text15,
+    fontWeight: 700,
   },
 });

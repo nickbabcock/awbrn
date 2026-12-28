@@ -190,7 +190,7 @@ export function ArmiesStepper({
         isIconOnly
         label="Fewer armies"
         onClick={() => onChange(rosterOfSize(roster, size - 1))}
-        variant="ghost-on-ink"
+        variant="ghost"
         xstyle={styles.groupKey}
       />
       <span {...stylex.props(figureStyles.figure, styles.groupFigure)}>{size}P</span>
@@ -200,7 +200,7 @@ export function ArmiesStepper({
         isIconOnly
         label="More armies"
         onClick={() => onChange(rosterOfSize(roster, size + 1))}
-        variant="ghost-on-ink"
+        variant="ghost"
         xstyle={styles.groupKey}
       />
     </HStack>
@@ -484,7 +484,7 @@ const styles = stylex.create({
     blockSize: "20px",
     paddingInline: "6px",
     borderRadius: "999px",
-    backgroundColor: awbrnVars.warnFill,
+    backgroundColor: awbrnVars.warn,
     color: awbrnVars.ink950,
     fontSize: awbrnVars.text11_5,
     fontWeight: 600,
@@ -551,7 +551,7 @@ const styles = stylex.create({
     textAlign: "start",
   },
   rowChosen: {
-    backgroundColor: awbrnVars.redWash,
+    backgroundColor: awbrnVars.markWash,
   },
   rowOut: {
     color: awbrnVars.textTertiary,
@@ -561,7 +561,7 @@ const styles = stylex.create({
   caret: {
     inlineSize: "14px",
     blockSize: "14px",
-    color: awbrnVars.red,
+    color: awbrnVars.mark,
   },
   squareOnly: {
     position: "relative",
@@ -584,7 +584,6 @@ const styles = stylex.create({
       borderColor: awbrnVars.ruleStrong,
       borderStyle: "solid",
       borderWidth: "1.5px 1.5px 1.5px 0",
-      borderRadius: "0 4px 4px 0",
     },
   },
   menuSection: {
@@ -625,14 +624,13 @@ const styles = stylex.create({
     inlineSize: "44px",
     blockSize: "38px",
     borderStyle: "none",
-    borderRadius: "4px",
     backgroundColor: "transparent",
     color: colorVars["--color-text-secondary"],
     cursor: "pointer",
   },
   anchorOn: {
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   note: {
     color: awbrnVars.warn,
@@ -645,7 +643,6 @@ const styles = stylex.create({
     padding: 0,
     overflow: "hidden",
     borderStyle: "none",
-    borderRadius: "4px",
     boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
     cursor: "pointer",
   },

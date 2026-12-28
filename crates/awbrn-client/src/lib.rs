@@ -17,15 +17,15 @@ pub mod visuals;
 pub use awbrn_plugin::AwbrnPlugin;
 pub use bevy_adapter::BoardCamera;
 pub use features::event_bus::{
-    AttackAim, AttackPreviewChanged, BoardFailed, BoardMoment, BoardMomentKind, BoardOpened,
-    BoardView, DeleteUnitCommandRequested, DestinationRefused, EndTurnRequested, EventSink,
-    HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout, MapDimensions,
-    MoveCommandRequested, NewDay, PlayerRosterEntry, PlayerRosterSnapshot, PlayerRosterStats,
-    PostMoveAction, ProductionOption, ProductionOptionsChanged, ProductionSite, RefusalReason,
-    ReplayLoaded, ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged, ScreenPoint,
-    TileHoverChanged, TileRect, TileSelected, TileSize, TurnReadinessChanged, UnitActionOption,
-    UnitActionsChanged, UnitActionsMenu, UnitInspectionChanged, UnitOrder, UnloadCommandRequested,
-    ViewMotion, ViewMover,
+    AttackAim, AttackPreview, AttackPreviewChanged, BoardFailed, BoardMoment, BoardMomentKind,
+    BoardOpened, BoardView, DeleteUnitCommandRequested, DestinationRefused, EndTurnRequested,
+    EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, IdleUnit, InspectedUnitReadout,
+    MapDimensions, MoveCommandRequested, NewDay, PlayerRosterEntry, PlayerRosterSnapshot,
+    PlayerRosterStats, PostMoveAction, ProductionOption, ProductionOptionsChanged, ProductionSite,
+    RefusalReason, ReplayLoaded, ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged,
+    ScreenPoint, TileHoverChanged, TileRect, TileSelected, TileSize, TurnReadinessChanged,
+    UnitActionOption, UnitActionsChanged, UnitActionsMenu, UnitInspectionChanged, UnitOrder,
+    UnloadCommandRequested, ViewMotion, ViewMover,
 };
 pub use json_plugin::*;
 pub use loading::{

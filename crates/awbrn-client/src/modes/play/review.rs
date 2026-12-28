@@ -11,11 +11,13 @@
 //! viewer is shown arrives already projected for them, the same way a live one
 //! does, because only the host holds the log a position is rebuilt from.
 
+use awbrn_map::Pos;
 use awvm::semantic::ObservedTransition;
 use bevy::prelude::*;
 
 use crate::loading::BoardLoading;
 use crate::modes::play::feed::LiveFeed;
+use crate::modes::replay::beats::show_log_line;
 use crate::modes::replay::presentation::LiveTransitionCommand;
 
 /// Whether the board is showing a moment the match has moved on from.
@@ -48,8 +50,10 @@ pub enum ReviewStep {
     /// Read an earlier moment instead of playing on: the board stops taking
     /// orders, and the live match waits at the edge.
     Enter,
-    /// Show a position the host answered a question about the past with.
-    Show(Box<ObservedTransition>),
+    /// Show a position the host answered a question about the past with, and
+    /// the tile of the action that led to it, where the viewer asked for that
+    /// action and it is not played out.
+    Show(Box<ObservedTransition>, Option<Pos>),
     /// Come back to the match as it stands.
     Exit,
     /// Play out the newest action, the last step forward of a reading, and
@@ -87,7 +91,7 @@ pub fn ask_review(world: &mut World, ticket: u32, step: ReviewStep) -> bool {
 /// faster than the host answers, and every answer is a whole board, so showing
 /// each one in turn would be showing a scrub the viewer has already finished.
 #[derive(Resource, Debug, Default)]
-pub struct PendingReviewTransition(pub Option<ObservedTransition>);
+pub struct PendingReviewTransition(pub Option<(ObservedTransition, Option<Pos>)>);
 
 /// Run condition: the board is being read rather than played.
 pub(crate) fn board_is_under_review(review: Res<BoardReview>) -> bool {
@@ -161,16 +165,16 @@ pub(crate) fn take_review_steps(
                 }
                 commands.queue(crate::features::camera::forget_stale_asks);
             }
-            ReviewStep::Show(transition) => {
+            ReviewStep::Show(transition, at) => {
                 // An answer taken after the viewer came back is never shown.
                 if review.active {
-                    effects.pending.0 = Some(*transition);
+                    effects.pending.0 = Some((*transition, at));
                     review.bypass_change_detection().landing = false;
                 }
             }
             ReviewStep::Land(transition) => {
                 if review.active {
-                    effects.pending.0 = Some(*transition);
+                    effects.pending.0 = Some((*transition, None));
                     review.bypass_change_detection().landing = true;
                 }
             }
@@ -227,14 +231,22 @@ pub(crate) fn apply_pending_review_transition(
     if lock.is_active() {
         return;
     }
-    let Some(transition) = pending.0.take() else {
+    let Some((transition, at)) = pending.0.take() else {
         return;
     };
-    // A moment read is arrived at, not watched played.
+    // A step played out is followed, and a line picked in the log is cut to.
+    // A scrub or a turn's jump names neither, and leaves the camera be.
     commands.queue(LiveTransitionCommand {
+        follow: !transition.events.is_empty(),
         transition,
-        follow: false,
     });
+    commands.queue(move |world: &mut World| go_to_line(at, world));
+}
+
+fn go_to_line(at: Option<Pos>, world: &mut World) {
+    if let Some(at) = at {
+        show_log_line(&[at], world);
+    }
 }
 
 #[cfg(test)]
@@ -276,7 +288,7 @@ mod tests {
             .resource::<PendingReviewTransition>()
             .0
             .as_ref()
-            .map(|transition| transition.post.turn.day)
+            .map(|(transition, _)| transition.post.turn.day)
     }
 
     /// [`transition`], told apart by its day.
@@ -287,7 +299,7 @@ mod tests {
     }
 
     fn show(day: u64) -> ReviewStep {
-        ReviewStep::Show(Box::new(on_day(day)))
+        ReviewStep::Show(Box::new(on_day(day)), None)
     }
 
     /// A transition that reconciles to a board rather than describing a step.
@@ -335,7 +347,6 @@ mod tests {
     fn reading_forgets_a_skimmed_move_the_camera_was_still_to_go_to() {
         use crate::features::camera::FollowAsked;
         use crate::modes::replay::beats::follow_watched_step;
-        use awbrn_map::Pos;
 
         let mut app = app();
         app.init_resource::<FollowAsked>();
@@ -590,7 +601,7 @@ mod tests {
     #[test]
     fn a_position_waits_while_the_one_before_it_is_still_being_watched() {
         let mut app = app();
-        app.world_mut().resource_mut::<PendingReviewTransition>().0 = Some(transition());
+        app.world_mut().resource_mut::<PendingReviewTransition>().0 = Some((transition(), None));
         // Standing in for an animation the board is part-way through.
         let entity = app.world_mut().spawn_empty().id();
         app.world_mut()

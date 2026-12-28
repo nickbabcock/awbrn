@@ -1,5 +1,4 @@
 import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -11,24 +10,20 @@ import { useActor } from "#/auth/useActor.ts";
 import { MapCurationPanel, MapTagsKey } from "#/maps/components/MapCurationPanel.tsx";
 import { MapJudgmentRecord } from "#/maps/components/MapJudgmentRecord.tsx";
 import { MapPicture, wholeScaleWidth } from "#/maps/components/MapPicture.tsx";
-import { mapPostage } from "#/maps/components/MapPlate.tsx";
+import { mapFacts } from "#/maps/components/MapPlate.tsx";
 import { mapEditGrant } from "#/maps/map_authz.ts";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapQueryOptions } from "#/maps/maps.queries.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
-import { Button } from "#/ui/Button.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
-import { IconRefresh } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { visibility } from "#/ui/visibility.stylex.ts";
 
-const BOARD_INSET = 22;
 const COLUMN_GAP = 32;
 /** The rail's own width, and the narrowest it gives way to for a 2x board. */
 const RAIL_WIDTH = 460;
@@ -49,19 +44,7 @@ export function MapPage({ mapId }: { mapId: string }) {
         {mapQuery.isPending ? <DetailSkeleton /> : null}
 
         {mapQuery.isError ? (
-          <ProblemBanner
-            action={
-              <Button
-                clickAction={async () => {
-                  await mapQuery.refetch();
-                }}
-                icon={<Icon icon={IconRefresh} />}
-                label="Retry"
-                size="sm"
-              />
-            }
-            title="Map failed to load"
-          />
+          <ProblemBanner onRetry={() => mapQuery.refetch()} title="Map failed to load" />
         ) : null}
 
         {map === null ? <EmptySheet headingLevel={2} title="No such map" /> : null}
@@ -70,7 +53,7 @@ export function MapPage({ mapId }: { mapId: string }) {
           <Stack xstyle={[styles.grid, styles.columns(columnsFor(map))]}>
             <Stack direction="horizontal" xstyle={styles.head}>
               <Stack gap={2} xstyle={styles.titleBlock}>
-                <Heading level={1} maxLines={1} xstyle={styles.title}>
+                <Heading level={1} maxLines={2}>
                   {map.name}
                 </Heading>
                 <Text
@@ -78,9 +61,9 @@ export function MapPage({ mapId }: { mapId: string }) {
                   color="inherit"
                   display="block"
                   type="inherit"
-                  xstyle={[figureStyles.figure, styles.postage]}
+                  xstyle={[figureStyles.figure, styles.facts]}
                 >
-                  {postage(map)}
+                  {facts(map)}
                 </Text>
                 <Stack direction="horizontal" wrap="wrap" xstyle={styles.tags}>
                   {map.tags.map((tag) => (
@@ -148,8 +131,8 @@ export function MapPage({ mapId }: { mapId: string }) {
 }
 
 /** Once a map has been edited, the line names the revision its rank names. */
-function postage(map: MapCatalogEntry): string {
-  const parts = [mapPostage(map)];
+function facts(map: MapCatalogEntry): string {
+  const parts = [mapFacts(map)];
   if (map.origin) parts.push(`AWBW ${map.origin.sourceMapId}`);
   if (map.revision > 1) parts.push(`Rev ${map.revision}`);
   return parts.join(" · ");
@@ -157,13 +140,11 @@ function postage(map: MapCatalogEntry): string {
 
 /**
  * The board's width, as CSS, in a space `space` wide: the map at the largest
- * whole scale up to 2x that fits, plus the ink around it. The table hugs its
- * map; it never pads a small map with spare ink.
+ * whole scale up to 2x that fits.
  */
 function boardWidth(map: MapCatalogEntry, space: string): string {
   const picture = mapScreenshotSize("full", map.width, map.height);
-  const room = `${space} - ${2 * BOARD_INSET}px`;
-  return `calc(${wholeScaleWidth(room, picture.width, 2)} + ${2 * BOARD_INSET}px)`;
+  return wholeScaleWidth(space, picture.width, 2);
 }
 
 /**
@@ -185,15 +166,13 @@ function MapBoard({ map }: { map: MapCatalogEntry }) {
       as="section"
       xstyle={[styles.board, styles.boardWidth(boardWidth(map, "100%"))]}
     >
-      <Stack xstyle={styles.boardPicture}>
-        <MapPicture
-          alt={`The battlefield of ${map.name}`}
-          maxScale={2}
-          sourceHeight={picture.height}
-          sourceWidth={picture.width}
-          src={map.screenshot.full}
-        />
-      </Stack>
+      <MapPicture
+        alt={`The battlefield of ${map.name}`}
+        maxScale={2}
+        sourceHeight={picture.height}
+        sourceWidth={picture.width}
+        src={map.screenshot.full}
+      />
     </Stack>
   );
 }
@@ -247,8 +226,8 @@ const styles = stylex.create({
     gridTemplateColumns: columns,
   }),
   // The title block takes the row and the pennant is pinned to its end, so
-  // a short title leaves the space before the pennant and a long one ends in
-  // an ellipsis instead of pushing the pennant along. An unranked map's title
+  // a short title leaves the space before the pennant and a long one wraps
+  // instead of pushing the pennant along. An unranked map's title
   // keeps the whole row.
   head: {
     gridArea: "head",
@@ -265,15 +244,10 @@ const styles = stylex.create({
     flexBasis: 0,
     minInlineSize: 0,
   },
-  // The theme balances headings (`text-wrap: balance`), which wraps them
-  // again; the title holds one line and ends in an ellipsis.
-  title: {
-    whiteSpace: "nowrap",
-  },
   medal: {
     marginInlineStart: "auto",
   },
-  postage: {
+  facts: {
     margin: 0,
     color: colorVars["--color-text-secondary"],
     fontSize: typeScaleVars["--text-supporting-size"],
@@ -318,21 +292,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "stretch",
     },
     minInlineSize: 0,
-    backgroundColor: awbrnVars.ink950,
-    borderRadius: {
-      default: "10px",
-      [pageLayout.phoneMedia]: 0,
-    },
-    // The full picture carries the overhang row above the first tile row, so
-    // the table needs no padding of its own above it.
-    paddingBlock: {
-      default: "0 20px",
-      [pageLayout.phoneMedia]: "0 16px",
-    },
-    paddingInline: {
-      default: `${BOARD_INSET}px`,
-      [pageLayout.phoneMedia]: 0,
-    },
     marginInline: {
       default: 0,
       [pageLayout.phoneMedia]: `calc(${pageLayout.gutterPhone} * -1)`,
@@ -348,9 +307,5 @@ const styles = stylex.create({
   boardLoading: {
     alignSelf: "stretch",
     minBlockSize: "480px",
-  },
-  boardPicture: {
-    inlineSize: "100%",
-    filter: "drop-shadow(0 20px 36px rgba(0, 0, 0, 0.6))",
   },
 });

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { clickReturnsKeys, isBoardKey, type KeyTarget } from "./replay_keys.ts";
+import type { PressTarget } from "#/canvas_courier/page_board_keys.ts";
+import { clickReturnsKeys, isBoardKey } from "./replay_keys.ts";
 
 /** An element inside, or itself, whatever one of `selectors` finds. */
-function within(...selectors: string[]): KeyTarget {
+function within(...selectors: string[]): PressTarget {
   return {
     closest: (query: string) =>
       query.split(", ").some((each) => selectors.includes(each)) ? ({} as Element) : null,

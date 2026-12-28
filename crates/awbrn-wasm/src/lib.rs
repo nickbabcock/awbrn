@@ -41,7 +41,6 @@ pub mod calculator;
 mod keyboard;
 pub mod move_planner;
 mod offscreen_window_handle;
-pub mod small_map;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
 /// Where the default asset source reads, from the worker's URL.
@@ -684,12 +683,12 @@ impl BevyApp {
             .write_message(CameraCommand::RestoreView);
     }
 
-    /// Move the view to a tile at the same scale, sliding there when `ease`.
+    /// Move the view to a tile at the same scale, sliding there.
     #[wasm_bindgen]
-    pub fn center_on(&mut self, tile_x: u8, tile_y: u8, ease: bool) {
+    pub fn center_on(&mut self, tile_x: u8, tile_y: u8) {
         self.app.world_mut().write_message(CameraCommand::CenterOn {
             tile: Pos::new(tile_x, tile_y),
-            ease,
+            ease: true,
         });
     }
 
@@ -1086,6 +1085,18 @@ impl BevyApp {
             .write_message(awbrn_client::modes::play::UnitActionChosen { index });
     }
 
+    /// Hold the aim of the unit in hand on the target on this tile, or fire on
+    /// it.
+    #[wasm_bindgen]
+    pub fn name_target(&mut self, tile_x: u8, tile_y: u8, fires: bool) {
+        self.app
+            .world_mut()
+            .write_message(awbrn_client::modes::play::TargetNamed {
+                target: Pos::new(tile_x, tile_y),
+                fires,
+            });
+    }
+
     /// Let go of the destination menu: a step back, or out of it altogether.
     #[wasm_bindgen]
     pub fn dismiss_unit_action(
@@ -1135,16 +1146,26 @@ impl BevyApp {
     /// the host numbered `ticket`, while it is being read.
     ///
     /// Only the newest is shown. A viewer holding a step key down asks faster
-    /// than the host answers, and every answer is a whole board.
+    /// than the host answers, and every answer is a whole board. `x` and `y`
+    /// are the tile the camera goes to, for a line picked in the log.
     #[wasm_bindgen]
-    pub fn review_show(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
+    pub fn review_show(
+        &mut self,
+        ticket: u32,
+        transition: JsValue,
+        x: Option<u8>,
+        y: Option<u8>,
+    ) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
         review_taken(ask_review(
             self.app.world_mut(),
             ticket,
-            ReviewStep::Show(Box::new(transition)),
+            ReviewStep::Show(
+                Box::new(transition),
+                x.zip(y).map(|(x, y)| awbrn_map::Pos::new(x, y)),
+            ),
         ))
     }
 

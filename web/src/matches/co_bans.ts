@@ -101,7 +101,7 @@ export function banDraft(lists: SeatBanLists, seatCount: number): BanDraft {
  * Ban or lift COs, for All (`"all"`) or for some seats.
  *
  * A ban lands one CO at a time, and only on a seat that keeps a CO after it:
- * a press never empties a seat, it just leaves the last stamp unpressed. A ban
+ * a press never empties a seat, it just leaves the last face unpressed. A ban
  * for All needs every seat to keep one, and takes the CO out of their own
  * lists so the two never overlap.
  */

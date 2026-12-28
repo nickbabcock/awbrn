@@ -4,6 +4,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import * as stylex from "@stylexjs/stylex";
 import type { StyleXStyles } from "@stylexjs/stylex";
 import type { ReactNode } from "react";
+import { Button } from "#/ui/Button.tsx";
 import { IconRefresh } from "#/ui/icons.tsx";
 
 export function EmptySheet({
@@ -35,21 +36,37 @@ export function ProblemBanner({
   action,
   description,
   icon,
+  onRetry,
   status = "error",
   title,
   xstyle,
 }: {
-  action?: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
   status?: "error" | "warning" | "success" | "info";
   title: ReactNode;
   xstyle?: StyleXStyles;
-}) {
+} & (
+  | { action?: ReactNode; onRetry?: never }
+  /** Draws the Retry key, busy until what it returns settles. */
+  | { action?: never; onRetry: () => unknown }
+)) {
   return (
     <Banner
       description={description}
-      endContent={action}
+      endContent={
+        onRetry ? (
+          <Button
+            clickAction={async () => {
+              await onRetry();
+            }}
+            label="Retry"
+            size="sm"
+          />
+        ) : (
+          action
+        )
+      }
       icon={icon ?? (status === "error" ? <Icon icon={IconRefresh} /> : undefined)}
       role={status === "error" ? "alert" : undefined}
       status={status}

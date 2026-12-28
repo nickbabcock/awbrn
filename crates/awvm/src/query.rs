@@ -2857,26 +2857,13 @@ where
     let state = movement.state();
     let unit = movement.unit();
     let subject = lookup(state, unit)?;
-    let profile = ruleset::profile(subject.kind);
-    if profile.fire_mode == FireMode::None {
+    let Some(range) = commander::attack_range(state, subject) else {
         return Ok(());
-    }
+    };
     let from = movement.plan().destination();
 
     // Range bounds the search; everything else is the reducer's to decide.
-    let (minimum, maximum) = match profile.indirect_range {
-        Some(range) => (
-            range.minimum,
-            commander::effective_attack_range(
-                state,
-                subject,
-                range.maximum,
-                profile.domain,
-                FireMode::Indirect,
-            ),
-        ),
-        None => (1, 1),
-    };
+    let (minimum, maximum) = range.into_inner();
     let in_range = |position: Pos| {
         let distance = from.distance(position);
         distance >= minimum && distance <= maximum

@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { MyMatchSummary } from "#/matches/schemas.ts";
 import { FIRST_CO_ID, openingCoId } from "./opening_co.ts";
 
-const NONE: ReadonlySet<number> = new Set();
-
 function match(matchId: string, coId: number | null, updatedAt: string): MyMatchSummary {
   return {
     matchId,
@@ -15,7 +13,7 @@ function match(matchId: string, coId: number | null, updatedAt: string): MyMatch
 
 describe("openingCoId", () => {
   it("opens on Andy for a player with no commander on record", () => {
-    expect(openingCoId([], NONE, "here")).toBe(FIRST_CO_ID);
+    expect(openingCoId([])).toBe(FIRST_CO_ID);
   });
 
   it("opens on the commander the player chose last", () => {
@@ -24,7 +22,7 @@ describe("openingCoId", () => {
       match("new", 9, "2026-02-01T00:00:00.000Z"),
       match("blank", null, "2026-03-01T00:00:00.000Z"),
     ];
-    expect(openingCoId(matches, NONE, "here")).toBe(9);
+    expect(openingCoId(matches)).toBe(9);
   });
 
   it("skips this match and banned commanders", () => {
@@ -32,7 +30,9 @@ describe("openingCoId", () => {
       match("here", 7, "2026-03-01T00:00:00.000Z"),
       match("banned", 9, "2026-02-01T00:00:00.000Z"),
     ];
-    expect(openingCoId(matches, new Set([9]), "here")).toBe(FIRST_CO_ID);
-    expect(openingCoId([], new Set([FIRST_CO_ID]), "here")).not.toBe(FIRST_CO_ID);
+    expect(openingCoId(matches, { bannedCoIds: new Set([9]), exceptMatchId: "here" })).toBe(
+      FIRST_CO_ID,
+    );
+    expect(openingCoId([], { bannedCoIds: new Set([FIRST_CO_ID]) })).not.toBe(FIRST_CO_ID);
   });
 });

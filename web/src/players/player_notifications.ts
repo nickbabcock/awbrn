@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { matchKeys } from "#/matches/matches.keys.ts";
-import { playerKeys } from "./players.keys.ts";
+import { playerKeys, pushKeys } from "./players.keys.ts";
 import { useRatingChanges } from "./rating_changes.ts";
 import { usePlayerSocket } from "./player_websocket.ts";
 import { faviconDataUrl, tabTitle, yourTurnTitle } from "./tab_badge.ts";
@@ -99,7 +99,7 @@ export function useYourTurnTitle(isYourTurn: boolean): void {
  */
 export function usePushSubscriptionState(enabled: boolean) {
   return useQuery({
-    queryKey: ["push", "subscription"],
+    queryKey: pushKeys.subscription(),
     enabled,
     queryFn: async () => {
       const { currentSubscription, pushPermission } = await import("./push_subscription.ts");

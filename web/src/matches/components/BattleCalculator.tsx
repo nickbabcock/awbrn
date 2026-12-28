@@ -1,47 +1,34 @@
-import { Text } from "@astryxdesign/core/Text";
-import { Button } from "#/ui/Button.tsx";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Grid } from "@astryxdesign/core/Grid";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import {
-  borderVars,
-  colorVars,
-  focusVars,
-  fontWeightVars,
-  radiusVars,
-  shadowVars,
-  spacingVars,
-  textSizeVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { Text } from "@astryxdesign/core/Text";
+import { shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CoPortrait } from "#/components/CoPortrait.tsx";
-import { loadCoPortraitCatalog, type CoPortraitCatalog } from "#/components/co_portraits.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CoArt } from "#/components/CoArt.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import {
   terrainSpriteStyle,
   terrainTileStyle,
   uiAtlasSpriteStyle,
-  unitSpriteSize,
-  unitSpriteStyle,
 } from "#/components/game_sprites.ts";
-import { SpritePicker, type SpritePickerOption } from "./SpritePicker.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
-import { IconClose } from "#/ui/icons.tsx";
+import { getCoAbilities } from "#/co_abilities.ts";
+import { span } from "#/matches/components/attack_forecast.ts";
+import { UnitSprite } from "#/matches/components/UnitRules.tsx";
 import {
   FULL_HEALTH_POINTS,
   HEALTH_BARS_MAX,
   barsToPoints,
-  defaultTerrain,
+  completeSide,
   engagementLabel,
-  formatDamage,
+  figuresUsed,
   formatFunds,
-  formatFundsBracket,
-  formatNet,
+  fundsSpan,
   impossibleLabel,
+  missingFigures,
   pointsToBars,
   retypeFighter,
   seatsFrom,
@@ -50,18 +37,26 @@ import {
   unitEntry,
   type CalculatorSide,
 } from "./battle_calculator.ts";
+import { SpritePicker, type SpritePickerOption } from "./SpritePicker.tsx";
+import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { armyGround } from "#/ui/armyGround.ts";
+import { Button } from "#/ui/Button.tsx";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { IconClose } from "#/ui/icons.tsx";
+import { overlayMotion } from "#/ui/overlayMotion.ts";
 import type {
   BattleCatalog,
   BattleCalculatorError,
   BattleFighter,
-  BattleReportWire,
-  BattleSide,
+  BattleForecastResponse,
   CatalogDomain,
   PlayerRosterSnapshot,
-  PowerLevel,
   Terrain,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
+
+const PHONE = "@media (max-width: 559px)";
+const SHORT = "@media (max-height: 799px)";
 
 /**
  * The engagement a player is imagining, priced.
@@ -71,13 +66,6 @@ import type {
  * AWBW's calculator in a second tab: what an attack would cost if the unit were
  * built, if it stood somewhere else, if the tower were taken, if the power were
  * up. None of that is on the board, so none of it can be asked of the board.
- *
- * Its shape is the reference tool's own: two armies fully specified side by
- * side, a swap on the centerline between them, and the exchange read across it.
- * Each column carries everything that moves a damage figure for the army
- * standing in it — the commander, the power, the treasury, the properties, the
- * towers, and the unit itself — so the two are compared by reading across
- * rather than by remembering what the other one said.
  *
  * Weather is absent on purpose, and is not sent either. No commander in the
  * ruleset gates a firepower or defense rule on it, so the three settings score
@@ -135,24 +123,7 @@ const FALLBACK_DEFENDER_FACTION = "bm";
  */
 const NO_COMMANDER = "none";
 
-/**
- * The two power stars, as the source tool draws them beside a commander.
- *
- * The atlas also holds `NormalPower` and `SuperPower`, but that art is
- * lettering: it draws the words POWER and SUPER at 66px wide, which is a
- * banner rather than a key on a menu strip. These are 14px marks that sit in
- * a control at their own size, and red for the power against blue for the
- * super is the source tool's own pairing rather than a choice made here.
- */
-const POWER_MARK = uiAtlasSpriteStyle("CO/Power.png");
-const SUPER_POWER_MARK = uiAtlasSpriteStyle("CO/SuperPower.png");
-
-/** The marks a player already reads these five quantities by. */
 const COIN = uiAtlasSpriteStyle("Coin.png");
-const PROPERTY = uiAtlasSpriteStyle("BuildingsCaptured.png");
-const COM_TOWER = uiAtlasSpriteStyle("commtowericon.png");
-const HP = uiAtlasSpriteStyle("HP.png");
-const AMMO = uiAtlasSpriteStyle("Ammo.png");
 
 export function BattleCalculator({
   isOpen = true,
@@ -165,7 +136,6 @@ export function BattleCalculator({
 }: BattleCalculatorProps) {
   const [catalog, setCatalog] = useState<BattleCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [portraits] = useState<CoPortraitCatalog>(() => loadCoPortraitCatalog());
 
   const seats = useMemo(
     () => seatsFrom(roster, viewerSlotIndex ?? null),
@@ -176,7 +146,7 @@ export function BattleCalculator({
   const [defenderSide, setDefenderSide] = useState<CalculatorSide>(() => sideFrom(seats.defender));
   const [attacker, setAttacker] = useState<BattleFighter>(() => blankFighter());
   const [defender, setDefender] = useState<BattleFighter>(() => blankFighter());
-  const [report, setReport] = useState<BattleReportWire | null>(null);
+  const [report, setReport] = useState<BattleForecastResponse | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
 
   // Which seat each army is standing in. The board seats them once; the swap
@@ -215,41 +185,26 @@ export function BattleCalculator({
   // scores an engagement in microseconds, and a figure that lagged a keystroke
   // behind would be a figure a player could read and act on while it was still
   // describing the previous board.
-  //
-  // The defender is sent as a column of one. The wire scores a list because the
-  // reducer does, and the panel asks about a single pairing.
   useEffect(() => {
     const attackerContext = completeSide(attackerSide);
     const defenderContext = completeSide(defenderSide);
-    if (!runner || !attackerContext || !defenderContext) {
-      setReport(null);
-      setReportError(null);
-      return;
-    }
-    let canceled = false;
     setReport(null);
     setReportError(null);
+    if (!runner || !attackerContext || !defenderContext) return;
+    let canceled = false;
 
     runner
       .forecastBattle({
         attacker: attackerContext,
         attackingUnit: attacker,
         defender: defenderContext,
-        defendingUnits: [defender],
+        defendingUnit: defender,
       })
       .then((response) => {
-        if (canceled) return;
-        if (response.status === "failure") {
-          setReport(null);
-          setReportError(errorMessage(response.error));
-          return;
-        }
-        setReport(response.report);
-        setReportError(null);
+        if (!canceled) setReport(response);
       })
       .catch((error: unknown) => {
         if (canceled) return;
-        setReport(null);
         setReportError(unexpectedErrorMessage(error, "The engagement could not be scored."));
       });
 
@@ -288,37 +243,38 @@ export function BattleCalculator({
     [catalog, defenderFaction],
   );
   const terrains = useMemo(() => terrainOptionsFor(catalog), [catalog]);
-  const commanders = useMemo(() => commanderOptionsFor(catalog, portraits), [catalog, portraits]);
+  const commanders = useMemo(() => commanderOptionsFor(catalog), [catalog]);
 
   const kit: PanelKit = {
-    isSheet: presentation === "sheet",
-    isOpen,
-    attacker,
-    attackerFaction,
-    attackerSide,
-    attackerUnits,
+    attacker: {
+      factionCode: attackerFaction,
+      fighter: attacker,
+      onFighterChange: setAttacker,
+      onSideChange: setAttackerSide,
+      role: "Attacker",
+      side: attackerSide,
+      units: attackerUnits,
+    },
     catalog,
     commanders,
-    defender,
-    defenderFaction,
-    defenderSide,
-    defenderUnits,
-    failure: catalogError ?? reportError,
-    isScoring:
-      runner !== null &&
-      completeSide(attackerSide) !== null &&
-      completeSide(defenderSide) !== null &&
-      report === null &&
-      reportError === null,
-    missingFigures: missingFigureInstruction(attackerSide, defenderSide),
-    onAttackerChange: setAttackerSide,
-    onAttackerUnitChange: setAttacker,
-    onDefenderChange: setDefenderSide,
-    onDefenderUnitChange: setDefender,
+    defender: {
+      factionCode: defenderFaction,
+      fighter: defender,
+      onFighterChange: setDefender,
+      onSideChange: setDefenderSide,
+      role: "Defender",
+      side: defenderSide,
+      units: defenderUnits,
+    },
+    failure:
+      catalogError ??
+      reportError ??
+      (report?.status === "failure" ? errorMessage(report.error) : null),
+    isOpen,
+    isSheet: presentation === "sheet",
     onDismiss,
     onRestoreFocus,
     onSwap: swapSeats,
-    portraits,
     report,
     terrains,
   };
@@ -326,271 +282,305 @@ export function BattleCalculator({
   return <DuelPanel kit={kit} />;
 }
 
-/* ------------------------------- DUEL ----------------------------- *
- * The reference calculator's framing, taken seriously.
- *
- * AWBW's own tool is symmetric: two armies fully specified side by side, a
- * swap between them, and the exchange read across the middle.
- *
- * What is bold here is the scale. The board's own forecast sets its figures
- * at the HUD floor; this sets them well above it, because in the source game
- * a damage number is not a table cell. Silkscreen is a bitmap face and scales
- * up the way the game's own numerals do — the floor rule sets a minimum and
- * never a maximum.
- *
- * Each column carries what the unit standing in it does: the attacker's
- * damage under the attacker, the reply under the defender. That is the
- * reference tool's own arrangement and the one every player already reads,
- * so it is not re-derived here. "Deals" and "Takes" are still said from the
- * attacking seat, exactly as the order menu says them.
- * ------------------------------------------------------------------ */
+/** Everything the panel's parts need, gathered once. */
+interface PanelKit {
+  attacker: Seat;
+  catalog: BattleCatalog | null;
+  commanders: SpritePickerOption[];
+  defender: Seat;
+  failure: string | null;
+  /** False while the sheet leaves. */
+  isOpen: boolean;
+  /** Whether the panel is a sheet on the viewport rather than a window on the board. */
+  isSheet: boolean;
+  onDismiss: () => void;
+  onRestoreFocus: () => void;
+  onSwap: () => void;
+  report: BattleForecastResponse | null;
+  terrains: SpritePickerOption[];
+}
 
+/** One army of the two, and what is imagined of it. */
+interface Seat {
+  factionCode: string;
+  fighter: BattleFighter;
+  onFighterChange: (fighter: BattleFighter) => void;
+  onSideChange: (side: CalculatorSide) => void;
+  role: "Attacker" | "Defender";
+  side: CalculatorSide;
+  units: SpritePickerOption[];
+}
+
+/** Two armies facing each other, each on its own ground, and what their fight comes to. */
 function DuelPanel({ kit }: { kit: PanelKit }) {
-  const row = kit.report?.rows?.[0];
-  const result = row?.result;
-  const attackerName = unitName(kit.catalog, kit.attacker.unit);
-  const targetName = row?.name ?? unitName(kit.catalog, kit.defender.unit);
+  const { report } = kit;
+  const result = report?.status === "scored" ? report.result : null;
+  const attackerName = unitName(kit.catalog, kit.attacker.fighter.unit);
+  const missing = [
+    ...new Set([...missingFigures(kit.attacker.side), ...missingFigures(kit.defender.side)]),
+  ];
+  const targetName = unitName(kit.catalog, kit.defender.fighter.unit);
 
   return (
     <PanelFrame kit={kit}>
-      <VStack gap={0} isScrollable xstyle={styles.body}>
-        <Grid align="start" xstyle={styles.duelGrid}>
-          <DuelColumn kit={kit} role="Attacking" />
+      <Grid gap={0} xstyle={styles.halves}>
+        <Half kit={kit} seat={kit.attacker} />
+        <Half kit={kit} seat={kit.defender} />
+        <button
+          aria-label="Swap the two armies"
+          onClick={kit.onSwap}
+          type="button"
+          {...stylex.props(styles.swap)}
+        >
+          <span aria-hidden="true">⇄</span>
+        </button>
+      </Grid>
 
-          {/* The axis the exchange happens across, and the one command that
-              turns it around. It sits on the centerline rather than in the
-              head, because swapping is a thing done to the two columns. */}
-          <VStack align="center" gap={0} justify="center" xstyle={styles.axis}>
-            <Stack as="span" xstyle={styles.axisRule} />
-            <button
-              onClick={kit.onSwap}
-              title="Swap the two armies"
-              type="button"
-              {...stylex.props(styles.swap)}
-            >
-              <Text color="inherit" type="inherit" aria-hidden="true">
-                ⇄
-              </Text>
-              <Text color="inherit" type="inherit" xstyle={styles.hiddenLabel}>
-                Swap the two armies
-              </Text>
-            </button>
-          </VStack>
-
-          <DuelColumn kit={kit} role="Defending" />
-        </Grid>
-
-        <Text color="inherit" type="inherit" xstyle={styles.hiddenLabel}>
-          {engagementLabel(attackerName, targetName, kit.defender, result, row?.impossible)}
-        </Text>
-
-        {result ? (
-          <Grid aria-hidden="true" align="start" columns={2} gap={2} xstyle={styles.duelOutput}>
-            <VStack align="center" gap={0.5} xstyle={styles.duelFigure}>
-              <Text color="inherit" type="inherit" xstyle={styles.duelLabel}>
-                Deals
-              </Text>
-              <Text color="inherit" type="inherit" xstyle={styles.duelPercent}>
-                {formatDamage(result.damage)}
-              </Text>
-              <Text color="inherit" type="inherit" xstyle={styles.duelFunds}>
-                {formatFundsBracket(result.valueDealt)}
-              </Text>
-            </VStack>
-
-            {/* The reply, split the way the reference tool splits it. One
-                range folds two different spreads together — how much of the
-                target survives, and the luck it answers with — and a player
-                reading 27 – 36% cannot tell which part is which. The rungs
-                separate them: one per health it may be left standing in,
-                each carrying the luck alone. Below two rungs there is no
-                spread to show, so the single range says it better. */}
-            <VStack align="center" gap={0.5} xstyle={styles.duelFigure}>
-              <Text color="inherit" type="inherit" xstyle={styles.duelLabel}>
-                {result.counterFirst ? "Takes 1st" : "Takes"}
-              </Text>
-              {result.counterSteps.length > 1 ? (
-                <VStack as="ul" gap={0.5} xstyle={styles.rungs}>
-                  {result.counterSteps.map((step) => (
-                    <HStack align="center" as="li" gap={2} key={step.targetHealth}>
-                      <Text color="inherit" type="inherit" xstyle={styles.rungAt}>
-                        @{pointsToBars(step.targetHealth)} HP
-                      </Text>
-                      <Text color="inherit" type="inherit" xstyle={styles.rungPercent}>
-                        {formatDamage(step.counter)}
-                      </Text>
-                    </HStack>
-                  ))}
-                </VStack>
-              ) : (
-                <Text
-                  color="inherit"
-                  type="inherit"
-                  xstyle={[styles.duelPercent, !result.counter && styles.muted]}
-                >
-                  {result.counter ? formatDamage(result.counter) : "—"}
-                </Text>
-              )}
-              <Text color="inherit" type="inherit" xstyle={styles.duelFunds}>
-                {result.valueTaken ? formatFundsBracket(result.valueTaken) : "—"}
-              </Text>
-            </VStack>
-          </Grid>
-        ) : (
-          <Grid columns={1} xstyle={styles.duelOutput}>
-            <Text color="inherit" type="inherit" xstyle={styles.panelLabel}>
-              {row
-                ? impossibleLabel(row.impossible ?? "no-weapon")
-                : (kit.missingFigures ?? (kit.isScoring ? "Scoring…" : "No score available."))}
-            </Text>
-          </Grid>
-        )}
-
-        <HStack align="center" gap={2} justify="center" wrap="wrap" xstyle={styles.duelNet}>
-          <Text color="inherit" type="inherit" xstyle={styles.duelLabel}>
-            Net
+      <Stack aria-live="polite" xstyle={styles.plate}>
+        {kit.failure ? (
+          <Text color="inherit" role="alert" type="inherit" xstyle={styles.words}>
+            {kit.failure}
           </Text>
-          <Text color="inherit" type="inherit" xstyle={styles.netValue}>
-            {result ? formatNet(result.net) : "—"}
+        ) : result ? (
+          <>
+            <VisuallyHidden>
+              {engagementLabel(attackerName, targetName, kit.defender.fighter, result)}
+            </VisuallyHidden>
+            <span aria-hidden="true" {...stylex.props(styles.figures)}>
+              <b {...stylex.props(styles.deal)}>{span(result.damage)}%</b>
+              <span {...stylex.props(styles.funds)}>
+                <Coin />
+                {fundsSpan(result.valueDealt)}
+              </span>
+            </span>
+            {result.fate === "survives" ? null : (
+              <b aria-hidden="true" {...stylex.props(styles.words)}>
+                {result.fate === "falls" ? "Destroyed" : "Might be destroyed"}
+              </b>
+            )}
+            {result.fate === "falls" && !result.reply ? null : (
+              <span aria-hidden="true" {...stylex.props(styles.figures, styles.figuresEnd)}>
+                <span {...stylex.props(styles.takeWord)}>
+                  {result.reply?.first ? "Take first" : "Take"}
+                </span>
+                <b {...stylex.props(styles.take)}>
+                  {result.reply ? span(result.reply.damage) : "0"}
+                </b>
+                {result.reply ? (
+                  <span {...stylex.props(styles.funds)}>
+                    <Coin />
+                    {fundsSpan(result.reply.value)}
+                  </span>
+                ) : null}
+              </span>
+            )}
+          </>
+        ) : missing.length > 0 ? (
+          <Text color="inherit" type="inherit" xstyle={styles.words}>
+            Enter their {missing.join(" and ")}
           </Text>
-          {result?.destroys ? (
-            <Text color="inherit" type="inherit" xstyle={styles.panelLabel}>
-              Destroys
-            </Text>
-          ) : result?.mayDestroy ? (
-            <Text color="inherit" type="inherit" xstyle={styles.panelLabel}>
-              May destroy
-            </Text>
-          ) : null}
-        </HStack>
-      </VStack>
+        ) : report?.status === "impossible" ? (
+          <Text color="inherit" type="inherit" xstyle={styles.words}>
+            {impossibleLabel(report.reason)}
+          </Text>
+        ) : null}
+      </Stack>
     </PanelFrame>
   );
 }
 
-/**
- * One army, fully specified.
- *
- * The seat is named and the army is not. Which army is standing in a seat is
- * already told by the portrait, by the colors its unit sprite is drawn in,
- * and by the match the panel opened over; spelling out "Orange Star" beside
- * all three buys a line of height to repeat what is already on screen twice.
- *
- * The faction wash stays. It is not doing informational work the way a
- * faction chip on a roster row does — the seat is named in words above it and
- * the portrait and unit sprite are already the army's — so it echoes what is
- * on screen rather than being the only thing saying it.
- */
-function DuelColumn({ kit, role }: { kit: PanelKit; role: "Attacking" | "Defending" }) {
-  const isAttacker = role === "Attacking";
-  const side = isAttacker ? kit.attackerSide : kit.defenderSide;
-  const onChange = isAttacker ? kit.onAttackerChange : kit.onDefenderChange;
-  const factionCode = isAttacker ? kit.attackerFaction : kit.defenderFaction;
-  const fighter = isAttacker ? kit.attacker : kit.defender;
+/** What a value is in. Raw span: an inline atlas crop, which no Astryx component takes. */
+function Coin() {
+  return <span style={COIN ?? undefined} {...stylex.props(styles.coin)} />;
+}
+
+/** One army: its commander, their power, what they hold, and the unit that fights. */
+function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
+  const { factionCode, fighter, onFighterChange, onSideChange, role, side } = seat;
+  const isAttacker = role === "Attacker";
+  const used = figuresUsed(side);
+  const abilities = side.commander === undefined ? null : getCoAbilities(side.commander);
+  const unit = unitEntry(kit.catalog?.units ?? [], fighter.unit);
+  const ground = terrainEntry(kit.catalog?.terrains ?? [], fighter.terrain);
 
   return (
     <VStack
+      aria-label={role}
       as="section"
-      gap={1}
-      xstyle={[
-        styles.duelColumn,
-        styles.factionWash(
-          `var(--color-faction-${factionCode}-wash, ${colorVars["--color-background-muted"]})`,
-        ),
-        !isAttacker && styles.defenderColumn,
-      ]}
+      gap={0}
+      xstyle={[armyGround.ground(factionCode), styles.half]}
     >
-      <VStack as="span" gap={0} xstyle={styles.role}>
-        {isAttacker ? "Attacker" : "Defender"}
-      </VStack>
-
       <SpritePicker
         label={`${role} commander`}
-        onChange={(value) => onChange({ ...side, commander: value as CalculatorSide["commander"] })}
+        onChange={(value) =>
+          onSideChange({
+            ...side,
+            commander: value as CalculatorSide["commander"],
+            // The next commander may have no power at this level.
+            power: undefined,
+          })
+        }
         options={kit.commanders}
         shape="commander"
         triggerArt={
-          <CoPortrait
-            catalog={kit.portraits}
-            coKey={side.commander ?? "no-co"}
-            fallbackLabel={`${role} commander`}
-            hasFrame={false}
-            size={48}
-          />
+          <CoArt coKey={side.commander} facing={isAttacker ? "right" : "left"} x="60%" y={14} />
         }
         triggerLabel={side.commander === undefined ? "No CO" : undefined}
+        triggerXstyle={[styles.stage, styles.stageGround(factionColorVar(factionCode, "soft"))]}
         value={side.commander ?? NO_COMMANDER}
       />
 
-      <PowerSelect
-        isDisabled={side.commander === undefined}
-        label={`${role} power`}
-        onChange={(next) => onChange({ ...side, power: next })}
-        value={side.power ?? "d2d"}
-      />
+      <Grid gap={2} xstyle={styles.fields}>
+        {(["cop", "scop"] as const).map((level) => {
+          const power = level === "cop" ? abilities?.power : abilities?.superPower;
+          return power ? (
+            <button
+              aria-pressed={side.power === level}
+              key={level}
+              onClick={() =>
+                onSideChange({ ...side, power: side.power === level ? undefined : level })
+              }
+              type="button"
+              {...stylex.props(
+                styles.power,
+                side.power === level &&
+                  styles.powerOn(
+                    factionColorVar(factionCode, "accent"),
+                    factionColorVar(factionCode, "on"),
+                  ),
+              )}
+            >
+              {power.name}
+            </button>
+          ) : null;
+        })}
 
-      <TreasuryFields isDefender={!isAttacker} onChange={onChange} role={role} side={side} />
-
-      <HStack gap={1} wrap="wrap" xstyle={styles.duelUnit}>
-        <FighterFields
-          catalog={kit.catalog}
-          factionCode={factionCode}
-          fighter={fighter}
-          onChange={isAttacker ? kit.onAttackerUnitChange : kit.onDefenderUnitChange}
-          role={isAttacker ? "Attacker" : "Target"}
-          terrainOptions={kit.terrains}
-          unitOptions={isAttacker ? kit.attackerUnits : kit.defenderUnits}
+        <SpritePicker
+          label={`${role} unit`}
+          onChange={(value) => {
+            const next = unitEntry(kit.catalog?.units ?? [], value as UnitKind);
+            if (next) onFighterChange(retypeFighter(fighter, next));
+          }}
+          options={seat.units}
+          shape="unit"
+          triggerArt={<UnitSprite factionCode={factionCode} kind={fighter.unit} />}
+          triggerXstyle={styles.picker}
+          value={fighter.unit}
         />
-      </HStack>
+        <SpritePicker
+          label={`${role} terrain`}
+          onChange={(value) => onFighterChange({ ...fighter, terrain: value as Terrain })}
+          options={kit.terrains}
+          shape="terrain"
+          triggerArt={
+            ground ? (
+              // Raw span: an inline atlas crop, which no Astryx component takes.
+              <span
+                aria-hidden="true"
+                style={terrainTileStyle(ground.spriteIndex, 2)}
+                {...stylex.props(styles.spriteArt)}
+              />
+            ) : null
+          }
+          triggerXstyle={styles.picker}
+          value={fighter.terrain}
+        />
+        <Figure
+          word="HP"
+          label={`${role} health`}
+          max={HEALTH_BARS_MAX}
+          min={1}
+          onChange={(value) => onFighterChange({ ...fighter, health: barsToPoints(value) })}
+          value={pointsToBars(fighter.health)}
+        />
+        {/* What is left to fire decides which weapon does, so it is asked of
+            every unit that carries any. */}
+        {unit && unit.maxAmmo > 0 ? (
+          <Figure
+            word="Ammo"
+            label={`${role} ammo`}
+            max={unit.maxAmmo}
+            onChange={(ammo) => onFighterChange({ ...fighter, ammo })}
+            value={fighter.ammo ?? unit.maxAmmo}
+          />
+        ) : null}
+        {used.funds ? (
+          <Figure
+            isWide
+            label={`${role} funds`}
+            onChange={(funds) => onSideChange({ ...side, funds })}
+            step={1000}
+            value={side.funds}
+            word="Funds"
+          />
+        ) : null}
+        {used.properties ? (
+          <Figure
+            label={`${role} properties, com towers included`}
+            max={200}
+            min={side.comTowers ?? 0}
+            onChange={(properties) => onSideChange({ ...side, properties })}
+            value={side.properties}
+            word="Properties"
+          />
+        ) : null}
+        <Figure
+          label={`${role} com towers`}
+          max={used.properties ? (side.properties ?? 200) : 200}
+          onChange={(comTowers) => onSideChange({ ...side, comTowers })}
+          value={side.comTowers}
+          word="Towers"
+        />
+      </Grid>
     </VStack>
   );
 }
 
-/** Everything the panel's parts need, gathered once. */
-interface PanelKit {
-  attacker: BattleFighter;
-  attackerFaction: string;
-  attackerSide: CalculatorSide;
-  attackerUnits: SpritePickerOption[];
-  catalog: BattleCatalog | null;
-  commanders: SpritePickerOption[];
-  defender: BattleFighter;
-  defenderFaction: string;
-  defenderSide: CalculatorSide;
-  defenderUnits: SpritePickerOption[];
-  failure: string | null;
-  isScoring: boolean;
-  /** Whether the panel is a sheet on the viewport rather than a window on the board. */
-  isSheet: boolean;
-  /** False while the sheet leaves. */
-  isOpen: boolean;
-  onAttackerChange: (side: CalculatorSide) => void;
-  onAttackerUnitChange: (fighter: BattleFighter) => void;
-  onDefenderChange: (side: CalculatorSide) => void;
-  onDefenderUnitChange: (fighter: BattleFighter) => void;
-  onDismiss: () => void;
-  onRestoreFocus: () => void;
-  /** Turn the engagement around: both armies change seats at once. */
-  onSwap: () => void;
-  missingFigures: string | null;
-  portraits: CoPortraitCatalog;
-  report: BattleReportWire | null;
-  terrains: SpritePickerOption[];
+/** A count beside its word. One not known yet is marked, and waits. */
+function Figure({
+  isWide = false,
+  label,
+  max,
+  min = 0,
+  onChange,
+  step,
+  value,
+  word,
+}: {
+  isWide?: boolean;
+  label: string;
+  max?: number;
+  min?: number;
+  onChange: (value: number) => void;
+  step?: number;
+  value: number | undefined;
+  word: string;
+}) {
+  return (
+    <HStack as="span" xstyle={[styles.count, isWide && styles.wide]}>
+      <Text aria-hidden="true" color="inherit" type="inherit" xstyle={styles.countWord}>
+        {word}
+      </Text>
+      <NumberInput
+        controlXstyle={[styles.figure, value === undefined && styles.figureMissing]}
+        isLabelHidden
+        isRequired={value === undefined}
+        label={label}
+        max={max}
+        min={min}
+        onChange={(next) => onChange(Math.min(Math.max(next ?? min, min), max ?? Infinity))}
+        placeholder="?"
+        step={step}
+        value={value}
+      />
+    </HStack>
+  );
 }
 
 /**
- * The shell the panel stands in, in whichever of the two shapes it was asked
- * for, and the keyboard contract the board menus already hold.
- *
- * Both shapes are the ones the board's own menus use, and for the same reasons.
- * A sheet is the system's dialog: it takes the top layer, dims the board behind
- * it, locks the page's scroll, traps the keyboard and hands a single Escape to
- * whatever is layered over it. A window on the board is deliberately none of
- * those things — a player reads the map while they use it — so it is the one
- * that has to keep the promises itself.
- *
- * Either way the board takes its keyboard back when the panel goes, so a player
- * who opened it mid-turn is exactly where they were.
+ * The shell, in whichever of the two shapes it was asked for. A window on the
+ * board is no modal, so the map can be read beside it, and keeps the keyboard's
+ * promises itself: Escape closes it, and the board takes the focus back.
  */
 function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKit }) {
   useEffect(() => {
@@ -611,58 +601,32 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
 
   const panel = (
     <>
-      <HStack
-        align="center"
-        gap={2}
-        justify="between"
-        wrap="wrap"
-        xstyle={[styles.header, kit.isSheet && styles.sheetHeader]}
-      >
-        <Text color="inherit" type="inherit" xstyle={styles.panelLabel}>
-          Battle calculator
-        </Text>
-        <Button
-          clickAction={kit.onDismiss}
-          icon={<IconClose height={16} width={16} />}
-          label="Close"
-          size="sm"
-          variant="secondary"
-        />
-      </HStack>
-
       {children}
-
-      <HStack align="center" gap={2} justify="between" wrap="wrap" xstyle={styles.footer}>
-        {kit.failure ? (
-          <Text color="inherit" type="inherit" role="alert" xstyle={styles.failure}>
-            {kit.failure}
-          </Text>
-        ) : (
-          <HStack as="span" xstyle={styles.hint}>
-            Read the top of Deals with the bottom of Takes.
-          </HStack>
-        )}
-      </HStack>
+      <Button
+        clickAction={kit.onDismiss}
+        icon={<IconClose height={20} width={20} />}
+        isIconOnly
+        label="Close"
+        variant="ghost"
+        xstyle={styles.close}
+      />
     </>
   );
 
   if (kit.isSheet) {
     return (
       <BottomSheet
-        height="tall"
+        height="auto"
         isOpen={kit.isOpen}
         label="Battle calculator"
         onOpenChange={(next) => {
           if (!next) kit.onDismiss();
         }}
-        purpose="form"
-        snapPoints={[0.5]}
-        xstyle={[styles.sheet, overlayMotion.sheet, !kit.isOpen && overlayMotion.sheetLeaving]}
         padding={0}
+        purpose="form"
+        xstyle={[styles.sheet, overlayMotion.sheet, !kit.isOpen && overlayMotion.sheetLeaving]}
       >
-        {/* The sheet takes the focus a modal has to place somewhere. Without a
-            target the browser falls to the first control in the panel, which
-            then wears a focus ring nobody asked for. */}
+        {/* Without a target the focus falls to the first control, ring and all. */}
         <VStack data-autofocus gap={0} tabIndex={-1} xstyle={styles.sheetBody}>
           {panel}
         </VStack>
@@ -676,14 +640,8 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
       data-autofocus
       gap={0}
       onKeyDown={(event) => {
-        // A picker, a list or a menu standing over the panel owns Escape while
-        // it is open: a player dismissing the unit grid is asking to close the
-        // grid, and taking the whole calculator away with it would throw out
-        // the engagement they spent four controls describing. Everything that
-        // opens over the panel opens in the top layer, and a control holding
-        // one open says so on itself, so the two together are the whole test:
-        // the key landed inside a layer, or on the trigger that opened it.
-        // The sheet needs none of this. BottomSheet manages its own top layer.
+        // An open picker owns Escape: it is in the top layer, and its trigger
+        // says so.
         if (event.key !== "Escape") return;
         if (
           event.target instanceof Element &&
@@ -700,312 +658,6 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
     >
       {panel}
     </VStack>
-  );
-}
-
-/**
- * One army's premise, on a single line.
- *
- * Each figure says what it is with the icon the roster already uses for it —
- * the coin, the building, the tower — standing inside the field rather than in
- * a row of words above it. A player has been reading these three marks on
- * every army panel since they arrived, and a written label bought two lines of
- * height to repeat what the coin says. The name is still on the field for
- * anyone hearing it read.
- */
-function TreasuryFields({
-  isDefender,
-  onChange,
-  role,
-  side,
-}: {
-  isDefender: boolean;
-  onChange: (side: CalculatorSide) => void;
-  role: string;
-  side: CalculatorSide;
-}) {
-  return (
-    <Grid
-      align="center"
-      columnGap={2}
-      rowGap={1}
-      xstyle={[styles.treasury, isDefender && styles.defenderTreasury]}
-    >
-      <VStack gap={0} xstyle={styles.leftToRight}>
-        <NumberInput
-          isLabelHidden
-          label={`${role} funds`}
-          min={0}
-          onChange={(value) => onChange({ ...side, funds: Math.max(0, value ?? 0) })}
-          size="sm"
-          startIcon={<StatIcon art={COIN} />}
-          step={1000}
-          value={side.funds}
-        />
-      </VStack>
-      {/* A tower is a property, so the count includes it. Bounding each field
-          by the other is what keeps the pair from describing an army holding
-          three towers and one building. */}
-      <VStack gap={0} xstyle={styles.leftToRight}>
-        <NumberInput
-          isLabelHidden
-          label={`${role} properties, com towers included`}
-          max={200}
-          min={side.comTowers ?? 0}
-          onChange={(value) =>
-            onChange({ ...side, properties: clamp(value, side.comTowers ?? 0, 200) })
-          }
-          size="sm"
-          startIcon={<StatIcon art={PROPERTY} />}
-          value={side.properties}
-        />
-      </VStack>
-      <VStack gap={0} xstyle={styles.leftToRight}>
-        <NumberInput
-          isLabelHidden
-          label={`${role} com towers`}
-          max={side.properties ?? 200}
-          min={0}
-          onChange={(value) =>
-            onChange({ ...side, comTowers: clamp(value, 0, side.properties ?? 200) })
-          }
-          size="sm"
-          startIcon={<StatIcon art={COM_TOWER} />}
-          value={side.comTowers}
-        />
-      </VStack>
-    </Grid>
-  );
-}
-
-/** What the three power keys offer, in the order a charge fills. */
-const POWER_KEYS = [
-  { value: "d2d", label: "Day to day", art: null },
-  { value: "cop", label: "CO power", art: POWER_MARK },
-  { value: "scop", label: "Super CO power", art: SUPER_POWER_MARK },
-] as const;
-
-/**
- * Which power an army is running, said in the game's own lettering.
- *
- * A player has read POWER and SUPER across the screen every time either one
- * fired, and has never once read COP or SCOP anywhere but a forum post. The
- * banners are the source game's own art at its own size, so the control is
- * read rather than decoded. Day-to-day keeps a word, because it is the absence
- * of a banner and there is no art for a thing not happening.
- *
- * It is a radio group rather than three toggles: the three states are one
- * choice, and two of them showing off at once would describe a match no board
- * can be in.
- */
-function PowerSelect({
-  isDisabled,
-  label,
-  onChange,
-  value,
-}: {
-  isDisabled: boolean;
-  label: string;
-  onChange: (power: PowerLevel | undefined) => void;
-  value: PowerLevel | "d2d";
-}) {
-  const keys = useRef<(HTMLButtonElement | null)[]>([]);
-  const at = POWER_KEYS.findIndex((key) => key.value === value);
-
-  return (
-    <HStack
-      aria-disabled={isDisabled || undefined}
-      aria-label={label}
-      as="div"
-      gap={0}
-      onKeyDown={(event) => {
-        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-        if (step === 0 || isDisabled) return;
-        event.preventDefault();
-        const next = (at + step + POWER_KEYS.length) % POWER_KEYS.length;
-        const key = POWER_KEYS[next];
-        if (!key) return;
-        onChange(key.value === "d2d" ? undefined : (key.value as PowerLevel));
-        keys.current[next]?.focus();
-      }}
-      role="radiogroup"
-      xstyle={[styles.powerGroup, isDisabled && styles.powerGroupDisabled]}
-    >
-      {POWER_KEYS.map((key, index) => (
-        <button
-          aria-checked={key.value === value}
-          disabled={isDisabled}
-          key={key.value}
-          onClick={() => onChange(key.value === "d2d" ? undefined : (key.value as PowerLevel))}
-          ref={(element) => {
-            keys.current[index] = element;
-          }}
-          role="radio"
-          tabIndex={key.value === value ? 0 : -1}
-          type="button"
-          {...stylex.props(styles.powerKey, key.value === value && styles.powerKeySelected)}
-        >
-          {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
-          <span aria-hidden="true" style={key.art ?? undefined} {...stylex.props(styles.spriteArt)}>
-            {key.art ? null : "D2D"}
-          </span>
-          <Text color="inherit" type="inherit" xstyle={styles.hiddenLabel}>
-            {key.label}
-          </Text>
-        </button>
-      ))}
-    </HStack>
-  );
-}
-
-/**
- * A unit, its condition, and the ground under it.
- *
- * The same four controls for the attacker and for the defender, because they
- * are the same four facts: which unit, how much of it is left, what it is
- * standing on, and what it has left to fire.
- */
-function FighterFields({
-  catalog,
-  factionCode,
-  fighter,
-  onChange,
-  role,
-  terrainOptions,
-  unitOptions,
-}: {
-  catalog: BattleCatalog | null;
-  factionCode: string;
-  fighter: BattleFighter;
-  onChange: (fighter: BattleFighter) => void;
-  role: string;
-  terrainOptions: SpritePickerOption[];
-  unitOptions: SpritePickerOption[];
-}) {
-  const entry = unitEntry(catalog?.units ?? [], fighter.unit);
-  const bars = pointsToBars(fighter.health);
-  const ground = terrainEntry(catalog?.terrains ?? [], fighter.terrain);
-
-  return (
-    <HStack gap={0} xstyle={styles.fighterFields}>
-      {/* The picker carries the sprite that used to stand beside it, so the
-          art is the control rather than a caption on one.
-
-          Both triggers draw their art at one and both grids draw it at two.
-          The row is where a name has to survive next to three other controls,
-          and a sprite at two takes the width the name needs; the grid is where
-          the choice is actually made, and there the art leads. */}
-      <SpritePicker
-        label={`${role} unit`}
-        onChange={(value) => {
-          const next = unitEntry(catalog?.units ?? [], value as UnitKind);
-          if (next) onChange(retypeFighter(fighter, next));
-        }}
-        options={unitOptions}
-        shape="unit"
-        triggerArt={<UnitSprite factionCode={factionCode} scale={1} unit={fighter.unit} />}
-        triggerXstyle={styles.unitField}
-        value={fighter.unit}
-      />
-
-      {/* Health is a count from one to ten, so it is typed or stepped like
-          one. A list of ten fixed choices made the shortest question on the
-          row into the widest control on it, and made "nine" a thing to find
-          rather than a thing to enter. */}
-      <NumberInput
-        isLabelHidden
-        label={`${role} health`}
-        max={HEALTH_BARS_MAX}
-        min={1}
-        onChange={(value) =>
-          onChange({ ...fighter, health: barsToPoints(clamp(value ?? 1, 1, 10)) })
-        }
-        size="sm"
-        startIcon={<StatIcon art={HP} />}
-        value={bars}
-        controlXstyle={styles.healthField}
-      />
-
-      {/* The trigger shows the tile square alone and the grid shows the whole
-          cell. What rises above a tile is half its art and twice its height,
-          and a row that made room for a mountain peak would carry that height
-          across the whole column for the sake of eight tiles that have one. */}
-      <SpritePicker
-        label={`${role} terrain`}
-        onChange={(value) => onChange({ ...fighter, terrain: value as Terrain })}
-        options={terrainOptions}
-        shape="terrain"
-        triggerArt={
-          ground ? (
-            // Raw span: an inline atlas crop, which no Astryx component takes.
-            <span
-              aria-hidden="true"
-              style={terrainTileStyle(ground.spriteIndex)}
-              {...stylex.props(styles.spriteArt)}
-            />
-          ) : null
-        }
-        triggerXstyle={styles.terrainField}
-        value={fighter.terrain}
-      />
-
-      {/* Ammo is asked only of units that carry a magazine, and it is asked
-          because it changes which weapon fires: a Tank out of shells answers
-          another Tank with its machine gun, which is a different attack and not
-          only a weaker one. */}
-      {entry && entry.maxAmmo > 0 ? (
-        <NumberInput
-          isLabelHidden
-          label={`${role} ammo`}
-          max={entry.maxAmmo}
-          min={0}
-          onChange={(value) => onChange({ ...fighter, ammo: clamp(value ?? 0, 0, entry.maxAmmo) })}
-          size="sm"
-          startIcon={<StatIcon art={AMMO} />}
-          value={fighter.ammo ?? entry.maxAmmo}
-          controlXstyle={styles.ammoField}
-        />
-      ) : null}
-    </HStack>
-  );
-}
-
-/**
- * The mark standing inside a field, naming what the field counts.
- *
- * Decoration to a reader: the field it sits in carries the name in words, so
- * an icon that also announced itself would say the same thing twice.
- */
-function StatIcon({ art }: { art: React.CSSProperties | null }) {
-  if (!art) return null;
-  // Raw span: an inline atlas crop, which no Astryx component takes.
-  return <span aria-hidden="true" style={art} {...stylex.props(styles.spriteArt)} />;
-}
-
-/** A unit in an army's colors, at a whole multiple of its own pixels. */
-function UnitSprite({
-  factionCode,
-  scale,
-  unit,
-}: {
-  factionCode: string;
-  scale: 1 | 2;
-  unit: UnitKind;
-}) {
-  const sprite = unitSpriteStyle(unit, factionCode, scale);
-  if (!sprite) return null;
-
-  return (
-    <Stack
-      aria-hidden="true"
-      as="span"
-      height={unitSpriteSize(scale).height}
-      width={unitSpriteSize(scale).width}
-      xstyle={styles.sprite}
-    >
-      {/* Raw span: an inline atlas crop. */}
-      <span style={sprite} {...stylex.props(styles.spriteArt)} />
-    </Stack>
   );
 }
 
@@ -1031,7 +683,7 @@ function unitOptionsFor(catalog: BattleCatalog | null, factionCode: string): Spr
         value: unit.unit,
         label: unit.name,
         detail: formatFunds(unit.cost),
-        art: <UnitSprite factionCode={factionCode} scale={2} unit={unit.unit} />,
+        art: <UnitSprite factionCode={factionCode} kind={unit.unit} />,
         group: DOMAIN_NAMES[unit.domain],
       }))
   );
@@ -1073,22 +725,11 @@ function terrainOptionsFor(catalog: BattleCatalog | null): SpritePickerOption[] 
  * the commanders taken away, and offering it puts a cell that empties the
  * question in the middle of the twenty-nine that answer it.
  */
-function commanderOptionsFor(
-  catalog: BattleCatalog | null,
-  portraits: CoPortraitCatalog,
-): SpritePickerOption[] {
+function commanderOptionsFor(catalog: BattleCatalog | null): SpritePickerOption[] {
   return (catalog?.commanders ?? []).map((entry) => ({
     value: entry.commander,
     label: entry.name,
-    art: (
-      <CoPortrait
-        catalog={portraits}
-        coKey={entry.commander}
-        fallbackLabel={entry.name}
-        hasFrame={false}
-        size={64}
-      />
-    ),
+    art: <CoFace coKey={entry.commander} isDecorative size="md" />,
   }));
 }
 
@@ -1097,15 +738,8 @@ function blankFighter(): BattleFighter {
     unit: FALLBACK_UNIT,
     health: FULL_HEALTH_POINTS,
     ammo: undefined,
-    terrain: defaultTerrain("ground"),
+    terrain: "plain",
   };
-}
-
-function completeSide(side: CalculatorSide): BattleSide | null {
-  if (side.funds === undefined || side.properties === undefined || side.comTowers === undefined) {
-    return null;
-  }
-  return { ...side, funds: side.funds, properties: side.properties, comTowers: side.comTowers };
 }
 
 function errorMessage(error: BattleCalculatorError): string {
@@ -1122,385 +756,213 @@ function unexpectedErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-function missingFigureInstruction(
-  attacker: CalculatorSide,
-  defender: CalculatorSide,
-): string | null {
-  const missing = [
-    ...missingFiguresFor("attacker", attacker),
-    ...missingFiguresFor("defender", defender),
-  ];
-  return missing.length === 0 ? null : `Enter ${missing.join(", ")}.`;
-}
-
-function missingFiguresFor(role: string, side: CalculatorSide): string[] {
-  return [
-    side.funds === undefined ? `${role} funds` : null,
-    side.properties === undefined ? `${role} properties` : null,
-    side.comTowers === undefined ? `${role} com towers` : null,
-  ].filter((figure): figure is string => figure !== null);
-}
-
 function unitName(catalog: BattleCatalog | null, unit: UnitKind): string {
   return unitEntry(catalog?.units ?? [], unit)?.name ?? unit;
 }
 
-function clamp(value: number, low: number, high: number): number {
-  return Math.min(Math.max(value, low), high);
-}
-
 const styles = stylex.create({
-  header: {
-    flex: "0 0 auto",
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-    backgroundColor: colorVars["--color-background-muted"],
-    borderBlockEndWidth: borderVars["--border-width"],
-    borderBlockEndStyle: "solid",
-    borderBlockEndColor: colorVars["--color-border-emphasized"],
-  },
-  footer: {
-    flex: "0 0 auto",
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-    backgroundColor: colorVars["--color-background-muted"],
-    borderBlockStartWidth: borderVars["--border-width"],
-    borderBlockStartStyle: "solid",
-    borderBlockStartColor: colorVars["--color-border-emphasized"],
-  },
-  panelLabel: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    color: colorVars["--color-text-secondary"],
-  },
-  role: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    color: colorVars["--color-text-primary"],
-  },
-  hint: {
-    fontSize: textSizeVars["--font-size-sm"],
-    color: colorVars["--color-text-secondary"],
-  },
-  failure: {
-    fontSize: textSizeVars["--font-size-sm"],
-    color: colorVars["--color-error"],
-  },
-  body: {
-    flex: "1 1 auto",
-    minBlockSize: 0,
-    overscrollBehavior: "contain",
-  },
-  muted: { opacity: 0.5 },
-  netValue: {
-    fontFamily: typographyVars["--font-family-body"],
-    fontWeight: fontWeightVars["--font-weight-bold"],
-    fontSize: textSizeVars["--font-size-base"],
-    letterSpacing: "0.04em",
-    fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-primary"],
-    whiteSpace: "nowrap",
-  },
-  treasury: {
-    inlineSize: "100%",
-    gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)",
-    columnGap: spacingVars["--spacing-1"],
-  },
-  defenderTreasury: {
-    direction: { default: "rtl", "@media (max-width: 559px)": "ltr" },
-  },
-  leftToRight: {
-    direction: "ltr",
-  },
-  duelGrid: {
-    flex: "0 0 auto",
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr) auto minmax(0, 1fr)",
-      "@media (max-width: 559px)": "minmax(0, 1fr)",
-    },
-  },
-  duelColumn: {
-    alignItems: "flex-start",
-    minInlineSize: 0,
-    padding: spacingVars["--spacing-2"],
-  },
-  defenderColumn: {
-    alignItems: { default: "flex-end", "@media (max-width: 559px)": "flex-start" },
-  },
-  factionWash: (color: string) => ({ backgroundColor: color }),
-  duelUnit: {
-    maxInlineSize: "100%",
-  },
-  axis: {
+  halves: {
     position: "relative",
-    alignSelf: "stretch",
-    inlineSize: { default: spacingVars["--spacing-7"], "@media (max-width: 559px)": "auto" },
-    blockSize: { default: "auto", "@media (max-width: 559px)": spacingVars["--spacing-8"] },
+    flex: "0 0 auto",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
   },
-  axisRule: {
-    position: "absolute",
-    insetBlock: { default: 0, "@media (max-width: 559px)": "auto" },
-    insetInline: { default: "auto", "@media (max-width: 559px)": 0 },
-    insetBlockStart: { default: 0, "@media (max-width: 559px)": "50%" },
-    insetInlineStart: { default: "50%", "@media (max-width: 559px)": 0 },
-    inlineSize: {
-      default: borderVars["--border-width"],
-      "@media (max-width: 559px)": "auto",
-    },
-    blockSize: {
-      default: "auto",
-      "@media (max-width: 559px)": borderVars["--border-width"],
-    },
-    backgroundColor: colorVars["--color-border-emphasized"],
+  half: {
+    minInlineSize: 0,
   },
-  swap: {
+  // The commander is the key that changes them, cropped by it.
+  stage: {
     position: "relative",
     display: "flex",
+    alignItems: "flex-end",
+    justifyContent: "flex-start",
+    inlineSize: "100%",
+    blockSize: { default: "168px", [SHORT]: "132px" },
+    padding: spacingVars["--spacing-3"],
+    borderStyle: "none",
+    overflow: "hidden",
+    fontSize: "17px",
+    fontStretch: "112%",
+    fontWeight: 900,
+    textShadow: "0 0 3px rgb(0 0 0 / 0.8), 0 1px 0 rgb(0 0 0 / 0.8)",
+  },
+  stageGround: (color: string) => ({ backgroundColor: color }),
+  fields: {
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    alignItems: "stretch",
+    padding: spacingVars["--spacing-3"],
+  },
+  count: {
+    display: "flex",
     alignItems: "center",
-    justifyContent: "center",
-    inlineSize: spacingVars["--spacing-6"],
-    blockSize: spacingVars["--spacing-6"],
-    padding: 0,
-    borderWidth: borderVars["--border-width"],
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border-emphasized"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: colorVars["--color-background-surface"],
-    boxShadow: { default: shadowVars["--shadow-low"], ":active": "none" },
-    color: colorVars["--color-text-primary"],
-    fontSize: textSizeVars["--font-size-base"],
-    cursor: "pointer",
-    transform: {
-      default: "none",
-      ":active": `translate(${spacingVars["--spacing-0-5"]}, ${spacingVars["--spacing-0-5"]})`,
-    },
-    outline: {
-      default: "none",
-      ":focus-visible": `${borderVars["--border-width"]} solid ${focusVars["--focus-outline-color"]}`,
-    },
-    outlineOffset: { default: 0, ":focus-visible": `calc(-1 * ${borderVars["--border-width"]})` },
+    paddingInlineStart: spacingVars["--spacing-2"],
+    backgroundColor: awbrnVars.paperWell,
   },
-  duelOutput: {
-    flex: "0 0 auto",
-    padding: spacingVars["--spacing-2"],
-    borderBlockStartWidth: borderVars["--border-width"],
-    borderBlockStartStyle: "solid",
-    borderBlockStartColor: colorVars["--color-border-emphasized"],
-    backgroundColor: colorVars["--color-background-muted"],
+  countWord: {
+    flexShrink: 0,
+    fontSize: "13px",
+    fontWeight: 700,
   },
-  duelFigure: { minInlineSize: 0 },
-  duelPercent: {
-    fontFamily: typographyVars["--font-family-body"],
-    fontWeight: fontWeightVars["--font-weight-bold"],
-    fontSize: {
-      default: textSizeVars["--font-size-xl"],
-      "@media (max-width: 559px)": textSizeVars["--font-size-lg"],
-    },
-    lineHeight: 1.1,
-    letterSpacing: 0,
-    fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-primary"],
-    whiteSpace: "nowrap",
+  wide: {
+    gridColumn: "1 / -1",
   },
-  duelLabel: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    color: colorVars["--color-text-secondary"],
-    fontVariantNumeric: "tabular-nums",
-  },
-  duelFunds: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    color: colorVars["--color-text-secondary"],
-    fontVariantNumeric: "tabular-nums",
-  },
-  rungs: {
-    listStyle: "none",
-    margin: 0,
-    padding: 0,
-  },
-  rungAt: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-secondary"],
-    whiteSpace: "nowrap",
-  },
-  rungPercent: {
-    fontFamily: typographyVars["--font-family-body"],
-    fontWeight: fontWeightVars["--font-weight-bold"],
-    fontSize: {
-      default: textSizeVars["--font-size-lg"],
-      "@media (max-width: 559px)": textSizeVars["--font-size-base"],
-    },
-    lineHeight: 1.15,
-    fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-primary"],
-    whiteSpace: "nowrap",
-  },
-  duelNet: {
-    flex: "0 0 auto",
+  power: {
+    gridColumn: { default: null, [PHONE]: "1 / -1" },
+    minBlockSize: "44px",
     paddingBlock: spacingVars["--spacing-1"],
     paddingInline: spacingVars["--spacing-2"],
-    borderBlockStartWidth: borderVars["--border-width"],
-    borderBlockStartStyle: "solid",
-    borderBlockStartColor: colorVars["--color-border"],
-    backgroundColor: colorVars["--color-background-muted"],
+    borderColor: awbrnVars.ruleStrong,
+    borderStyle: "solid",
+    borderWidth: "2px",
+    backgroundColor: "transparent",
+    color: "inherit",
+    fontFamily: "inherit",
+    fontSize: "14px",
+    fontWeight: 800,
+    lineHeight: 1.15,
+    cursor: "pointer",
+    outlineColor: "currentColor",
+    outlineOffset: "-6px",
+    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineWidth: "2px",
   },
-  // The panel as a window the board opened: the standard panel, lifted to the
-  // level this system reserves for content that overlays other content. It
-  // takes the board's height rather than asking for its own, so the map is
-  // never pushed off the frame.
+  powerOn: (ground: string, text: string) => ({
+    borderColor: ground,
+    backgroundColor: ground,
+    color: text,
+  }),
+  picker: {
+    gridColumn: { default: null, [PHONE]: "1 / -1" },
+    inlineSize: "100%",
+    blockSize: "48px",
+    paddingInline: spacingVars["--spacing-2"],
+    borderStyle: "none",
+    backgroundColor: awbrnVars.paperWell,
+    fontSize: "14px",
+    fontWeight: 750,
+  },
+  figure: {
+    blockSize: "44px",
+    borderStyle: "none",
+    backgroundColor: awbrnVars.paperWell,
+    "--text-body-size": "24px",
+    "--text-body-weight": 900,
+    fontStretch: "66%",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: 900,
+  },
+  figureMissing: {
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
+  },
+  swap: {
+    position: "absolute",
+    zIndex: 1,
+    insetBlockStart: { default: "56px", [SHORT]: "44px" },
+    insetInlineStart: "calc(50% - 22px)",
+    display: "grid",
+    placeItems: "center",
+    inlineSize: "44px",
+    blockSize: "44px",
+    padding: 0,
+    borderStyle: "none",
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
+    fontSize: "22px",
+    cursor: "pointer",
+    outlineColor: "currentColor",
+    outlineOffset: "-5px",
+    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineWidth: "2px",
+  },
+  close: {
+    position: "absolute",
+    zIndex: 1,
+    insetBlockStart: spacingVars["--spacing-1"],
+    insetInlineEnd: spacingVars["--spacing-1"],
+    inlineSize: "44px",
+    blockSize: "44px",
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
+  },
+  // The forecast as the board's own plate says it.
+  plate: {
+    display: "flex",
+    flexDirection: "row",
+    flex: "0 0 auto",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacingVars["--spacing-3"],
+    minBlockSize: "84px",
+    paddingBlock: spacingVars["--spacing-3"],
+    paddingInline: awbrnVars.spacing4_5,
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
+  },
+  figures: {
+    display: "grid",
+    gap: "5px",
+    lineHeight: 1,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+  },
+  figuresEnd: {
+    marginInlineStart: "auto",
+    textAlign: "end",
+  },
+  deal: {
+    fontSize: "44px",
+    fontStretch: "62%",
+    fontWeight: 900,
+    lineHeight: 0.86,
+  },
+  take: {
+    fontSize: "26px",
+    fontStretch: "62%",
+    fontWeight: 900,
+    lineHeight: 0.9,
+  },
+  takeWord: {
+    fontSize: "13px",
+    fontWeight: 700,
+  },
+  coin: {
+    display: "inline-block",
+    marginInlineEnd: "4px",
+    verticalAlign: "-3px",
+  },
+  funds: {
+    color: awbrnVars.textOnInkSecondary,
+    fontSize: "14px",
+    fontWeight: 650,
+  },
+  words: {
+    fontSize: "15px",
+    fontWeight: 750,
+  },
+  // A window on the board, no wider than two armies need, so the map shows.
   boardPanel: {
     position: "absolute",
-    insetBlockStart: spacingVars["--spacing-2"],
-    insetInlineEnd: spacingVars["--spacing-2"],
-    inlineSize: `calc(100% - 2 * ${spacingVars["--spacing-2"]})`,
-    maxInlineSize: "min(100%, 60rem)",
-    maxBlockSize: `calc(100% - 2 * ${spacingVars["--spacing-2"]})`,
-    minBlockSize: 0,
-    borderWidth: borderVars["--border-width"],
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border-emphasized"],
-    borderRadius: radiusVars["--radius-container"],
-    backgroundColor: colorVars["--color-background-surface"],
-    boxShadow: shadowVars["--shadow-high"],
-    color: colorVars["--color-text-primary"],
+    insetBlockStart: spacingVars["--spacing-3"],
+    insetInlineEnd: spacingVars["--spacing-3"],
+    inlineSize: `min(600px, calc(100% - 2 * ${spacingVars["--spacing-3"]}))`,
+    maxBlockSize: `calc(100% - 2 * ${spacingVars["--spacing-3"]})`,
+    overflowX: "hidden",
+    overflowY: "auto",
     outline: "none",
-    overflow: "hidden",
+    boxShadow: shadowVars["--shadow-high"],
+    color: awbrnVars.textOnInkStrong,
     zIndex: 3,
   },
   sheet: {
-    // A sheet takes the whole bottom edge; the stock dialog width cap would
-    // leave it floating in the middle of the screen instead.
-    maxWidth: "100%",
-    borderRadius: `${radiusVars["--radius-container"]} ${radiusVars["--radius-container"]} 0 0`,
-    borderBlockEndWidth: 0,
-  },
-  // Close stands clear of the sheet's rounded edge, as other sheets' keys do.
-  sheetHeader: {
-    paddingInlineEnd: spacingVars["--spacing-4"],
+    // A phone's sheet takes the whole foot; a short desktop's stands on it.
+    maxWidth: { default: "680px", [PHONE]: "100%" },
   },
   sheetBody: {
+    position: "relative",
     minBlockSize: 0,
     outline: "none",
-    // The BottomSheet handle is out of flow. Reserve its space above the form.
-    paddingBlockStart: spacingVars["--spacing-6"],
-    // The sheet ends at the bottom edge of the device, clear of the home
-    // indicator.
-    paddingBlockEnd: "env(safe-area-inset-bottom, 0px)",
-  },
-  fighterFields: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    minInlineSize: 0,
-    flexWrap: "wrap",
-  },
-  // The name of a control whose art already says what it is, kept for anyone
-  // hearing it read.
-  hiddenLabel: {
-    position: "absolute",
-    inlineSize: 1,
-    blockSize: 1,
-    padding: 0,
-    margin: -1,
-    overflow: "hidden",
-    clipPath: "inset(50%)",
-    whiteSpace: "nowrap",
-    borderWidth: 0,
-  },
-  // Three keys under one outline, parted by the same rule. It is the game's
-  // own menu strip: a row of commands with the cursor sitting on one of them.
-  powerGroup: {
-    display: "flex",
-    alignItems: "stretch",
-    alignSelf: "flex-start",
-    maxInlineSize: "100%",
-    borderWidth: borderVars["--border-width"],
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border-emphasized"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: colorVars["--color-background-surface"],
-    overflow: "hidden",
-  },
-  // A disabled command in this game is still a key on the menu, so it keeps
-  // its outline and lies flat rather than disappearing.
-  powerGroupDisabled: {
-    opacity: 0.5,
-    cursor: "not-allowed",
-  },
-  powerKey: {
-    display: "flex",
-    flex: "0 0 auto",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-    borderWidth: 0,
-    borderInlineStartWidth: { default: borderVars["--border-width"], ":first-child": 0 },
-    borderInlineStartStyle: "solid",
-    borderInlineStartColor: colorVars["--color-border-emphasized"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-background-muted"] },
-    },
-    color: colorVars["--color-text-secondary"],
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    cursor: "pointer",
-    outline: {
-      default: null,
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
-    outlineOffset: { default: null, ":focus-visible": "-2px" },
-    ":disabled": { cursor: "not-allowed" },
-  },
-  powerKeySelected: {
-    backgroundColor: {
-      default: colorVars["--color-accent"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-accent"] },
-    },
-    color: colorVars["--color-on-accent"],
-  },
-  sprite: {
-    position: "relative",
-    display: "block",
-    flex: "0 0 auto",
   },
   spriteArt: {
     display: "block",
     flex: "0 0 auto",
-  },
-  // The four field widths are fixed rather than fluid because the two armies
-  // are read across the centerline: a control sized to its own contents would
-  // put the defender's health somewhere other than opposite the attacker's.
-  //
-  // Sized to hold the art, the name and the caret. "Battleship" and "Missile
-  // Silo" are the two names that still run past this and lose their last
-  // letters to an ellipsis; both stay unmistakable from the sprite beside them,
-  // and both are read whole in the grid the trigger opens.
-  unitField: {
-    inlineSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-2"]})`,
-  },
-  // A mark, two digits and a stepper. Health runs one to ten and never wider.
-  healthField: {
-    inlineSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-8"]})`,
-  },
-  terrainField: {
-    inlineSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-6"]})`,
-  },
-  ammoField: {
-    inlineSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-8"]})`,
   },
 });

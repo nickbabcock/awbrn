@@ -268,6 +268,26 @@ describe("archive outline", () => {
     expect(outline?.[1]?.summary).toEqual({ unit: "tank", verb: "Waited", tile: { x: 7, y: 8 } });
   });
 
+  it("knows the units an AWBRN match started with", () => {
+    const attack = {
+      type: "moveUnit",
+      unit_id: 1,
+      path: [{ x: 4, y: 4 }],
+      action: { type: "attack", target: { x: 5, y: 4 } },
+    };
+    const map = {
+      units: [
+        { position: [4, 4], unit: "tank", faction: "os", hp: 10 },
+        { position: [5, 4], unit: "recon", faction: "bm", hp: 7 },
+      ],
+    };
+    const outline = awbrnOutline({
+      setup: { ...setup, map },
+      actions: [{ player: 0, command: attack }],
+    });
+    expect(outline?.[1]?.summary).toMatchObject({ unit: "tank", object: "Recon" });
+  });
+
   it("says when an AWBRN capture began, went on and finished, from the unit's health", () => {
     const step = (x: number, y: number, to = { x, y }, unitId = 1) => ({
       player: 0,

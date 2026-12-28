@@ -1,5 +1,5 @@
 /*
- * Unit bans and Lab units: the editor (the Restrictions dialog's Units tab), the
+ * Unit bans and Lab units: the editor, the
  * read-back rows, and the one mark of the Lab rule.
  */
 
@@ -11,18 +11,17 @@ import {
   focusVars,
   radiusVars,
   spacingVars,
-  typeScaleVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronDown, IconChevronUp, IconLock } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { onRadioGroupKeyDown, onTabListKeyDown } from "#/ui/radioGroup.ts";
+import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import {
   setUnitState,
@@ -88,70 +87,23 @@ export function LabTag({
 }
 
 /**
- * The Restrictions dialog's ink head: two tabs where the title was. Both
- * control the one panel `panelId` names, whose content follows the tab.
- */
-export function RuleTabs({
-  onChange,
-  panelId,
-  tab,
-}: {
-  onChange: (tab: "cos" | "units") => void;
-  panelId: string;
-  tab: "cos" | "units";
-}) {
-  return (
-    <HStack
-      aria-label="Restrictions"
-      onKeyDown={onTabListKeyDown}
-      role="tablist"
-      xstyle={styles.tabs}
-    >
-      {(["cos", "units"] as const).map((id) => (
-        <button
-          aria-controls={panelId}
-          aria-selected={tab === id}
-          id={ruleTabId(panelId, id)}
-          key={id}
-          onClick={() => onChange(id)}
-          role="tab"
-          tabIndex={tab === id ? 0 : -1}
-          type="button"
-          {...stylex.props(styles.tab, tab === id && styles.tabOn)}
-        >
-          {id === "cos" ? "COs" : "Units"}
-        </button>
-      ))}
-    </HStack>
-  );
-}
-
-/** The id of a Restrictions tab, which its panel is labeled by. */
-export function ruleTabId(panelId: string, tab: "cos" | "units"): string {
-  return `${panelId}-${tab}`;
-}
-
-/**
- * The Units tab. A press sets a unit to the brush's state, and a second press
+ * The unit editor. A press sets a unit to the brush's state, and a second press
  * clears it; a group's key brushes the whole group. A map with no Lab has no
  * brush row, and a press bans.
  */
 export function UnitEditor({
   factionCode,
   hasLab,
-  initialBrush = "banned",
   onChange,
   rules,
 }: {
   factionCode: string;
   hasLab: boolean;
-  initialBrush?: "banned" | "lab";
   onChange: (rules: UnitRules) => void;
   rules: UnitRules;
 }) {
-  const [chosenBrush, setBrush] = useState(initialBrush);
+  const [chosenBrush, setBrush] = useState<"banned" | "lab">("banned");
   const brush = hasLab ? chosenBrush : "banned";
-  const brushWord = brush === "banned" ? "Ban" : "Make Lab only";
 
   return (
     <VStack xstyle={styles.editor}>
@@ -178,36 +130,25 @@ export function UnitEditor({
         </HStack>
       ) : null}
       <VStack xstyle={styles.groups}>
-        {unitGroups.map(({ group, name, facility }) => {
+        {unitGroups.map(({ group, name }) => {
           const kinds = unitCatalog
             .filter((entry) => entry.group === group)
             .map((entry) => entry.kind);
           const isGroupSet = kinds.every((kind) => unitState(rules, kind) === brush);
-          const groupLabel = `${isGroupSet ? "Clear" : brushWord} every ${name.toLowerCase()} unit`;
+          const word = isGroupSet ? "Allow all" : brush === "banned" ? "Ban all" : "Lab only";
           return (
-            <VStack
-              aria-label={`${name}, ${facility}`}
-              key={group}
-              role="group"
-              xstyle={styles.group}
-            >
-              <HStack as="span" xstyle={styles.groupHead}>
-                <button
-                  aria-label={groupLabel}
-                  aria-pressed={isGroupSet}
-                  onClick={() =>
-                    onChange(setUnitState(rules, kinds, isGroupSet ? "buildable" : brush))
-                  }
-                  title={groupLabel}
-                  type="button"
-                  {...stylex.props(styles.key, styles.groupKey)}
-                >
-                  {name}
-                </button>
-                <Text color="inherit" type="inherit" aria-hidden="true" xstyle={styles.facility}>
-                  {facility}
-                </Text>
-              </HStack>
+            <VStack aria-label={name} key={group} role="group" xstyle={styles.group}>
+              <button
+                aria-label={`${word}, ${name}`}
+                onClick={() =>
+                  onChange(setUnitState(rules, kinds, isGroupSet ? "buildable" : brush))
+                }
+                type="button"
+                {...stylex.props(styles.key, styles.groupKey)}
+              >
+                <b {...stylex.props(styles.groupName)}>{name}</b>
+                {word}
+              </button>
               <HStack xstyle={styles.cells}>
                 {kinds.map((kind) => {
                   const state = unitState(rules, kind);
@@ -228,7 +169,7 @@ export function UnitEditor({
                           kind={kind}
                           xstyle={state === "banned" && styles.spriteBanned}
                         />
-                        {state === "banned" ? <CancelWaves /> : null}
+                        {state === "banned" ? <BannedBar /> : null}
                       </span>
                       <Text
                         color="inherit"
@@ -250,31 +191,18 @@ export function UnitEditor({
   );
 }
 
-/** Two short waves: the sprite's outline stays readable through them. */
-function CancelWaves() {
-  const wave = "M0 6c6-4 9 4 15 0s9-4 15 0 9 4 14 0";
+/** A bar through a banned unit; its outline stays readable. */
+function BannedBar() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 44 20" {...stylex.props(styles.waves)}>
-      <path d={wave} />
-      <path d={wave} transform="translate(0 8)" />
+    <svg aria-hidden="true" viewBox="0 0 40 40" {...stylex.props(styles.bar)}>
+      <path d="M4 36 36 4" />
     </svg>
   );
 }
 
-/**
- * The read-back's well: a Paper grid whose rows share four columns (label,
- * items, the row's key, Edit), so two wells line up.
- */
-export function RuleWell({ children, label }: { children: ReactNode; label?: string }) {
-  if (label === undefined) return <VStack xstyle={styles.well}>{children}</VStack>;
-  return (
-    <VStack aria-label={label} role="group" xstyle={styles.field}>
-      <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
-        {label}
-      </Text>
-      <VStack xstyle={styles.well}>{children}</VStack>
-    </VStack>
-  );
+/** The read-back's well: a Paper grid whose rows share three columns (label, items, the row's key). */
+export function RuleWell({ children }: { children: ReactNode }) {
+  return <VStack xstyle={styles.well}>{children}</VStack>;
 }
 
 /** How many `size`px items, `gap` apart, the measured box holds; null until measured. */
@@ -296,27 +224,22 @@ function useFit(size: number, gap: number) {
 /**
  * One read-back row. It shows as many items as its width holds, then a `+N`
  * key (a chevron when all fit) that opens it in place: unit rows into a list
- * of names, the COs row into all its stamps.
+ * of names, the COs row into all its faces.
  */
-export function RuleRow({
-  edit,
+function RuleRow({
   itemSize,
   items,
   label,
   named,
   note,
-  noteWhenClosed = false,
 }: {
-  edit?: ReactNode;
   itemSize: number;
   items: readonly ReactNode[];
-  label?: string;
+  label: string;
   /** The opened row's list of names; without one, the row opens only to wrap its items. */
   named?: ReactNode;
-  /** Said on the opened row's key line. */
+  /** Said under the closed row's items, and on the opened row's key line. */
   note?: string;
-  /** Also say the note under the closed row's items. */
-  noteWhenClosed?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const gap = itemSize > 36 ? 4 : 6;
@@ -349,9 +272,7 @@ export function RuleRow({
 
   return (
     <>
-      <HStack
-        xstyle={[styles.row, noteWhenClosed && !isOpen && note !== undefined && styles.rowNoted]}
-      >
+      <HStack xstyle={[styles.row, !isOpen && note !== undefined && styles.rowNoted]}>
         <Text color="inherit" type="inherit" xstyle={styles.rowLabel}>
           {label}
         </Text>
@@ -374,7 +295,7 @@ export function RuleRow({
               {isOpen ? items : shown}
             </span>
           )}
-          {noteWhenClosed && !isOpen && note ? (
+          {!isOpen && note ? (
             <Text color="inherit" type="inherit" xstyle={styles.note}>
               {note}
             </Text>
@@ -383,56 +304,41 @@ export function RuleRow({
         <HStack as="span" xstyle={styles.keyCell}>
           {opener}
         </HStack>
-        <HStack as="span" xstyle={styles.editCell}>
-          {edit}
-        </HStack>
       </HStack>
       {isNamedOpen ? named : null}
     </>
   );
 }
 
-/** The read-back's COs row: the bans every seat shares. */
-export function CoRow({ coIds, edit }: { coIds: readonly number[]; edit?: ReactNode }) {
+/** The read-back's row of commanders: the bans every seat shares. */
+export function CoRow({ coIds, label }: { coIds: readonly number[]; label: string }) {
   const cos = coIds.map((coId) => getCoById(coId)).filter((co) => co !== null);
   return (
     <RuleRow
-      edit={edit}
       itemSize={40}
-      items={
-        cos.length === 0
-          ? [
-              <Text color="secondary" key="none">
-                None
-              </Text>,
-            ]
-          : cos.map((co) => <CoStamp coKey={co.key} key={co.key} xstyle={styles.sprite} />)
-      }
-      label="COs"
+      items={cos.map((co) => (
+        <CoFace coKey={co.key} key={co.key} xstyle={styles.sprite} />
+      ))}
+      label={label}
     />
   );
 }
 
 /** A unit row of the read-back, in the reader's army. */
 export function UnitRow({
-  edit,
   factionCode,
   isLab = false,
   kinds,
   label,
-  noteWhenClosed,
 }: {
-  edit?: ReactNode;
   factionCode: string;
   /** Lab units say the rule. */
   isLab?: boolean;
   kinds: readonly UnitKind[];
-  label?: string;
-  noteWhenClosed?: boolean;
+  label: string;
 }) {
   return (
     <RuleRow
-      edit={edit}
       itemSize={32}
       items={kinds.map((kind) => (
         <UnitSprite factionCode={factionCode} isLabeled key={kind} kind={kind} />
@@ -451,7 +357,6 @@ export function UnitRow({
         </ul>
       }
       note={isLab ? LAB_RULE : undefined}
-      noteWhenClosed={noteWhenClosed}
     />
   );
 }
@@ -600,7 +505,6 @@ const styles = stylex.create({
     blockSize: "36px",
     paddingInline: "6px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
@@ -649,7 +553,6 @@ const styles = stylex.create({
     flexShrink: 0,
     blockSize: "20px",
     paddingInline: "6px",
-    borderRadius: "4px",
     backgroundColor: awbrnVars.sheet,
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
     color: colorVars["--color-text-primary"],
@@ -667,42 +570,6 @@ const styles = stylex.create({
   tagLock: {
     inlineSize: "12px",
     blockSize: "12px",
-  },
-  tabs: {
-    alignSelf: "stretch",
-    gap: "4px",
-    marginBlock: `calc(${awbrnVars.spacing2_5} * -1)`,
-    marginInlineStart: "-6px",
-  },
-  tab: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    paddingInline: "12px",
-    borderStyle: "none",
-    backgroundColor: "transparent",
-    color: awbrnVars.textOnInkSecondary,
-    font: "inherit",
-    fontSize: awbrnVars.text16,
-    fontWeight: 650,
-    cursor: "pointer",
-    outline: {
-      default: null,
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
-    outlineOffset: { default: null, ":focus-visible": "-4px" },
-  },
-  tabOn: {
-    color: awbrnVars.textOnInkStrong,
-    "::after": {
-      content: '""',
-      position: "absolute",
-      insetInline: "12px",
-      insetBlockEnd: 0,
-      blockSize: "3px",
-      borderRadius: "2px 2px 0 0",
-      backgroundColor: awbrnVars.textOnInkStrong,
-    },
   },
   editor: {
     display: "grid",
@@ -734,21 +601,6 @@ const styles = stylex.create({
       ":first-child": 0,
     },
   },
-  groupHead: {
-    flexDirection: {
-      default: "column",
-      [pageLayout.phoneMedia]: "row",
-    },
-    alignItems: {
-      default: "start",
-      [pageLayout.phoneMedia]: "center",
-    },
-    gap: spacingVars["--spacing-1-5"],
-    paddingBlockStart: {
-      default: spacingVars["--spacing-3"],
-      [pageLayout.phoneMedia]: 0,
-    },
-  },
   key: {
     borderStyle: "none",
     borderRadius: radiusVars["--radius-element"],
@@ -766,39 +618,26 @@ const styles = stylex.create({
     outlineOffset: { default: null, ":focus-visible": "2px" },
     cursor: "pointer",
   },
-  // A hit area past its outline on a phone, where the box stays 34px.
   groupKey: {
-    position: "relative",
     display: "inline-flex",
+    flexDirection: { default: "column", [pageLayout.phoneMedia]: "row" },
     alignItems: "center",
-    minBlockSize: "34px",
-    paddingBlock: "5px",
-    paddingInline: "10px",
-    borderRadius: "6px",
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.rule}`,
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-      ":active": awbrnVars.paperWell,
-    },
+    justifyContent: "center",
+    justifySelf: { default: "stretch", [pageLayout.phoneMedia]: "start" },
+    columnGap: "10px",
+    minBlockSize: { default: "64px", [pageLayout.phoneMedia]: "44px" },
+    paddingInline: { default: 0, [pageLayout.phoneMedia]: "12px" },
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.ruleStrong}`,
     fontFamily: awbrnVars.fontUi,
-    fontSize: "22px",
-    fontWeight: 820,
-    fontStretch: "62%",
-    lineHeight: 1,
-    "::before": {
-      content: '""',
-      position: "absolute",
-      inset: {
-        default: "0",
-        [pageLayout.phoneMedia]: "-5px -4px",
-      },
-    },
+    fontSize: awbrnVars.text12,
+    fontWeight: 750,
+    lineHeight: "16px",
   },
-  facility: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: typeScaleVars["--text-heading-5-size"],
-    fontWeight: typeScaleVars["--text-heading-5-weight"],
+  groupName: {
+    fontSize: "22px",
+    fontStretch: "62%",
+    fontWeight: 820,
+    lineHeight: "26px",
   },
   cells: {
     display: {
@@ -826,7 +665,6 @@ const styles = stylex.create({
     minInlineSize: 0,
     paddingBlock: "12px 6px",
     paddingInline: 0,
-    borderRadius: "6px",
   },
   cellLab: {
     backgroundColor: {
@@ -845,16 +683,15 @@ const styles = stylex.create({
     filter: "grayscale(1)",
     opacity: 0.7,
   },
-  waves: {
+  bar: {
     position: "absolute",
     inset: 0,
     margin: "auto",
-    inlineSize: "44px",
-    blockSize: "20px",
+    inlineSize: "40px",
+    blockSize: "40px",
     fill: "none",
-    stroke: awbrnVars.violet,
-    strokeWidth: 2,
-    strokeLinecap: "round",
+    stroke: awbrnVars.textOnInkStrong,
+    strokeWidth: 3,
   },
   cellName: {
     maxInlineSize: "100%",
@@ -868,7 +705,6 @@ const styles = stylex.create({
   cellNameBanned: {
     color: awbrnVars.textTertiary,
     textDecoration: "line-through",
-    textDecorationColor: awbrnVars.violet,
   },
   cellTag: {
     position: "absolute",
@@ -878,25 +714,16 @@ const styles = stylex.create({
     fontSize: awbrnVars.text11_5,
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}, 0 0 0 2px ${awbrnVars.sheet}`,
   },
-  field: {
-    display: "grid",
-    gap: "6px",
-  },
-  fieldLabel: {
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
-  },
   well: {
     display: "grid",
     gridTemplateColumns: {
-      default: "44px minmax(0, 1fr) 40px auto",
-      [pageLayout.phoneMedia]: "42px minmax(0, 1fr) 36px auto",
+      default: "max-content minmax(0, 1fr) 40px",
+      [pageLayout.phoneMedia]: "max-content minmax(0, 1fr) 36px",
     },
     columnGap: "10px",
     rowGap: "4px",
     paddingBlock: "8px",
     paddingInline: "12px 10px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paper,
   },
   row: {
@@ -936,13 +763,8 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
     fontSize: awbrnVars.text13_5,
     fontWeight: 650,
-    textAlign: "center",
   },
   keyCell: {
-    display: "flex",
-    justifyContent: "flex-end",
-  },
-  editCell: {
     display: "flex",
     justifyContent: "flex-end",
   },
@@ -961,7 +783,6 @@ const styles = stylex.create({
     },
     padding: 0,
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,

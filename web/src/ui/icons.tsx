@@ -35,25 +35,19 @@ function drawn(name: string, art: React.JSX.Element, attributes?: StrokeAttribut
   return DrawnIconComponent;
 }
 
-export const IconHome = drawn(
-  "IconHome",
-  <path d="M3.5 10.5 12 3.5l8.5 7V20.5h-5.5v-6h-6v6H3.5z" />,
-  { strokeLinejoin: "round" },
-);
-
 export const IconPlay = drawn(
   "IconPlay",
   <path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2" />,
   { strokeLinecap: "round", strokeLinejoin: "round" },
 );
 
-export const IconMail = drawn(
-  "IconMail",
-  <>
-    <rect x="2.5" y="5" width="19" height="14" rx="2" />
-    <path d="m3 6.5 9 6.5 9-6.5" />
-  </>,
-  { strokeLinejoin: "round" },
+/** The matches on the go: three tables. */
+export const IconGames = drawn("IconGames", <path d="M4 5h16v5H4zM4 14h7v5H4zM15 14h5v5h-5z" />);
+
+/** Two fronts meeting. */
+export const IconChallenge = drawn(
+  "IconChallenge",
+  <path d="M4 5h6v5H7v4h3v5H4zM20 5h-4v5h-3v4h3v5h4z" />,
 );
 
 export const IconMap = drawn(
@@ -241,8 +235,8 @@ export const IconMinus = drawn("IconMinus", <path d="M5 12h14" />, {
 export const IconWholeMap = drawn(
   "IconWholeMap",
   <>
-    <path d="M3.5 8V3.5H8M16 3.5h4.5V8M20.5 16v4.5H16M8 20.5H3.5V16" />
-    <rect x="8" y="8" width="8" height="8" rx="1" />
+    <path d="M3 5.5v13l6-2 6 2 6-2v-13l-6 2-6-2z" />
+    <path d="M9 3.5v13M15 5.5v13" />
   </>,
   { strokeLinecap: "round", strokeLinejoin: "round" },
 );
@@ -335,12 +329,6 @@ export const IconKeyboard = drawn(
   roundJoins,
 );
 
-export const IconEyedropper = drawn(
-  "IconEyedropper",
-  <path d="m13.5 6.5 4 4M15.5 4.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3l-2 2-4-4zM13.5 8.5 5 17v2h2l8.5-8.5M3.5 20.5l1.5-1.5" />,
-  roundJoins,
-);
-
 export const IconErase = drawn(
   "IconErase",
   <path d="m7 21-4-4 10-10 8 8-6 6M7 21h13M8 12l7 7" />,
@@ -370,15 +358,6 @@ export const IconExternal = drawn(
 export const IconWarn = drawn(
   "IconWarn",
   <path d="M12 4 2.5 20h19zM12 10v4.5M12 17.5h.01" />,
-  roundJoins,
-);
-
-export const IconOk = drawn(
-  "IconOk",
-  <>
-    <circle cx="12" cy="12" r="9" />
-    <path d="m8 12.5 3 3 5-6" />
-  </>,
   roundJoins,
 );
 

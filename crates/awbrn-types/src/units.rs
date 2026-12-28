@@ -20,12 +20,7 @@ pub trait UnitExt: Sized + Copy {
     fn movement_range(&self) -> u8;
     fn base_cost(&self) -> u32;
     fn base_vision(&self) -> u32;
-    fn attack_range_min(self) -> u32;
-    fn attack_range_max(self) -> u32;
-
-    fn is_indirect(&self) -> bool {
-        (*self).attack_range_min() > 1
-    }
+    fn is_indirect(&self) -> bool;
 }
 
 impl UnitExt for Unit {
@@ -83,16 +78,8 @@ impl UnitExt for Unit {
         u32::try_from(profile(*self).vision).expect("ruleset vision fits the legacy view")
     }
 
-    fn attack_range_min(self) -> u32 {
-        profile(self)
-            .indirect_range
-            .map_or(1, |range| narrow_u32(range.minimum))
-    }
-
-    fn attack_range_max(self) -> u32 {
-        profile(self)
-            .indirect_range
-            .map_or(1, |range| narrow_u32(range.maximum))
+    fn is_indirect(&self) -> bool {
+        profile(*self).indirect_range.is_some()
     }
 }
 

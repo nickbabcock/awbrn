@@ -969,6 +969,12 @@ fn run_co_portraits() -> Result<()> {
     )?;
     optimize_png(&sheet_path)?;
 
+    write_full_co_art(
+        &portraits,
+        &co_textures_root,
+        &repo_root.join("assets/textures/co_full"),
+    )?;
+
     let co_portrait_data = build_co_portrait_data(&portraits, spritesheet)?;
     write_co_portrait_data(&co_portrait_data, &data_path)?;
 
@@ -980,6 +986,27 @@ fn run_co_portraits() -> Result<()> {
     )
     .context("Writing co_portraits.rs")?;
 
+    Ok(())
+}
+
+/// Each commander's full-body picture, one file each under its key, so a page
+/// loads only the commanders it draws. "No CO" has no picture.
+fn write_full_co_art(
+    portraits: &[CoPortraitDefinition],
+    co_textures_root: &Path,
+    out_dir: &Path,
+) -> Result<()> {
+    fs::create_dir_all(out_dir).context("Creating the full CO art directory")?;
+    for portrait in portraits {
+        let source = co_textures_root.join(format!("{}-Full.png", portrait.display_name));
+        if !source.exists() {
+            continue;
+        }
+        let output = out_dir.join(format!("{}.png", portrait.key));
+        fs::copy(&source, &output)
+            .with_context(|| format!("Copying full CO art {}", source.display()))?;
+        optimize_png(&output)?;
+    }
     Ok(())
 }
 

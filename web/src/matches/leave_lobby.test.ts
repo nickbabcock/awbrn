@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mapRevisions, maps, matches, matchParticipants, user } from "#/db/global.ts";
-import { listMatches, listMyMatches, mutateMatch, readMatchPage } from "./matches.server.ts";
+import { listMatches, mutateMatch, readMatchPage } from "./matches.server.ts";
 import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
 
 const db = drizzle(env.DB);
@@ -192,20 +192,4 @@ describe("a host closing their lobby", () => {
     expect(refused.ok ? null : refused.error.code).toBe("matchNotLobby");
     expect(await phaseOf(matchId)).toBe("active");
   });
-});
-
-it("still greets a player whose only lobby was closed as new", async () => {
-  const newcomer = { id: "leave-newcomer", name: "Newcomer" };
-  await db.insert(user).values({
-    ...newcomer,
-    nameKey: newcomer.id,
-    email: "leave-newcomer@example.com",
-    emailVerified: true,
-    updatedAt: new Date(),
-  });
-  const matchId = await seedLobby("hostclose004", [host.id, newcomer.id]);
-  await mutateMatch(matchId, host, { action: "close" });
-
-  const mine = await listMyMatches(newcomer.id);
-  expect(mine.ok && mine.value).toEqual({ matches: [], hasPlayed: false });
 });

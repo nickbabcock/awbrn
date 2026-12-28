@@ -44,7 +44,7 @@ export function TeamTag({
         styles.tag,
         size === 18 && styles.tagSmall,
         onInk ? styles.tagOnInk : styles.tagQuiet,
-        isMine && (onInk ? styles.tagMineOnInk : styles.tagMine),
+        isMine && styles.tagMine,
         isNew && styles.tagNew,
       ]}
     >
@@ -161,7 +161,6 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "20px",
     blockSize: "20px",
-    borderRadius: "4px",
     borderStyle: "solid",
     borderWidth: "1px",
     fontFamily: awbrnVars.fontUi,
@@ -179,19 +178,14 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
   },
   tagMine: {
-    borderColor: awbrnVars.ink900,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   tagOnInk: {
     borderColor: awbrnVars.ink700,
     backgroundColor: awbrnVars.ink700,
     color: awbrnVars.textOnInkStrong,
-  },
-  tagMineOnInk: {
-    borderColor: awbrnVars.sheet,
-    backgroundColor: awbrnVars.sheet,
-    color: awbrnVars.ink900,
   },
   tagNew: {
     borderStyle: "dashed",
@@ -217,7 +211,6 @@ const styles = stylex.create({
     },
     paddingInline: "8px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: {
@@ -236,9 +229,9 @@ const styles = stylex.create({
     minBlockSize: "48px",
   },
   rowCurrent: {
-    backgroundColor: awbrnVars.redWash,
+    backgroundColor: awbrnVars.markWash,
   },
   check: {
-    color: awbrnVars.red,
+    color: awbrnVars.mark,
   },
 });

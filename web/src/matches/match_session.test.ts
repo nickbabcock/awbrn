@@ -86,7 +86,7 @@ function seated(length = 1): MatchSessionState {
     { type: "outlineAsked" },
     {
       type: "reviewOutline",
-      boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+      boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 1, 0)),
     },
   ]).state;
 }
@@ -251,7 +251,7 @@ describe("the frames that open a connection", () => {
     const { state } = after([opening(board(3, [{ status: "timed-out" }, {}]))]);
     expect(state.livePost?.turn.day).toBe(3);
     expect(state.activeSlot).toBe(0);
-    expect(state.falls.get(0)).toEqual({ day: null, reason: "Clock ran out" });
+    expect(state.falls.get(0)).toEqual({ day: null, reason: "Timed out" });
   });
 
   it("show a watcher of a fogged match no turn", () => {
@@ -1203,7 +1203,7 @@ describe("an answer to a reading", () => {
     // Measured against the moment the step left.
     expect(state.seen.get(1)?.isMeasured).toBe(true);
     expect(effects).toEqual([
-      { type: "showMoment", ticket: 1, transition },
+      { type: "showMoment", ticket: 1, transition, at: null },
       { type: "settleSeek", seek: 1 },
     ]);
   });
@@ -1223,7 +1223,12 @@ describe("an answer to a reading", () => {
       answer(index, { kind: "step", transition: { post: board(index), events: POWER } }, lands);
     const jumpTo = (index: number) => answer(index, { kind: "jump", observation: board(index) });
 
-    let state = reading(seated(4), 3);
+    // A jump goes to where its action took place; the camera follows a step itself.
+    const tile = { x: 4, y: 2 };
+    let state: MatchSessionState = {
+      ...reading(seated(4), 3),
+      told: new Map([1, 2, 3].map((index) => [index, { kind: "waited", unit: null, tile }])),
+    };
     const shown: [string, SessionEvent, number, ObservedEvent[]][] = [
       ["a jump back", jumpTo(1), 1, []],
       ["a step forward", stepTo(2), 2, POWER],
@@ -1237,6 +1242,7 @@ describe("an answer to a reading", () => {
         type: "showMoment",
         ticket: 1,
         transition: { post: board(index), events },
+        at: index === 1 ? tile : null,
       });
       state = next.state;
     }
@@ -1255,7 +1261,10 @@ describe("an answer to a reading", () => {
   });
 
   it("shows a scrubbed moment as a position", () => {
-    const read = reading(seated(3), 2);
+    const read = {
+      ...reading(seated(3), 2),
+      told: new Map([[1, { kind: "waited", unit: null, tile: { x: 4, y: 2 } } as const]]),
+    };
     const { state, effects } = after(
       [
         {
@@ -1274,6 +1283,7 @@ describe("an answer to a reading", () => {
       type: "showMoment",
       ticket: 1,
       transition: { post: board(2), events: [] },
+      at: null,
     });
   });
 
@@ -1387,7 +1397,7 @@ describe("an outline the host could not give", () => {
 });
 
 describe("the lines the host is asked for", () => {
-  it("are the shown day's unsaid ones, once each, and none for a fogged watcher", () => {
+  it("are the shown turn's unsaid ones, once each, and none for a fogged watcher", () => {
     const state = seated(4);
     expect(summariesQuestion(state)).toEqual({ first: 1, last: 3 });
     const asked = after([{ type: "summariesAsked", first: 1, last: 3 }], state).state;
@@ -1399,6 +1409,32 @@ describe("the lines the host is asked for", () => {
       { type: "connected", slotIndex: null },
     ]).state;
     expect(summariesQuestion(fogged)).toBeNull();
+  });
+
+  it("pass over the viewer's own turn, live, for the one before it", () => {
+    const outline: SessionEvent = {
+      type: "reviewOutline",
+      boundaries: [null, 1, 1, 0, 0].map((acting) => boundary(1, acting, 0)),
+    };
+    const live = after([outline], seated(5)).state;
+    expect(summariesQuestion(live)).toEqual({ first: 1, last: 2 });
+    // Reading back into their own turn asks for that one.
+    const read = after(
+      [
+        { type: "readingBegun" },
+        { type: "seekAsked", isSent: true },
+        {
+          type: "reviewState",
+          seek: 1,
+          index: 4,
+          latestIndex: 4,
+          arrival: { kind: "jump", observation: board() },
+          isScrub: false,
+        },
+      ],
+      live,
+    ).state;
+    expect(summariesQuestion(read)).toEqual({ first: 3, last: 4 });
   });
 
   it("include one read back without the board before it, until the host says it", () => {
@@ -1488,10 +1524,24 @@ describe("a match session over its socket", () => {
     expect(run.asked("reviewOutline")).toHaveLength(3);
   });
 
-  it("joining late, asks the host for the day's lines it was not open for", async () => {
+  it("joining late, asks the host for the last turn's lines, and goes to where they were", async () => {
     const run = harness();
     await connect(run, 4);
     expect(run.asked("reviewSummaries")).toEqual([{ type: "reviewSummaries", first: 1, last: 3 }]);
+
+    // A jump to one of them takes the camera to it.
+    const tile = { x: 3, y: 4 };
+    run.session.receive({
+      type: "reviewSummaries",
+      slotIndex: 0,
+      outcome: "said",
+      first: 1,
+      last: 3,
+      lines: [{ index: 1, summary: { kind: "waited", unit: "tank", tile } }],
+    });
+    run.session.seek({ index: 1, isScrub: false });
+    run.answer({ index: 1, latestIndex: 3, arrival: { kind: "jump", observation: board() } });
+    expect(run.cameras).toEqual([tile]);
   });
 
   it("holds a step until the outline comes, then takes it", async () => {
@@ -1910,7 +1960,7 @@ describe("a match session over its socket", () => {
     expect(momentSlice(state).total).toBe(7);
   });
 
-  it("asks for a long day's lines one run at a time, each as the last is answered", async () => {
+  it("asks for a long turn's lines one run at a time, each as the last is answered", async () => {
     const run = harness();
     await connect(run, 600);
     // Another action lands before the answer: the run out is not asked again,
@@ -2122,5 +2172,19 @@ describe("a match session over its socket", () => {
     run.session.receive(update(1, { active: 1 }));
     expect(run.session.endTurn()).toBe(false);
     expect(run.asked("endTurn")).toHaveLength(1);
+  });
+
+  it("sends the power that was chosen, once, and only on the seat's own turn", async () => {
+    const run = harness();
+    await connect(run, 1);
+    expect(run.session.activatePower("scop")).toBe(true);
+    expect(run.session.activatePower("cop")).toBe(false);
+    expect(run.asked("activatePower")).toEqual([{ type: "activatePower", level: "scop" }]);
+
+    const waiting = harness();
+    await connect(waiting, 1);
+    waiting.session.receive(update(1, { active: 1 }));
+    expect(waiting.session.activatePower("cop")).toBe(false);
+    expect(waiting.asked("activatePower")).toEqual([]);
   });
 });

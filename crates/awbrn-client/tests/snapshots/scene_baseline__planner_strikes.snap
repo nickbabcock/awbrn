@@ -2,7 +2,7 @@
 source: crates/awbrn-client/tests/scene_baseline.rs
 expression: render_scene(&mut app)
 ---
-camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
+camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0C0A12
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x457 frames=93
 layout textures/units.png 1598x2338 frames=5760
@@ -195,10 +195,10 @@ AreaStrikeShade hits=3 | blank rgba(0.086,0.094,0.114,0.4) size=(16,16) shown at
 AreaStrikeShade hits=3 | blank rgba(0.086,0.094,0.114,0.4) size=(16,16) shown at=(-16,-24,3.013)
 AreaStrikeShade hits=3 | blank rgba(0.086,0.094,0.114,0.4) size=(16,16) shown at=(0,-24,3.013)
 AreaStrikeShade hits=3 | blank rgba(0.086,0.094,0.114,0.4) size=(16,16) shown at=(-16,-40,3.014)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,192.25,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(-200.25,-8,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(200.25,-8,-2)
-BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,-208.25,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(402,1.5) alpha=Opaque shown at=(0,192.25,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(1.5,399) alpha=Opaque shown at=(-200.25,-8,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(1.5,399) alpha=Opaque shown at=(200.25,-8,-2)
+BoardFrame | blank rgba(0.2314,0.2118,0.2745,1) size=(402,1.5) alpha=Opaque shown at=(0,-208.25,-2)
 BuildableSiteHighlight | blank rgba(1,0.95,0.74,0.86) size=(16,1) shown at=(-160,15.5,3.021)
 BuildableSiteHighlight | blank rgba(1,0.95,0.74,0.86) size=(1,16) shown at=(-167.5,8,3.021)
 BuildableSiteHighlight | blank rgba(1,0.78,0.16,0.3) size=(16,16) shown at=(-160,8,3.011)

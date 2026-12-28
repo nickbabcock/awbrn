@@ -362,10 +362,9 @@ const styles = stylex.create({
     minInlineSize: 0,
     cursor: "pointer",
     color: colorVars["--color-text-primary"],
-    fontFamily: typographyVars["--font-family-code"],
+    fontFamily: "inherit",
     fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+    fontWeight: 650,
     textAlign: "start",
   },
   triggerArt: {
@@ -375,6 +374,8 @@ const styles = stylex.create({
     justifyContent: "center",
   },
   triggerLabel: {
+    // Over art that is placed behind it.
+    position: "relative",
     flex: "1 1 auto",
     minInlineSize: 0,
     overflow: "hidden",
@@ -404,10 +405,9 @@ const styles = stylex.create({
   groupHeading: {
     gridColumn: "1 / -1",
     paddingBlockEnd: spacingVars["--spacing-1"],
-    fontFamily: typographyVars["--font-family-code"],
+    fontFamily: "inherit",
     fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+    fontWeight: 650,
     color: colorVars["--color-text-secondary"],
     borderBlockEndWidth: borderVars["--border-width"],
     borderBlockEndStyle: "solid",
@@ -437,19 +437,18 @@ const styles = stylex.create({
     },
     color: colorVars["--color-text-primary"],
     cursor: "pointer",
-    // The cursor moves onto a key; the key does not move under the cursor.
     outline: {
       default: null,
       ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
     },
     outlineOffset: { default: null, ":focus-visible": "2px" },
   },
-  // The game's own cursor: an orange fill sitting flush on the chrome.
   cellSelected: {
     backgroundColor: {
       default: colorVars["--color-accent"],
       ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-accent"] },
     },
+    color: colorVars["--color-on-accent"],
   },
   cellArt: {
     display: "flex",
@@ -458,10 +457,9 @@ const styles = stylex.create({
     justifyContent: "center",
   },
   cellLabel: {
-    fontFamily: typographyVars["--font-family-code"],
+    fontFamily: "inherit",
     fontSize: textSizeVars["--font-size-sm"],
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+    fontWeight: 650,
     textAlign: "center",
     // Two-word names wrap between their words; the cell is sized so that no
     // single word has to. A bitmap face broken mid-word stops being a name and
@@ -476,10 +474,9 @@ const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
     color: colorVars["--color-text-secondary"],
   },
-  // On the orange cursor the secondary ink loses its contrast, so the figure
-  // joins the name at full strength rather than being tinted to survive.
+  // The secondary ink is lost on the chosen cell's fill.
   cellDetailSelected: {
-    color: colorVars["--color-text-primary"],
+    color: "inherit",
   },
 });
 

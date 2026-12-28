@@ -34,12 +34,11 @@ use awbrn_client::modes::planner::{
     AreaStrikeBadge, AreaStrikeHighlight, AreaStrikeOutline, AreaStrikeShade,
 };
 use awbrn_client::modes::play::inspect::{
-    InspectionFireOutline, InspectionMoveGlass, InspectionVisionOutline,
+    InspectionFireOutline, InspectionReach, InspectionVisionOutline,
 };
 use awbrn_client::modes::play::{
-    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
-    UnitActionDismissed,
+    AttackTargetReticle, BuildableSiteHighlight, DestinationGhost, DropAimGhost,
+    MoveRangeHighlight, ProposedPathArrow, RefusalMark, UnitActionDismissed,
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
@@ -53,7 +52,7 @@ use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, BoardRequest, EditorCommand, EditorCommandQueue, LiveMatch, LiveMatchPlayer,
-    MapAssetPathResolver, MovePlannerToLoad, PlannerAfterStrikes, RequestedBoard,
+    MapAssetPathResolver, MovePlannerToLoad, PlannerAfterStrikes, PlannerEdit, RequestedBoard,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos, Tile};
@@ -479,7 +478,7 @@ fn label(world: &World, entity: Entity) -> String {
     if let Some(badge) = e.get::<AreaStrikeBadge>() {
         return format!("AreaStrikeBadge {}", badge.number);
     }
-    let markers: [(bool, &str); 19] = [
+    let markers: [(bool, &str); 17] = [
         (e.contains::<BoardEffect>(), "BoardEffect"),
         (e.contains::<FogOverlayTile>(), "Fog"),
         (e.contains::<TileCursor>(), "TileCursor"),
@@ -487,15 +486,10 @@ fn label(world: &World, entity: Entity) -> String {
         (e.contains::<BoardFrame>(), "BoardFrame"),
         (e.contains::<MoveRangeHighlight>(), "MoveRangeHighlight"),
         (e.contains::<RefusalMark>(), "RefusalMark"),
-        (
-            e.contains::<AttackTargetHighlight>(),
-            "AttackTargetHighlight",
-        ),
         (e.contains::<AttackTargetReticle>(), "AttackTargetReticle"),
         (e.contains::<ProposedPathArrow>(), "ProposedPathArrow"),
         (e.contains::<DestinationGhost>(), "DestinationGhost"),
         (e.contains::<DropAimGhost>(), "DropAimGhost"),
-        (e.contains::<DropTargetHighlight>(), "DropTargetHighlight"),
         (
             e.contains::<BuildableSiteHighlight>(),
             "BuildableSiteHighlight",
@@ -508,7 +502,7 @@ fn label(world: &World, entity: Entity) -> String {
             e.contains::<InspectionVisionOutline>(),
             "InspectionVisionOutline",
         ),
-        (e.contains::<InspectionMoveGlass>(), "InspectionMoveGlass"),
+        (e.contains::<InspectionReach>(), "InspectionReach"),
         (e.contains::<AreaStrikeOutline>(), "AreaStrikeOutline"),
         (e.contains::<AreaStrikeHighlight>(), "AreaStrikeHighlight"),
     ];
@@ -1521,13 +1515,18 @@ fn attack_aim_app() -> App {
     app
 }
 
-/// Orange Star's Recon among its own Infantry: the badge a press on a tile it
-/// can only pass flashes in that tile's corner, and a route to the next such
-/// tile, faded, with the badge in its tip's corner. Only the route and the
+/// Orange Star's Recon among its own spent Infantry: the badge a press on a
+/// tile it can only pass flashes in that tile's corner, and a route to the next
+/// such tile, faded, with the badge in its tip's corner. Only the route and the
 /// badges are kept: the reach and the board around them are other scenes'.
 #[test]
 fn planner_dead_end() {
-    let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
+    let mut app = planner_app(PlayerFaction::OrangeStar, false, |planner| {
+        // Ready, a press would pick them up.
+        for unit in ["199054635", "198860445"] {
+            planner["unitsState"][unit]["units_moved"] = 1.into();
+        }
+    });
     frames(&mut app, 2);
     tap(&mut app, Pos::new(12, 10));
     tap(&mut app, Pos::new(12, 12));
@@ -1538,6 +1537,35 @@ fn planner_dead_end() {
         .filter(|line| line.starts_with("ProposedPathArrow") || line.starts_with("RefusalMark"))
         .collect();
     insta::assert_snapshot!(route_and_badges.join("\n"));
+}
+
+/// Undo, redo and reset show another moment of the turn, so a unit in hand
+/// goes with the moment left, its reach and its route with it.
+#[test]
+fn a_step_through_the_planner_history_lets_go_of_the_unit_in_hand() {
+    let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
+    app.world_mut().write_message(PlannerEdit::SetHp {
+        unit: awvm::semantic::UnitId::new(199054634),
+        hp: 5,
+    });
+    let marks = |app: &mut App| {
+        render_scene(app)
+            .lines()
+            .filter(|line| {
+                line.starts_with("ProposedPathArrow") || line.starts_with("MoveRangeHighlight")
+            })
+            .count()
+    };
+    for edit in [PlannerEdit::Undo, PlannerEdit::Redo, PlannerEdit::Reset] {
+        frames(&mut app, 2);
+        tap(&mut app, Pos::new(12, 10));
+        hover(&mut app, Some(Pos::new(12, 11)));
+        assert!(marks(&mut app) > 0);
+
+        app.world_mut().write_message(edit.clone());
+        frames(&mut app, 2);
+        assert_eq!(marks(&mut app), 0, "{edit:?}");
+    }
 }
 
 /// A T-Copter moved, and its damaged Mech aimed at a landing tile.
@@ -1858,22 +1886,20 @@ fn count<T: Component>(app: &mut App) -> usize {
     world.query_filtered::<(), With<T>>().iter(world).count()
 }
 
-fn play_marks(app: &mut App) -> [usize; 8] {
+fn play_marks(app: &mut App) -> [usize; 6] {
     [
         count::<BuildableSiteHighlight>(app),
         count::<MoveRangeHighlight>(app),
-        count::<AttackTargetHighlight>(app),
         count::<AttackTargetReticle>(app),
         count::<ProposedPathArrow>(app),
         count::<DestinationGhost>(app),
-        count::<DropTargetHighlight>(app),
         count::<DropAimGhost>(app),
     ]
 }
 
 fn inspection_marks(app: &mut App) -> [usize; 3] {
     [
-        count::<InspectionMoveGlass>(app),
+        count::<InspectionReach>(app),
         count::<InspectionFireOutline>(app),
         count::<InspectionVisionOutline>(app),
     ]
@@ -1886,21 +1912,21 @@ fn leaving_a_mode_takes_its_marks() {
     frames(&mut lit, 2);
     hover(&mut lit, Some(Pos::new(2, 11)));
     let mut cases = [
-        (lit, [5, 0, 0, 0, 0, 0, 0, 0]),
-        (attack_aim_app(), [0, 115, 35, 4, 10, 0, 0, 0]),
-        (drop_aim_app(), [0, 0, 0, 0, 0, 1, 28, 2]),
+        (lit, [5, 0, 0, 0, 0, 0]),
+        (attack_aim_app(), [0, 131, 5, 4, 1, 0]),
+        (drop_aim_app(), [0, 52, 0, 0, 1, 2]),
     ];
     for (app, on_screen) in &mut cases {
         assert_eq!(play_marks(app), *on_screen);
         load_again(app, editor_map());
-        assert_eq!(play_marks(app), [0; 8]);
+        assert_eq!(play_marks(app), [0; 6]);
     }
 
     let mut app = replay_app(D_DAY);
     set_replay_viewpoint(app.world_mut(), None, true);
     navigate(&mut app, ReplayTarget::Jump(340));
     tap(&mut app, Pos::new(15, 6));
-    assert_eq!(inspection_marks(&mut app), [45, 64, 120]);
+    assert_eq!(inspection_marks(&mut app), [68, 64, 120]);
     load_again(&mut app, editor_map());
     assert_eq!(inspection_marks(&mut app), [0; 3]);
 }
@@ -2137,19 +2163,19 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
     update_until_in_game(&mut app);
     frames(&mut app, 3);
     let nothing = ev::TurnReadinessChanged {
-        idle_units: 0,
+        idle: Vec::new(),
         free_sites: 0,
         action: Some(0),
     };
-    assert_eq!(*told.lock().unwrap(), [nothing]);
+    assert_eq!(*told.lock().unwrap(), std::slice::from_ref(&nothing));
     frames(&mut app, 3);
     assert_eq!(told.lock().unwrap().len(), 1, "told only as it changes");
 
     // Another match, with nothing in hand either.
     switch_to(&mut app, spent(false));
-    assert_eq!(*told.lock().unwrap(), [nothing; 2]);
+    assert_eq!(*told.lock().unwrap(), vec![nothing.clone(); 2]);
     switch_to(&mut app, spent(true));
-    assert_eq!(*told.lock().unwrap(), [nothing; 3]);
+    assert_eq!(*told.lock().unwrap(), vec![nothing; 3]);
 }
 
 /// The cowboy board of [`attack_aim_app`] as a live match, with Blue Moon's
@@ -2196,11 +2222,11 @@ fn listen_for_aim_and_reading(app: &mut App) -> Told {
 /// Whether the page is showing an exchange, and a reading, by what it was
 /// told last.
 fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) {
-    let aimed = previews
-        .lock()
-        .unwrap()
-        .last()
-        .is_some_and(|told| told.aim.is_some());
+    let aimed = previews.lock().unwrap().last().is_some_and(|told| {
+        told.preview
+            .as_ref()
+            .is_some_and(|preview| preview.aimed.is_some())
+    });
     let read = readings
         .lock()
         .unwrap()
@@ -2355,12 +2381,12 @@ fn boards_on_screen() -> Vec<(&'static str, App)> {
     set_replay_viewpoint(read.world_mut(), None, true);
     navigate(&mut read, ReplayTarget::Jump(340));
     tap(&mut read, Pos::new(15, 6));
-    assert_eq!(inspection_marks(&mut read), [45, 64, 120]);
+    assert_eq!(inspection_marks(&mut read), [68, 64, 120]);
 
     let mut lit = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
     frames(&mut lit, 2);
     hover(&mut lit, Some(Pos::new(2, 11)));
-    assert_eq!(play_marks(&mut lit), [5, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(play_marks(&mut lit), [5, 0, 0, 0, 0, 0]);
 
     vec![
         ("live", live),
@@ -3324,7 +3350,7 @@ fn reduced_motion_shows_a_route_then_cuts_the_unit_to_its_end() {
 /// actions it shows, and a step the viewer takes stops it where they went.
 /// With less motion nothing plays an action out, so a playing archive holds
 /// each one that showed something for a still mark's time, and a turn
-/// beginning for its pill's: 400 and 600 ms at 2x, and half as long at 4x,
+/// beginning for the page's moment: 400 and 600 ms at 2x, and half as long at 4x,
 /// so the speed still sets the pace.
 #[test]
 fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
@@ -3582,10 +3608,10 @@ fn stand_before_power(app: &mut App, power: u32, corner: Pos) {
 }
 
 /// A power whose army is all out of view: the camera slides to the army
-/// first, and the page is told of the power in the frame its first ring
-/// shows, which the viewer sees.
+/// first, the page is told of the power once it is there, and the rings
+/// follow over the army the viewer sees.
 #[test]
-fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
+fn a_power_out_of_view_frames_its_army_before_it_is_told_and_rings() {
     let in_view = |app: &App, (x, y): (i32, i32)| {
         let view = app.world().resource::<ViewTransform>();
         let viewport = app.world().resource::<Viewport>();
@@ -3601,21 +3627,19 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         let said = moments(app);
         navigate(app, ReplayTarget::Action(1));
         let mut frame = 0;
-        while power_rings(app) == 0 {
-            assert!(
-                said.lock().unwrap().is_empty(),
-                "{corner:?}: told of the power {frame} frames before its first ring"
-            );
+        while said.lock().unwrap().is_empty() {
+            assert_eq!(power_rings(app), 0, "{corner:?}: rung before it is told");
             frames(app, 1);
             frame += 1;
-            assert!(frame < 60, "{corner:?}: no ring");
+            assert!(frame < 60, "{corner:?}: never told");
         }
-        assert_eq!(
-            said.lock().unwrap().len(),
-            1,
-            "{corner:?}: told with the first ring"
-        );
         let at_rings = app.world().resource::<ViewTransform>().center;
+        while power_rings(app) == 0 {
+            frames(app, 1);
+            frame += 1;
+            assert!(frame < 80, "{corner:?}: no ring");
+        }
+        assert_eq!(said.lock().unwrap().len(), 1, "{corner:?}: told once");
         let mut seen = 0;
         while power_rings(app) > 0 {
             let spots = ring_spots(app);
@@ -3626,7 +3650,7 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         assert_eq!(
             app.world().resource::<ViewTransform>().center,
             at_rings,
-            "{corner:?}: the camera is still once the rings play"
+            "{corner:?}: the camera is still once the power is told"
         );
         if at_rings != before {
             framed += 1;
@@ -3664,9 +3688,8 @@ fn a_power_left_before_its_rings_is_not_told() {
             let said = moments(app);
             navigate(app, ReplayTarget::Action(1));
             frames(app, 1);
-            if power_rings(app) > 0 {
-                // The army was in view: the rings set out at once, and the
-                // power was told with them.
+            if !said.lock().unwrap().is_empty() {
+                // The army was in view: the power was told at once.
                 continue;
             }
             left_sliding += 1;
@@ -3826,8 +3849,10 @@ fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
             kind: ev::BoardMomentKind::Turn,
             day,
             player_id: awbrn_client::features::event_bus::js_player_id(&player),
-            // An archive opens at 2×, where the pill stands 600 ms.
-            still_ms: 600,
+            // The first army's turn passes to the second on the same day.
+            new_day: false,
+            // An archive opens at 2×, where a moment lasts 600 ms.
+            lasts_ms: 600,
         }]
     );
 }

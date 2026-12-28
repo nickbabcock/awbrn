@@ -12,8 +12,8 @@ import { getRequestUrl } from "@tanstack/react-start/server";
 export const SITE_NAME = "AWBRN";
 
 export const SITE_DESCRIPTION =
-  "Turn-based tactics in your browser. Join a lobby, play ranked or the CPU on a phone or at " +
-  "a desk, and read back every finished match turn by turn.";
+  "A turn-based war game. Capture cities, build units and take the enemy headquarters, against " +
+  "the CPU or other people.";
 
 /** The square brand mark the notifications already use. */
 const SITE_IMAGE_PATH = "/icon-192.png";

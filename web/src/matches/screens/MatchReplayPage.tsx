@@ -5,21 +5,17 @@ import type { MatchBoardKey } from "#/engine/game_runner.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
-import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
+import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
-import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
-import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
+import { ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
 import { matchHeadline } from "#/matches/match_headline.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
-import { matchPlayers } from "#/matches/seat_armies.ts";
-import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
 import { fetchMatchReplayBytes, matchReplayDownloadPath } from "#/matches/replay_archive.ts";
 import { readArchiveOutline } from "#/replay/archive_outline.ts";
 import { ReplayScreen } from "#/replay/ReplayScreen.tsx";
 import { BackKey } from "#/ui/BackKey.tsx";
-import { IconDownload } from "#/ui/icons.tsx";
 
 /**
  * A finished match, read back at its own address.
@@ -38,8 +34,6 @@ export function MatchReplayPage({
 }) {
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
   const { data: mapEntry } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
-  // The minimap is drawn from the map itself, in the armies the seats sat in.
-  const { data: mapDocument } = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
   const runner = useActiveMatchRunner();
   // The match runner is the live page's too: this page takes the board, so
   // nothing that page still sends, or still loads, reaches the archive, and
@@ -48,12 +42,6 @@ export function MatchReplayPage({
   useLayoutEffect(() => {
     runner.claimBoard(boardKey);
   }, [boardKey, runner]);
-  const minimap = useSeatedSmallMap(
-    runner,
-    `${match.mapId}@${match.mapRevision}`,
-    mapDocument ?? null,
-    matchPlayers(match.participants),
-  );
   const session = useAppSession();
   const playerRoster = useGameStore((state) => state.playerRoster);
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
@@ -136,13 +124,7 @@ export function MatchReplayPage({
 
   return (
     <ReplayScreen
-      archiveKey={
-        <InkIconKey
-          href={matchReplayDownloadPath(matchId, joinSlug)}
-          icon={IconDownload}
-          label="Download the replay archive"
-        />
-      }
+      downloadHref={matchReplayDownloadPath(matchId, joinSlug)}
       back={
         // History is an account's own; a signed-out viewer goes back to Play.
         session ? (
@@ -153,13 +135,11 @@ export function MatchReplayPage({
       }
       error={loadError}
       heading={results.length === 0 ? undefined : matchHeadline(results, viewerSeat)}
-      locatorSrc={minimap}
       map={mapEntry ? { width: mapEntry.width, height: mapEntry.height } : null}
       onRetry={() => setAttempt((count) => count + 1)}
       outline={outline}
       runner={runner}
       title={mapEntry?.name ?? match.name}
-      viewingAs={match.settings.fogEnabled ? viewpointLabel(replayViewpoint, armies) : undefined}
       viewpoint={
         match.settings.fogEnabled && playerRoster ? (
           <ViewpointSelector
@@ -176,6 +156,11 @@ export function MatchReplayPage({
         ) : undefined
       }
       views={views}
+      winners={
+        results.length === 0
+          ? undefined
+          : results.flatMap(({ outcome, slotIndex }) => (outcome === "win" ? [slotIndex] : []))
+      }
     />
   );
 }

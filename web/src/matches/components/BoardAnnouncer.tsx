@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
+import { aimedAttack } from "#/matches/components/attack_forecast.ts";
 import {
   cursorWords,
   isSaidByBoard,
@@ -29,6 +30,7 @@ import {
 import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
 import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import { isBoard } from "#/matches/components/review_keys.ts";
 import type { LineReader, LogLine } from "#/matches/log_line.ts";
 import { restingScale } from "#/matches/components/board_motion.ts";
 import { ZoomNews } from "#/matches/components/zoom_news.ts";
@@ -238,7 +240,7 @@ function useCursor(yourSeat: number | null) {
               y: event.clientY,
               orders: state.unitActions,
               build: state.productionOptions,
-              aim: state.attackPreview,
+              aim: aimedAttack(state.attackPreview),
               held: state.inspectedUnit,
               moments: state.momentCount,
             }
@@ -273,7 +275,7 @@ function useCursor(yourSeat: number | null) {
           (state.unitActions !== null && state.unitActions !== down.orders) ||
           (state.productionOptions !== null && state.productionOptions !== down.build) ||
           document.activeElement?.closest('[role="dialog"]') != null;
-        const aim = state.attackPreview;
+        const aim = aimedAttack(state.attackPreview);
         const isAiming = aim !== null && aim !== down.aim;
         if (
           (!isAiming && (down.orders !== null || down.aim !== null)) ||
@@ -370,11 +372,6 @@ function boardAnswers(): readonly unknown[] {
 /** Whether the board has answered a key since `before` was read from it. */
 function isAnswered(before: readonly unknown[]): boolean {
   return boardAnswers().some((answer, index) => answer !== before[index]);
-}
-
-/** Whether this is the board's canvas. */
-function isBoard(target: EventTarget | null): boolean {
-  return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
 /**

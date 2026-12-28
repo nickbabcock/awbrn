@@ -9,7 +9,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { sectionForPath, type SiteSection } from "#/ui/site_sections.ts";
 
-/** One paper page: a centered measure with gutters that respect the safe-area insets. */
+/** One page: a centered measure with gutters that respect the safe-area insets. */
 export function Page({
   children,
   width = "standard",
@@ -28,7 +28,7 @@ export function Page({
 export function PageHeader({ actions, title }: { actions?: ReactNode; title: ReactNode }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const isSignedIn = useAppSession() !== null;
-  const section = sectionForPath(pathname);
+  const section = sectionForPath(pathname, isSignedIn);
 
   return (
     <VStack gap={0} as="header">
@@ -45,25 +45,13 @@ export function PageHeader({ actions, title }: { actions?: ReactNode; title: Rea
           </HStack>
         ) : null}
       </HStack>
-      {section ? (
-        <SectionTabs isSignedIn={isSignedIn} pathname={pathname} section={section} />
-      ) : null}
+      {section ? <SectionTabs pathname={pathname} section={section} /> : null}
     </VStack>
   );
 }
 
-function SectionTabs({
-  isSignedIn,
-  pathname,
-  section,
-}: {
-  isSignedIn: boolean;
-  pathname: string;
-  section: SiteSection;
-}) {
-  const pages = section.pages.filter((page) => isSignedIn || !page.requiresSession);
-  // A section with one page open to this viewer has nowhere to move sideways
-  // to, so it shows no tabs at all rather than a single selected one.
+function SectionTabs({ pathname, section }: { pathname: string; section: SiteSection }) {
+  const { pages } = section;
   if (pages.length < 2) return null;
   const selected = pages.find((page) => page.matches(pathname))?.to ?? "";
 
@@ -103,7 +91,7 @@ const styles = stylex.create({
     },
     paddingBlockEnd: {
       default: "72px",
-      [pageLayout.phoneMedia]: "40px",
+      [pageLayout.phoneMedia]: pageLayout.pageFootPhone,
     },
   },
   // The standard measure holds its gutters; the narrow one sets them outside.
@@ -174,9 +162,7 @@ const styles = stylex.create({
       insetInline: "10px",
       insetBlockEnd: "-1px",
       blockSize: awbrnVars.currentMark,
-      backgroundColor: awbrnVars.ink900,
-      borderStartStartRadius: awbrnVars.currentMark,
-      borderStartEndRadius: awbrnVars.currentMark,
+      backgroundColor: awbrnVars.mark,
     },
   },
 });

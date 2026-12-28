@@ -8,19 +8,16 @@ import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconMap } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-
-export type MatchThumbSize = 48 | 56 | 64 | 80;
 
 /** Where a minimap stands: on its way, drawn, or failed to arrive. */
-export type MinimapState = "loading" | "ready" | "failed";
+type MinimapState = "loading" | "ready" | "failed";
 
 /**
  * Tracks a minimap picture from the first paint. The server renders it as
  * drawn, since minimaps are small cached files usually there by first paint;
  * once React holds the element, the ref reads what the image already knows.
  */
-export function useMinimapState() {
+function useMinimapState() {
   const [state, setState] = useState<MinimapState>("ready");
   const ref = useCallback((image: HTMLImageElement | null) => {
     if (!image) return;
@@ -44,13 +41,11 @@ export function useMinimapState() {
  */
 export function MatchThumb({
   isEager = false,
-  phoneSize,
-  size = 80,
+  size,
   ...source
 }: {
   isEager?: boolean;
-  phoneSize?: MatchThumbSize;
-  size?: MatchThumbSize;
+  size: 48 | 64;
 } & (
   | { map: MapCatalogEntry; mapId?: never; revision?: never }
   | { map?: never; mapId: string; revision: number }
@@ -69,11 +64,7 @@ export function MatchThumb({
     <HStack
       as="span"
       aria-hidden="true"
-      xstyle={[
-        styles.well,
-        state === "ready" && map && styles.inked,
-        styles.edge(size, phoneSize ?? size),
-      ]}
+      xstyle={[styles.well, state === "ready" && map && styles.inked, styles.edge(size)]}
     >
       {isFailed ? (
         <Icon icon={IconMap} size="md" xstyle={styles.failed} />
@@ -101,22 +92,15 @@ const styles = stylex.create({
     justifyContent: "center",
     flexShrink: 0,
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paperWell,
   },
   inked: {
     backgroundColor: awbrnVars.ink900,
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
   },
-  edge: (desktop: number, phone: number) => ({
-    inlineSize: {
-      default: `${desktop}px`,
-      [pageLayout.phoneMedia]: `${phone}px`,
-    },
-    blockSize: {
-      default: `${desktop}px`,
-      [pageLayout.phoneMedia]: `${phone}px`,
-    },
+  edge: (size: number) => ({
+    inlineSize: `${size}px`,
+    blockSize: `${size}px`,
   }),
   picture: {
     display: "block",

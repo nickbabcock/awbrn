@@ -50,7 +50,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Power of Money",
       stars: 6,
-      effect: "Units gain attack as your funds grow.",
+      effect: "Units gain +1% attack for every 300 of your funds.",
     },
   },
   drake: {
@@ -59,12 +59,12 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     power: {
       name: "Tsunami",
       stars: 4,
-      effect: "Enemy units lose 1 HP and half their fuel.",
+      effect: "Enemy units lose 1 HP and half their fuel, but cannot be killed.",
     },
     superPower: {
       name: "Typhoon",
       stars: 7,
-      effect: "Enemy units lose 2 HP and half their fuel. Rain for a turn.",
+      effect: "Enemy units lose 2 HP and half their fuel, but cannot be killed. Rain for a turn.",
     },
   },
   eagle: {
@@ -94,7 +94,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
   },
   grit: {
     dayToDay:
-      "Indirect units gain +1 range and +20% attack. Direct units other than infantry lose 20% attack.",
+      "Indirect units gain +1 range and +20% attack. Direct units other than infantry and mechs lose 20% attack.",
     power: {
       name: "Snipe Attack",
       stars: 3,
@@ -112,7 +112,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Merchant Union",
       stars: 5,
-      effect: "Units cost half price. Cities can deploy infantry and mechs.",
+      effect: "Units cost half price. Cities can deploy all ground units.",
     },
   },
   hawke: {
@@ -188,7 +188,8 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     power: {
       name: "Urban Blight",
       stars: 3,
-      effect: "Enemy units on urban terrain lose 3 HP. Urban bonus rises to +80%.",
+      effect:
+        "Enemy units on urban terrain lose 3 HP but cannot be killed. Urban bonus rises to +80%.",
     },
     superPower: {
       name: "High Society",
@@ -210,7 +211,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     },
   },
   lash: {
-    dayToDay: "Units gain +10% attack for every terrain star they stand on.",
+    dayToDay: "Ground and naval units gain +10% attack for every terrain star they stand on.",
     power: {
       name: "Terrain Tactics",
       stars: 4,
@@ -223,16 +224,17 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     },
   },
   max: {
-    dayToDay: "Direct units gain +20% attack. Indirect units lose 10% attack and 1 range.",
+    dayToDay:
+      "Direct units other than infantry and mechs gain +20% attack. Indirect units lose 10% attack and 1 range.",
     power: {
       name: "Max Force",
       stars: 3,
-      effect: "Direct units gain +10% attack. Tanks, air and naval units gain +1 movement.",
+      effect: "Direct units other than infantry and mechs gain +10% attack and +1 movement.",
     },
     superPower: {
       name: "Max Blast",
       stars: 6,
-      effect: "Direct units gain +30% attack. Tanks, air and naval units gain +2 movement.",
+      effect: "Direct units other than infantry and mechs gain +30% attack and +2 movement.",
     },
   },
   nell: {
@@ -246,7 +248,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Winter Fury",
       stars: 7,
-      effect: "Enemy units lose 2 HP. The weather becomes snow for a turn.",
+      effect: "Enemy units lose 2 HP but cannot be killed. The weather becomes snow for a turn.",
     },
   },
   rachel: {
@@ -255,12 +257,13 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Covering Fire",
       stars: 6,
-      effect: "Missiles strike enemy units across the board for 3 HP each.",
+      effect:
+        "Three missiles strike enemy groups. Each takes 3 HP from all units within 2 tiles, yours too, but cannot kill.",
     },
   },
   sami: {
     dayToDay:
-      "Infantry and mechs gain +30% attack and capture faster. Other direct units lose 10% attack. Transports gain +1 movement.",
+      "Infantry and mechs gain +30% attack and capture 50% faster. Other direct units lose 10% attack. Transports gain +1 movement.",
     power: {
       name: "Double Time",
       stars: 3,
@@ -269,7 +272,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Victory March",
       stars: 8,
-      effect: "Infantry and mechs gain +2 movement and +40% attack.",
+      effect: "Infantry and mechs gain +2 movement and +40% attack, and capture in one turn.",
     },
   },
   sasha: {
@@ -291,17 +294,18 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     power: {
       name: "Copter Command",
       stars: 2,
-      effect: "B-copters gain +15% attack. Place an infantry on each empty city you own.",
+      effect:
+        "B-copters gain +15% attack. Place an infantry, ready to act, on each empty city you own.",
     },
     superPower: {
       name: "Airborne Assault",
       stars: 6,
-      effect: "B-copters gain +15% attack. Place a mech on each empty city you own.",
+      effect: "B-copters gain +15% attack. Place a mech, ready to act, on each empty city you own.",
     },
   },
   sonja: {
     dayToDay:
-      "Units gain +1 vision in fog. Enemy HP is hidden. Counterattacks deal 50% more damage. Bad luck is capped at 9%.",
+      "Units gain +1 vision in fog. Enemies cannot see your units' HP. Counterattacks deal 50% more damage. Luck on attacks ranges from -9% to +9%.",
     power: {
       name: "Enhanced Vision",
       stars: 3,
@@ -320,12 +324,14 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     power: {
       name: "Meteor Strike",
       stars: 6,
-      effect: "A missile deals 4 HP to the enemy unit in the greatest concentration of unit value.",
+      effect:
+        "A meteor strikes the most valuable enemy group. All units within 2 tiles, yours too, lose 4 HP but cannot be killed.",
     },
     superPower: {
       name: "Meteor Strike II",
       stars: 10,
-      effect: "A missile deals 8 HP to the enemy unit in the greatest concentration of unit value.",
+      effect:
+        "A meteor strikes the most valuable enemy group. All units within 2 tiles, yours too, lose 8 HP but cannot be killed.",
     },
   },
   "von-bolt": {
@@ -334,7 +340,8 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Ex Machina",
       stars: 10,
-      effect: "A missile deals 3 HP and keeps affected enemy units from acting next turn.",
+      effect:
+        "A missile strikes the most valuable enemy group. Enemies within 2 tiles lose 3 HP, but cannot be killed, and miss their next turn.",
     },
   },
 };

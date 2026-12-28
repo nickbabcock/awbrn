@@ -33,7 +33,7 @@ pub(crate) struct Flight {
     pub(super) duration: f32,
     /// Who sent the camera.
     pub(super) by: ViewMover,
-    /// The viewer asked to be shown this place: the locator, Back, a line
+    /// The viewer asked to be shown this place: Back, a line
     /// picked in the log, the cursor or a selection. The board's follows
     /// leave it to land (see [`super::Hold::Placing`]).
     pub(super) asked: bool,
@@ -297,8 +297,8 @@ impl CameraMotion {
     }
 
     /// Whether the player's hand is on the camera: a drag, or a wheel or
-    /// pinch that has not settled. A place asked for meanwhile, by the
-    /// locator or the cursor, is gone to once it lets go.
+    /// pinch that has not settled. A place asked for meanwhile, by
+    /// Back or the cursor, is gone to once it lets go.
     pub(super) fn is_in_hand(&self) -> bool {
         matches!(self.now, Motion::Dragging(_) | Motion::Zooming(_))
     }

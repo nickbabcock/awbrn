@@ -4,8 +4,8 @@ use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
-    MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
+    AttackPreview, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    IdleUnit, MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
     TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
     UnloadCommandRequested,
 };
@@ -50,9 +50,9 @@ use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
     CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
     animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk, hide_the_walked_route,
-    show_refused_destinations, sync_attack_target_highlights, sync_attack_target_reticle,
-    sync_buildable_site_highlight, sync_destination_ghost, sync_drop_aim_ghost,
-    sync_drop_target_highlights, sync_move_range_highlights, sync_proposed_path_arrows,
+    show_refused_destinations, sync_attack_target_reticle, sync_buildable_site_highlight,
+    sync_destination_ghost, sync_drop_aim_ghost, sync_move_range_highlights,
+    sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -61,8 +61,8 @@ pub(crate) use live::{
 pub(crate) use pointer::handle_play_pointer_gestures;
 pub use production::BuildableSites;
 pub use visuals::{
-    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
+    AttackTargetReticle, BuildableSiteHighlight, DestinationGhost, DropAimGhost,
+    MoveRangeHighlight, ProposedPathArrow, RefusalMark,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,13 +200,10 @@ pub(crate) struct ReturningTransport(Option<Entity>);
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanUnload;
 
-/// The exchange presentation was last told about, so an unchanged aim is not
+/// The exchanges presentation was last told about, so unchanged ones are not
 /// re-sent every frame.
-///
-/// The firing unit is kept beside the forecast because the two can move apart:
-/// a different unit can offer the same exchange, and the readout names the unit.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct EmittedAttackPreview(Option<AttackAim>);
+pub(crate) struct EmittedAttackPreview(Option<AttackPreview>);
 
 /// Take back an exchange the page was told of as the board is left, telling
 /// it so.
@@ -217,13 +214,13 @@ fn withdraw_attack_preview(
     if preview.0.take().is_some()
         && let Some(sink) = sink
     {
-        sink.emit(AttackPreviewChanged { aim: None });
+        sink.emit(AttackPreviewChanged::default());
     }
 }
 
 /// The readiness the page was last told about, so an unchanged turn is not
 /// re-sent every frame.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EmittedTurnReadiness(Option<TurnReadinessChanged>);
 
 /// What the player still has in hand: units that have not acted, and the
@@ -236,15 +233,24 @@ fn turn_readiness(
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
     sites: &BuildableSites,
 ) -> TurnReadinessChanged {
-    let idle_units = unit_selection
+    let mut idle: Vec<IdleUnit> = unit_selection
         .units
         .iter()
         .filter(|(_, faction, _, _, is_active, is_carried, _)| {
             *is_active && !*is_carried && unit_selection.friendly_factions.0.contains(&faction.0)
         })
-        .count();
+        .map(|(unit, _, map_position, _, _, _, _)| {
+            let position = map_position.position();
+            IdleUnit {
+                unit: unit.0,
+                x: position.x,
+                y: position.y,
+            }
+        })
+        .collect();
+    idle.sort_unstable_by_key(|unit| (unit.y, unit.x));
     TurnReadinessChanged {
-        idle_units: idle_units as u32,
+        idle,
         free_sites: sites.tiles.len() as u32,
         action: None,
     }
@@ -272,16 +278,16 @@ pub(crate) fn emit_turn_readiness(
         .and_then(|feed| {
             feed.stands_at()
                 .filter(|_| !lock.is_active())
-                .or_else(|| emitted.0.and_then(|told| told.action))
+                .or_else(|| emitted.0.as_ref().and_then(|told| told.action))
         });
     let readiness = TurnReadinessChanged {
         action,
         ..turn_readiness(&unit_selection, &sites)
     };
-    if emitted.0 == Some(readiness) {
+    if emitted.0.as_ref() == Some(&readiness) {
         return;
     }
-    emitted.0 = Some(readiness);
+    emitted.0 = Some(readiness.clone());
     sink.emit(readiness);
 }
 
@@ -295,7 +301,7 @@ pub(crate) fn withdraw_turn_readiness(
         && told.action.take().is_some()
         && let Some(sink) = sink
     {
-        sink.emit(*told);
+        sink.emit(told.clone());
     }
 }
 
@@ -766,9 +772,53 @@ fn select_unit(
     *selection.phase = PlayUiPhase::UnitSelected;
 }
 
+/// Read the unit in hand again when the board's rules or units have changed
+/// under it: a power, a fall in funds or another unit's attack moves both its
+/// reach and its forecasts. The route and aim stay while the unit still has them.
+pub(crate) fn refresh_selection(
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    offered: Res<OfferedActions>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    if !unit_selection
+        .observations
+        .as_ref()
+        .is_some_and(DetectChanges::is_changed)
+        || *selection.phase == PlayUiPhase::AwaitingServer
+    {
+        return;
+    }
+    let Some(selected) = selection.selected.0 else {
+        return;
+    };
+    let Some((session, index)) = unit_session(selected.entity, &unit_selection) else {
+        return;
+    };
+    let field = unit_move_field(&session, index);
+    let targets = unit_attack_targets(&session, index, field.as_ref());
+    let is_held = (selection.proposed_path.attack_intent)
+        .is_none_or(|target| targets.contains_key(&target))
+        && selection.pending_destination.0.as_ref().is_none_or(|to| {
+            to.destination == to.origin
+                || (field.as_ref()).is_some_and(|field| field.route_cost(&to.path).is_some())
+        });
+    *selection.move_range = (field.as_ref())
+        .map(|field| move_range(selected.entity, field, &session, index, &unit_selection))
+        .unwrap_or_default();
+    selection.move_field.0 = field;
+    selection.attack_targets.approaches = targets;
+    if !is_held {
+        return_to_unit_selected(&mut selection);
+    }
+    // The forecasts are priced again on these, and open orders that offer one.
+    selection.selected.set_changed();
+    if offered.0.iter().any(|option| option.forecast.is_some()) {
+        selection.pending_destination.set_changed();
+    }
+}
+
 fn confirm_selected_destination(
     destination: Pos,
-    proposed_path: &[Pos],
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
     selection: &mut PlaySelectionState<'_>,
 ) {
@@ -831,12 +881,13 @@ fn confirm_selected_destination(
         refuse_destination(destination, selection);
         return;
     }
+    let proposed_path = &selection.proposed_path.path;
     let path = if proposed_path.first() == Some(&selected_unit.origin)
         && proposed_path.last() == Some(&destination)
     {
         field
             .route_cost(proposed_path)
-            .map(|_| proposed_path.to_vec())
+            .map(|_| proposed_path.clone())
     } else {
         None
     }
@@ -894,6 +945,26 @@ fn pick_up(
     }
 }
 
+/// Whether a press on `position` picks up a unit there. It is cheap enough to
+/// ask of every frame, which [`selectable_unit_at`] is not.
+fn has_selectable_unit(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, '_>) -> bool {
+    (unit_selection
+        .board_index
+        .unit_entity(position)
+        .ok()
+        .flatten())
+    .and_then(|entity| unit_selection.units.get(entity).ok())
+    .is_some_and(|(_, faction, _, _, is_active, is_carried, has_cargo)| {
+        unit_is_selectable(
+            *faction,
+            is_active,
+            is_carried,
+            has_cargo,
+            &unit_selection.friendly_factions,
+        )
+    })
+}
+
 /// The unit a press on this tile would pick up, with the range it would show.
 fn selectable_unit_at(
     position: Pos,
@@ -902,21 +973,10 @@ fn selectable_unit_at(
     let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position) else {
         return None;
     };
-    let Ok((_, faction, map_position, _, is_active, is_carried, has_cargo)) =
-        unit_selection.units.get(entity)
-    else {
-        return None;
-    };
-    if !unit_is_selectable(
-        *faction,
-        is_active,
-        is_carried,
-        has_cargo,
-        &unit_selection.friendly_factions,
-    ) {
+    if !has_selectable_unit(position, unit_selection) {
         return None;
     }
-
+    let (_, _, map_position, _, is_active, ..) = unit_selection.units.get(entity).ok()?;
     let origin = map_position.position();
     let (session, index) = unit_session(entity, unit_selection)?;
     let field = is_active
@@ -1072,6 +1132,14 @@ pub(crate) fn cleanup_play_selection(
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitActionChosen {
     pub index: usize,
+}
+
+/// A target named off the board, on the list of those in reach: aimed at, or
+/// fired on.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetNamed {
+    pub target: Pos,
+    pub fires: bool,
 }
 
 /// The destination menu was dismissed, and how.
@@ -1237,6 +1305,7 @@ impl Plugin for PlayPlugin {
             .init_board_resource::<review::PendingReviewTransition>()
             .init_resource::<review::ReviewSteps>()
             .add_message::<UnitActionChosen>()
+            .add_message::<TargetNamed>()
             .add_message::<crate::features::input::InspectTile>()
             .add_message::<UnitActionDismissed>()
             .add_message::<UnitActionHighlighted>()
@@ -1319,6 +1388,7 @@ impl Plugin for PlayPlugin {
                     // the drop aim. It reads the press on the view the frame
                     // before left, as the camera has not moved yet.
                     (
+                        refresh_selection,
                         handle_unit_action_highlighted,
                         handle_unit_action_dismissed.before(CameraSystems::Limits),
                     )
@@ -1337,7 +1407,11 @@ impl Plugin for PlayPlugin {
                     // After the camera pans with the drag this releases, and
                     // before it takes focus requests, so one lands in the
                     // frame it is made.
-                    (handle_play_pointer_gestures, pointer::frame_when_hand_free)
+                    (
+                        handle_play_pointer_gestures,
+                        pointer::answer_named_target,
+                        pointer::frame_when_hand_free,
+                    )
                         .chain()
                         .after(CameraSystems::Input)
                         .before(CameraSystems::Focus),
@@ -1369,12 +1443,7 @@ impl Plugin for PlayPlugin {
                         .chain(),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     (emit_attack_preview, name_tiles_kept_clear_of_orders),
-                    (
-                        sync_move_range_highlights,
-                        sync_buildable_site_highlight,
-                        sync_attack_target_highlights,
-                        sync_drop_target_highlights,
-                    ),
+                    (sync_move_range_highlights, sync_buildable_site_highlight),
                     (
                         follow_committed_walk,
                         (
@@ -1384,8 +1453,7 @@ impl Plugin for PlayPlugin {
                         ),
                     )
                         .chain(),
-                    sync_proposed_path_arrows
-                        .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                    sync_proposed_path_arrows,
                     (
                         sync_attack_target_reticle
                             .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
@@ -1523,10 +1591,10 @@ mod tests {
     }
 
     /// What is in hand, and the action it is told as true after.
-    fn latest(told: &Mutex<Vec<TurnReadinessChanged>>) -> (u32, Option<u32>) {
+    fn latest(told: &Mutex<Vec<TurnReadinessChanged>>) -> (usize, Option<u32>) {
         let told = told.lock().unwrap();
         let last = told.last().expect("the page was told");
-        (last.idle_units, last.action)
+        (last.idle.len(), last.action)
     }
 
     /// The page is told of an action before the board draws it. While one
@@ -1560,6 +1628,24 @@ mod tests {
             app.update();
         }
         assert_eq!(latest(&told), (2, Some(6)));
+    }
+
+    /// The page draws what is left to move, so it is told each unit's kind and
+    /// tile, from the top of the map down.
+    #[test]
+    fn readiness_lists_the_units_yet_to_act_in_reading_order() {
+        let (mut app, told) = live_readiness_board();
+        idle_infantry(&mut app, Pos::new(3, 0));
+        app.update();
+        let idle = |x, y| IdleUnit {
+            unit: awvm::ruleset::UnitKind::Infantry,
+            x,
+            y,
+        };
+        assert_eq!(
+            told.lock().unwrap().last().unwrap().idle,
+            [idle(3, 0), idle(1, 1)]
+        );
     }
 
     /// A number the host skipped is passed: the board stands at the next one,
@@ -1849,39 +1935,6 @@ mod tests {
         sync_test_observation(&mut app);
         app.update();
         assert!(app.world().get::<CanUnload>(apc).is_none());
-    }
-
-    #[test]
-    fn destination_confirmation_uses_the_field_cached_at_selection() {
-        let mut app = play_test_app();
-        set_plain_map(&mut app, 7, 7);
-        app.world_mut()
-            .resource_mut::<FriendlyFactions>()
-            .0
-            .insert(PlayerFaction::OrangeStar);
-
-        let unit = spawn_unit(
-            &mut app,
-            Pos::new(3, 3),
-            awbrn_types::Unit::Tank,
-            PlayerFaction::OrangeStar,
-            true,
-            Some(2),
-        );
-
-        click_tile(&mut app, Pos::new(3, 3));
-        assert!(
-            app.world()
-                .resource::<MoveRange>()
-                .tiles
-                .contains_key(&Pos::new(5, 3))
-        );
-
-        app.world_mut().entity_mut(unit).insert(Fuel(1));
-        click_tile(&mut app, Pos::new(5, 3));
-
-        assert!(app.world().resource::<PendingMoveDestination>().0.is_some());
-        assert!(app.world().resource::<SelectedUnit>().0.is_some());
     }
 
     #[test]

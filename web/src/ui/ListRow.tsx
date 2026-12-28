@@ -82,7 +82,7 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  // The postage line may carry clocks and figures, which are never cut.
+  // The facts line may carry clocks and figures, which are never cut.
   meta: {
     color: colorVars["--color-text-secondary"],
     fontSize: awbrnVars.text13_5,

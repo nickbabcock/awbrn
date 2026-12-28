@@ -2,8 +2,9 @@ import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, isNull } from "drizzle-orm";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import { maps, mapSources, rankedMaps, seasons } from "#/db/global.ts";
+import { mapRevisions, maps, mapSources, rankedMaps, seasons } from "#/db/global.ts";
 import { storeAwbwMap } from "./maps.server.ts";
+import type { MapRank } from "./schemas.ts";
 
 /**
  * The AWBW maps a development database starts with.
@@ -69,7 +70,38 @@ async function runSeed(): Promise<void> {
     console.log(`[dev-seed] map ${sourceMapId} is in the catalog as ${mapId}`);
   }
 
+  await rankDevMaps();
   await seedDevRankedMap();
+}
+
+/** Grades for some of the seed maps, by their AWBW id; the rest stay unranked. */
+const DEV_MAP_RANKS: Record<number, MapRank> = {
+  96502: "S",
+  61748: "A",
+  146471: "A",
+  73021: "B",
+  108806: "B",
+  162795: "C",
+};
+
+/**
+ * Grade the seed maps, which is what home offers a match against the CPU on.
+ * A grade given in the application is not overwritten on the next start.
+ */
+async function rankDevMaps(): Promise<void> {
+  const db = drizzle(env.DB, { schema: { mapRevisions, mapSources } });
+  for (const [sourceMapId, rank] of Object.entries(DEV_MAP_RANKS)) {
+    const source = await db
+      .select({ mapId: mapSources.mapId })
+      .from(mapSources)
+      .where(and(eq(mapSources.source, "awbw"), eq(mapSources.sourceMapId, Number(sourceMapId))))
+      .get();
+    if (!source) continue;
+    await db
+      .update(mapRevisions)
+      .set({ rank })
+      .where(and(eq(mapRevisions.mapId, source.mapId), isNull(mapRevisions.rank)));
+  }
 }
 
 /** Put Amber Valley in the development standard async pool. */

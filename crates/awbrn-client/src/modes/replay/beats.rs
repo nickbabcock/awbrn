@@ -21,16 +21,17 @@
 
 use std::time::Duration;
 
+use awbrn_bevy::replay::ReplayPlayerRegistry;
 use awbrn_bevy::world::{
-    Ammo, BoardIndex, CaptureProgress, Fuel, GameMap, GraphicalHp, StrongIdMap, Unit,
+    Ammo, BoardIndex, CaptureProgress, Fuel, GameMap, GraphicalHp, StrongIdMap, TerrainTile, Unit,
 };
 use awbrn_bevy::world::{UnitId, ViewerVisibility};
 use awbrn_map::Pos;
-use awbrn_types::{UnitDomain, UnitExt};
+use awbrn_types::{GraphicalTerrain, PlayerFaction, Property, UnitDomain, UnitExt};
 use awvm::event::{EventKind, ObservedReason, PublicEventKind};
 use awvm::semantic::{
-    KnownReason, Location, ObservedEvent, ObservedTransition, ObservedUnit, ObservedUnitRef,
-    PowerState, Reason, TileVisibility,
+    KnownReason, Location, ObservedEvent, ObservedTile, ObservedTileOwner, ObservedTransition,
+    ObservedUnit, ObservedUnitRef, PowerState, Reason, TileVisibility,
 };
 use bevy::prelude::*;
 
@@ -40,6 +41,7 @@ use crate::core::view::Viewport;
 use crate::features::ReducedMotion;
 use crate::features::camera::shows_a_place_whole;
 use crate::features::event_bus::{BoardMoment, BoardMomentKind, EventSink, js_player_id};
+use crate::features::player_display::{PlayerDisplayFactionOverrides, display_faction_for_player};
 use crate::modes::replay::presentation::{
     DeferredTransitions, ReplayAdvanceLock, ReplayTransitionFailed, apply_deferred_transitions,
     selected_transition,
@@ -50,13 +52,13 @@ use crate::visuals::effects::{
     self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth, Nudge,
 };
 
-/// How far apart the rings of a power set out, unit by unit, as the source
-/// tool plays them.
-pub const POWER_RING_STAGGER: Duration = Duration::from_millis(75);
-
 /// The latest a power's last ring sets out, however many units the army has,
-/// so the whole moment is over within 600 ms.
-pub const POWER_RING_SPREAD: Duration = Duration::from_millis(300);
+/// so the army answers as one and the moment is over in some 700 ms.
+pub const POWER_RING_SPREAD: Duration = Duration::from_millis(60);
+/// When a power's first ring sets out: as the commander's ground, which the
+/// page takes over the board (`MatchMoment.tsx`), begins to fall back.
+/// 0.55 of [`MOMENT`], as `advanceAndHold` in `moving_front.ts` has it.
+pub const POWER_LEAD: Duration = Duration::from_millis(330);
 
 /// How long one power ring plays quickened `pace` times: each frame it
 /// still shows, whole, at the ring's own frame time.
@@ -92,6 +94,15 @@ pub const BLAST_STAGGER: Duration = Duration::from_millis(120);
 pub const COUNT_BEFORE: Duration = Duration::from_millis(200);
 /// How long it shows the points left after.
 pub const COUNT_AFTER: Duration = Duration::from_millis(300);
+/// How far, in tiles, the ground a captured property takes reaches.
+const TAKE_REACH: u8 = 3;
+/// How long after one ring of that ground the next, a tile farther out, is
+/// taken. The whole of it is let go of together, with the count.
+pub const TAKE_STEP: Duration = Duration::from_millis(45);
+/// How long the front a captured HQ sends out takes to cross the board, and
+/// how long it covers each tile.
+pub const HQ_CROSSING: Duration = Duration::from_millis(420);
+pub const HQ_COVER: Duration = Duration::from_millis(140);
 /// How long a still mark stays when the viewer asked for less motion: on
 /// an archive, at 2×, and as much longer or shorter as the speed it plays
 /// at is slower or faster.
@@ -449,7 +460,17 @@ pub(crate) struct CaptureTick {
     pub(crate) tile: Pos,
     pub(crate) before: u8,
     pub(crate) after: u8,
-    pub(crate) flipped: bool,
+    /// The ground its captor takes with it.
+    pub(crate) taken: Option<Taken>,
+}
+
+/// The ground a property that changes hands takes in its new army's color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// The tiles around the property.
+    Around(PlayerFaction),
+    /// The whole board, whose farthest tile is `reach` from the captured HQ.
+    Board { by: PlayerFaction, reach: u8 },
 }
 
 /// What an action did to a unit that did not fight in it: a repair, a supply,
@@ -568,6 +589,13 @@ pub(crate) enum Cue {
     Supplied {
         at: Pos,
     },
+    /// The tiles `ring` out from `center` are `by`'s ground.
+    Take {
+        center: Pos,
+        ring: u8,
+        by: PlayerFaction,
+        lasts: Duration,
+    },
     /// The tiles `ring` out from the center of the `strike`th area strike
     /// catch fire, and the center goes up with them when the strike `bursts`
     /// there.
@@ -611,7 +639,7 @@ impl BeatScript {
     /// The beat played `pace` times as fast: every cue sooner, every travel
     /// and count shorter, and its flipbooks leaving frames out. A power's
     /// rings set out closer together and each leaves frames out as well,
-    /// so the power is over with its pill rather than after it. Still marks
+    /// so the power is over with the page's moment rather than after it. Still marks
     /// hold nothing, and stand as long as the step does at each speed, so
     /// they are left as they are.
     pub(crate) fn quickened(mut self, pace: u32) -> Self {
@@ -637,7 +665,7 @@ impl BeatScript {
                     effects::quickened_length(effects::explosion_length(*domain), pace)
                 }
                 Cue::PowerRing { .. } => quickened_ring_length(pace),
-                Cue::Nudge { lasts, .. } => {
+                Cue::Nudge { lasts, .. } | Cue::Take { lasts, .. } => {
                     *lasts /= pace;
                     *lasts
                 }
@@ -748,6 +776,34 @@ impl ScriptBuilder {
             effects::explosion_length(domain),
         );
         self.commit_no_earlier_than(at + EFFECT_FRAME * EXPLOSION_PEAK_FRAME);
+    }
+
+    /// The ground a property on `center` takes from `at` on: ring by ring
+    /// around it, or, from an HQ, a front that crosses the whole board.
+    fn take(&mut self, center: Pos, taken: Taken, at: Duration) {
+        let (by, reach) = match taken {
+            Taken::Around(by) => (by, TAKE_REACH),
+            Taken::Board { by, reach } => (by, reach),
+        };
+        for ring in 0..=reach {
+            let (after, lasts) = match taken {
+                Taken::Around(_) => {
+                    let after = TAKE_STEP * u32::from(ring);
+                    (after, COUNT_AFTER.saturating_sub(after))
+                }
+                Taken::Board { .. } => (
+                    HQ_CROSSING * u32::from(ring) / u32::from(reach.max(1)),
+                    HQ_COVER,
+                ),
+            };
+            let cue = Cue::Take {
+                center,
+                ring,
+                by,
+                lasts,
+            };
+            self.cue(at + after, cue, lasts);
+        }
     }
 
     fn finish(mut self) -> Option<BeatScript> {
@@ -918,7 +974,17 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
     for &(tile, domain) in &facts.explosions {
         script.explode(tile, domain, Duration::ZERO);
     }
-    for capture in &facts.captures {
+    // The properties an army loses as it falls go with its HQ, without a
+    // count of their own.
+    let hq = facts
+        .captures
+        .iter()
+        .find(|capture| matches!(capture.taken, Some(Taken::Board { .. })));
+    for capture in facts
+        .captures
+        .iter()
+        .filter(|capture| hq.is_none_or(|hq| hq == *capture))
+    {
         script.cue(
             Duration::ZERO,
             Cue::Count {
@@ -937,12 +1003,8 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             },
             COUNT_AFTER,
         );
-        if capture.flipped {
-            script.cue(
-                COUNT_BEFORE,
-                Cue::Spark { at: capture.tile },
-                effects::spark_length(),
-            );
+        if let Some(taken) = capture.taken {
+            script.take(capture.tile, taken, COUNT_BEFORE);
         }
         script.commit_no_earlier_than(COUNT_BEFORE);
     }
@@ -956,12 +1018,9 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
     // A power is in force at once; its rings follow one another across the
     // army, closer together the more units there are.
     let gaps = u32::try_from(facts.power.len().saturating_sub(1)).unwrap_or(u32::MAX);
-    let stagger = match gaps {
-        0 => Duration::ZERO,
-        gaps => POWER_RING_STAGGER.min(POWER_RING_SPREAD / gaps),
-    };
+    let stagger = POWER_RING_SPREAD / gaps.max(1);
     for (index, &tile) in facts.power.iter().enumerate() {
-        let at = stagger * u32::try_from(index).unwrap_or(u32::MAX);
+        let at = POWER_LEAD + stagger * u32::try_from(index).unwrap_or(u32::MAX);
         script.cue(
             at,
             Cue::PowerRing { at: tile },
@@ -976,11 +1035,12 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
 /// its center out, and what became of the units that did not fight: struck as
 /// the fire last reaches them, and all else at once.
 fn plan_blasts(facts: &BeatFacts, script: &mut ScriptBuilder) {
-    // A power's strikes land once its last ring has set out.
-    let first = if facts.power.is_empty() {
-        Duration::ZERO
+    // A power's strikes land once its last ring has set out, and what it
+    // mends is told with the first.
+    let (rings, first) = if facts.power.is_empty() {
+        (Duration::ZERO, Duration::ZERO)
     } else {
-        POWER_RING_SPREAD
+        (POWER_LEAD, POWER_LEAD + POWER_RING_SPREAD)
     };
     let lands = |index: usize| first + BLAST_STAGGER * index as u32;
     for (index, blast) in facts.blasts.iter().enumerate() {
@@ -1011,7 +1071,7 @@ fn plan_blasts(facts: &BeatFacts, script: &mut ScriptBuilder) {
                 (ring <= u64::from(blast.radius)).then(|| lands(index) + BLAST_STEP * ring as u32)
             })
             .max()
-            .unwrap_or_default();
+            .unwrap_or(rings);
         if let Some((by, hp)) = change.hp {
             script.hp_change(change.tile, by, reached);
             // The board commits as the last strike lands: until then the
@@ -1093,6 +1153,19 @@ fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
             value: capture.after,
             lasts: MARK_LENGTH,
         });
+        let (by, reach) = match capture.taken {
+            Some(Taken::Around(by)) => (by, 1),
+            Some(Taken::Board { by, .. }) => (by, TAKE_REACH),
+            None => continue,
+        };
+        for ring in 0..=reach {
+            mark(Cue::Take {
+                center: capture.tile,
+                ring,
+                by,
+                lasts: MARK_LENGTH,
+            });
+        }
     }
     for &tile in &facts.arrivals {
         mark(Cue::Mark { at: tile });
@@ -1248,15 +1321,10 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         apply_deferred_transitions(&transitions, world);
         // Still marks stand as long as the step does at the archive's speed.
         let mark = mark_length(world);
-        for TimedCue { cue, .. } in script.cues {
-            let cue = match cue {
-                Cue::Count { at, value, .. } => Cue::Count {
-                    at,
-                    value,
-                    lasts: mark,
-                },
-                cue => cue,
-            };
+        for TimedCue { mut cue, .. } in script.cues {
+            if let Cue::Count { lasts, .. } | Cue::Take { lasts, .. } = &mut cue {
+                *lasts = mark;
+            }
             spawn_cue(world, None, cue, Duration::ZERO, now, 1);
         }
         // At 4× an archive goes on under them.
@@ -1292,11 +1360,17 @@ fn moment_shown(transitions: &[ObservedTransition], world: &mut World) -> Option
 /// Give a moment told now its time: a beat that waited for the camera tells
 /// its moment as it begins, and the moment is read from then.
 fn note_moment_shown(world: &mut World) {
+    let lasts = moment_length(world);
+    note_step_shown(world, lasts);
+}
+
+/// How long the page shows a moment to this viewer.
+fn moment_length(world: &World) -> Duration {
     let still = world
         .get_resource::<ReducedMotion>()
         .is_some_and(|reduced| reduced.0);
     let (lasts, lasts_still) = moment_lengths(world);
-    note_step_shown(world, if still { lasts_still } else { lasts });
+    if still { lasts_still } else { lasts }
 }
 
 /// Tell the page of a turn beginning or a power going up.
@@ -1331,10 +1405,9 @@ pub(crate) fn touches_seen_tile(transitions: &[ObservedTransition], world: &Worl
 }
 
 /// How long the page shows a turn or a power that it is told of, and with
-/// less motion, when the pill alone is the moment (`BoardMoment.tsx`), on a
+/// less motion, when still words are the moment (`MatchMoment.tsx`), on a
 /// board that is not an archive's. A playing archive holds a moment as long
-/// as [`MOMENT`] at 2× and 1×, the pill's own length, and half as long at
-/// 4×. With less motion the pill alone is the moment, so it stands
+/// as [`MOMENT`] at 2× and 1×, and half as long at 4×. Still words stand
 /// [`MOMENT`] at 2× and as much longer or shorter as the archive plays
 /// slower or faster.
 pub const MOMENT: Duration = Duration::from_millis(600);
@@ -1512,6 +1585,24 @@ fn spawn_cue(
             Cue::Count { at, value, lasts } => effects::count(at, value, lasts, game_map),
             Cue::Mark { at } => vec![effects::reticle_mark(at, mark, game_map)],
             Cue::PowerRing { at } => vec![effects::power_ring(at, game_map)],
+            Cue::Take {
+                center,
+                ring,
+                by,
+                lasts,
+            } => {
+                let tiles: Vec<_> = ring_tiles(center, ring, game_map)
+                    .map(|tile| effects::ground(tile, by, now - late, lasts, !still, game_map))
+                    .collect();
+                for tile in tiles {
+                    let mut ground = world.spawn(tile);
+                    match beat {
+                        Some(beat) => ground.insert(EffectOf(beat)),
+                        None => ground.insert(OutcomeMark),
+                    };
+                }
+                return;
+            }
             Cue::Hold { unit, hp } => {
                 if let Ok(mut unit) = world.get_entity_mut(unit) {
                     unit.insert(HeldHealth(hp));
@@ -1696,6 +1787,7 @@ pub(crate) fn drop_presentation(world: &mut World) {
         .query_filtered::<Entity, Or<(
             With<ActionBeat>,
             With<BoardEffect>,
+            With<effects::Ground>,
             With<OutcomeMark>,
             // A route, fading or not, lies on this board's tiles only.
             With<super::navigation::CourseArrowPiece>,
@@ -1930,7 +2022,8 @@ impl<'a> ActionView<'a> {
             kind,
             day: u32::try_from(post.turn.day).unwrap_or(u32::MAX),
             player_id: js_player_id(player),
-            still_ms: u32::try_from(moment_lengths(self.world).1.as_millis()).unwrap_or(u32::MAX),
+            new_day: self.announces(PublicEventKind::DayAdvanced),
+            lasts_ms: u32::try_from(moment_length(self.world).as_millis()).unwrap_or(u32::MAX),
         })
     }
 
@@ -2361,6 +2454,43 @@ impl<'a> ActionView<'a> {
         })
     }
 
+    /// The ground a property on `position` takes as it goes to an army, in the
+    /// color the viewer has that army in.
+    fn taken(&self, position: Pos, tile: &ObservedTile) -> Option<Taken> {
+        let ObservedTileOwner::Owned(captor) = &tile.owner else {
+            return None;
+        };
+        let by = display_faction_for_player(
+            self.world.get_resource::<PlayerDisplayFactionOverrides>(),
+            captor,
+            self.world
+                .get_resource::<ReplayPlayerRegistry>()?
+                .faction_for_player(captor)?,
+        );
+        let map = self.world.get_resource::<GameMap>()?;
+        let drawn = self
+            .world
+            .get_resource::<BoardIndex>()
+            .and_then(|index| index.terrain_entity(position).ok())
+            .and_then(|terrain| self.world.get::<TerrainTile>(terrain))
+            .map(|terrain| terrain.terrain);
+        Some(match drawn {
+            Some(GraphicalTerrain::Property(Property::HQ(_))) => {
+                let far = |at: u8, length: u8| at.max(length.saturating_sub(1).saturating_sub(at));
+                Taken::Board {
+                    by,
+                    reach: far(position.x, map.width())
+                        .saturating_add(far(position.y, map.height())),
+                }
+            }
+            // One that only changes hands, as its army falls, takes none.
+            _ => {
+                self.unit_at(position)?;
+                Taken::Around(by)
+            }
+        })
+    }
+
     fn captures(&self) -> Vec<CaptureTick> {
         let mut captures: Vec<CaptureTick> = Vec::new();
         for event in &self.events {
@@ -2382,9 +2512,14 @@ impl<'a> ActionView<'a> {
             // middle of a capture, which has taken nothing yet.
             let flipped = *reason == ObservedReason::Kind(EventKind::TileOwnerChanged)
                 && after == CaptureProgress::REQUIRED;
+            let taken = flipped.then(|| self.taken(*position, tile)).flatten();
+            let after = if flipped { 0 } else { after };
             if let Some(capture) = captures.iter_mut().find(|c| c.tile == *position) {
-                capture.flipped |= flipped;
-                capture.after = after;
+                // Taken, it stays taken whatever its points start over at.
+                if capture.after > 0 {
+                    capture.after = after;
+                }
+                capture.taken = capture.taken.or(taken);
                 continue;
             }
             // A capture starts over for a unit that walked onto the
@@ -2403,17 +2538,13 @@ impl<'a> ActionView<'a> {
                 tile: *position,
                 before,
                 after,
-                flipped,
+                taken,
             });
         }
         captures
             .into_iter()
             .filter(|capture| self.seen(capture.tile))
-            .filter(|capture| capture.flipped || capture.after < capture.before)
-            .map(|capture| CaptureTick {
-                after: if capture.flipped { 0 } else { capture.after },
-                ..capture
-            })
+            .filter(|capture| capture.after < capture.before)
             .collect()
     }
 
@@ -2576,6 +2707,17 @@ mod tests {
         SKIM_SETTLE, follow_after_skimming, follow_target, skim_settled,
     };
 
+    /// The page holds a power's ground, and tells a handed turn, by its own numbers.
+    #[test]
+    fn a_moment_lasts_as_long_as_the_page_says() {
+        let front = include_str!("../../../../../web/src/matches/components/moving_front.ts");
+        let falls_back = POWER_LEAD.as_secs_f64() / MOMENT.as_secs_f64();
+        assert!(front.contains(&format!("{{ at: {falls_back:.2}, front }}")));
+        let page = include_str!("../../../../../web/src/matches/screens/MatchActivePage.tsx");
+        let lasts = [MOMENT_STILL, MOMENT].map(|length| length.as_millis());
+        assert!(page.contains(&format!("isStill ? {} : {}", lasts[0], lasts[1])));
+    }
+
     /// A moment told once a walk is over is read for its full length from
     /// then, though the step that set the walk out was noted before it.
     #[test]
@@ -2615,7 +2757,8 @@ mod tests {
             kind: BoardMomentKind::Power,
             day: 1,
             player_id: 1,
-            still_ms: 1200,
+            new_day: false,
+            lasts_ms: 600,
         };
         apply_steps(&mut world, beat, vec![BeatStep::Moment(moment)], wait);
 
@@ -2897,10 +3040,27 @@ mod tests {
             .filter(|(_, cue)| matches!(cue, Cue::Blast { ring: 0, .. }))
             .map(|(at, _)| at)
             .collect();
-        assert_eq!(caught, [300, 420]);
-        assert_eq!(flourishes(&script)[0].0, 460);
-        assert_eq!(script.commit_at, ms(500));
-        assert!(script.ends_at <= ms(600), "over with the power's pill");
+        assert_eq!(caught, [390, 510]);
+        assert_eq!(flourishes(&script)[0].0, 550);
+        assert_eq!(script.commit_at, ms(590));
+        assert!(script.ends_at <= ms(690));
+    }
+
+    /// What a power mends is told as the page's ground falls back from the
+    /// army, not under it.
+    #[test]
+    fn what_a_power_mends_is_told_with_its_first_ring() {
+        let facts = BeatFacts {
+            power: vec![Pos::new(0, 0)],
+            changes: vec![change(Pos::new(0, 0), 1, 2, 80)],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        let told = script
+            .cues
+            .iter()
+            .find(|cue| matches!(cue.cue, Cue::HpChange { change: 2, .. }));
+        assert_eq!(told.unwrap().at, POWER_LEAD);
     }
 
     /// A repair, a supply or a join changes the board at once and is only
@@ -3577,12 +3737,62 @@ mod tests {
                     tile: Pos::new(2, 0),
                     before: CaptureProgress::REQUIRED,
                     after: 0,
-                    flipped: true,
+                    taken: None,
                 }]
             );
             assert_eq!(facts.arrivals, [Pos::new(0, 0)]);
             assert_eq!(facts.power, [Pos::new(0, 0)]);
         }
+    }
+
+    /// What a captured property takes, read off the board and the roster: an HQ
+    /// all of the board, a city under the capturing unit the tiles around it,
+    /// and a city that only changes hands with its army nothing, each in the
+    /// color the viewer has the captor in.
+    #[test]
+    fn a_capture_takes_ground_by_what_was_captured() {
+        let captor = awvm::semantic::PlayerId::from("2");
+        let capture = |terrain, unit_on: u8| {
+            let tile = Pos::new(1, 0);
+            let piece = Piece {
+                id: 3,
+                kind: awbrn_types::Unit::Infantry,
+                seat: "2",
+                hp: 100,
+                tile: Pos::new(unit_on, 0),
+            };
+            let mut world = board_before(&[piece], &[tile], &[3]);
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(6, 1),
+                GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.spawn((awbrn_bevy::MapPosition::from(tile), TerrainTile { terrain }));
+            let mut registry = ReplayPlayerRegistry::default();
+            registry.add_player(captor.clone(), PlayerFaction::BlueMoon, 0);
+            world.insert_resource(registry);
+            let mut colors = PlayerDisplayFactionOverrides::default();
+            colors.set(captor.clone(), Some(PlayerFaction::GreenEarth));
+            world.insert_resource(colors);
+
+            let mut shown = shown_after(&[piece], &[tile], Vec::new());
+            let mut after = shown.post.board.get(tile).unwrap().clone();
+            after.owner = ObservedTileOwner::Owned(captor.clone());
+            shown.events.push(ObservedEvent::TileChanged {
+                position: tile,
+                tile: after,
+                reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
+            });
+            gather_facts(&[shown], None, &world).captures[0].taken
+        };
+        let by = PlayerFaction::GreenEarth;
+        let red = PlayerFaction::OrangeStar;
+        let hq = GraphicalTerrain::Property(Property::HQ(red));
+        let city = GraphicalTerrain::Property(Property::City(red.into()));
+        assert_eq!(capture(hq, 1), Some(Taken::Board { by, reach: 4 }));
+        assert_eq!(capture(city, 1), Some(Taken::Around(by)));
+        assert_eq!(capture(city, 0), None);
     }
 
     /// An army that is out leaves a property neutral in the middle of another
@@ -3971,46 +4181,136 @@ mod tests {
         assert_eq!(facts.strike, None);
     }
 
+    fn captured(taken: Taken) -> CaptureTick {
+        CaptureTick {
+            tile: DEFENDER,
+            before: 10,
+            after: 0,
+            taken: Some(taken),
+        }
+    }
+
+    /// When each ring of the ground a script takes is taken, and until when.
+    fn ground(script: &BeatScript) -> Vec<(u8, Duration, Duration)> {
+        script
+            .cues
+            .iter()
+            .filter_map(|TimedCue { at, cue }| match cue {
+                Cue::Take { ring, lasts, .. } => Some((*ring, *at, *at + *lasts)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_capture_counts_down_and_a_completed_one_flashes_as_it_changes_hands() {
+    fn a_completed_capture_takes_the_ground_around_it_as_it_changes_hands() {
         let facts = BeatFacts {
-            captures: vec![CaptureTick {
-                tile: DEFENDER,
-                before: 10,
-                after: 0,
-                flipped: true,
-            }],
+            captures: vec![captured(Taken::Around(PlayerFaction::BlueMoon))],
             ..BeatFacts::default()
         };
         let script = plan_beat(&facts, false).unwrap();
+        let counts: Vec<_> = timeline(&script)
+            .into_iter()
+            .filter_map(|(at, cue)| match cue {
+                Cue::Count { value, .. } => Some((at, value)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [(0, 10), (200, 0)]);
+        assert_eq!(script.commit_at, ms(200), "the owner changes with it");
         assert_eq!(
-            timeline(&script),
+            ground(&script),
             [
-                (
-                    0,
-                    Cue::Count {
-                        at: DEFENDER,
-                        value: 10,
-                        lasts: COUNT_BEFORE
-                    }
-                ),
-                (
-                    200,
-                    Cue::Count {
-                        at: DEFENDER,
-                        value: 0,
-                        lasts: COUNT_AFTER
-                    }
-                ),
-                (200, Cue::Spark { at: DEFENDER }),
-            ]
+                (0, ms(200), ms(500)),
+                (1, ms(245), ms(500)),
+                (2, ms(290), ms(500)),
+                (3, ms(335), ms(500)),
+            ],
+            "ring by ring, and let go of together"
         );
-        assert_eq!(
-            script.commit_at,
-            ms(200),
-            "the owner changes with the flash"
-        );
-        assert_eq!(script.ends_at, ms(500));
+        assert_eq!(script.ends_at, ms(500), "no longer than the count");
+    }
+
+    /// Each tile of a ring flashes white, takes the army's color, and is let
+    /// go of when due, or with the board.
+    #[test]
+    fn taken_ground_is_drawn_on_its_ring_until_it_is_due_or_the_board_is_left() {
+        let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(5, 5),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        app.insert_resource(game_map)
+            .init_resource::<Time>()
+            .add_systems(Update, effects::animate_ground);
+        let beat = app.world_mut().spawn_empty().id();
+        let take = |app: &mut App| {
+            let by = PlayerFaction::BlueMoon;
+            let (center, ring, lasts) = (Pos::new(2, 2), 1, ms(300));
+            let cue = Cue::Take {
+                center,
+                ring,
+                by,
+                lasts,
+            };
+            let now = app.world().resource::<Time>().elapsed();
+            spawn_cue(app.world_mut(), Some(beat), cue, Duration::ZERO, now, 1);
+        };
+        let drawn = |app: &mut App| -> Vec<Color> {
+            let mut ground = app
+                .world_mut()
+                .query_filtered::<&Sprite, With<effects::Ground>>();
+            (ground.iter(app.world()))
+                .map(|sprite| sprite.color.with_alpha(1.0))
+                .collect()
+        };
+
+        take(&mut app);
+        let accent = Color::srgb_u8(0x70, 0x8c, 0xfe);
+        for color in [vec![Color::WHITE; 4], vec![accent; 4], vec![]] {
+            app.update();
+            assert_eq!(drawn(&mut app), color);
+            app.world_mut().resource_mut::<Time>().advance_by(ms(150));
+        }
+
+        take(&mut app);
+        drop_presentation(app.world_mut());
+        assert_eq!(drawn(&mut app), []);
+    }
+
+    /// The front of a captured HQ reaches the far corner of the board in the
+    /// same time on every map. The rest its army loses is not told beside it.
+    #[test]
+    fn a_captured_hq_sends_one_front_across_the_board() {
+        let lost = CaptureTick {
+            tile: ATTACKER,
+            before: CaptureProgress::REQUIRED,
+            taken: None,
+            ..captured(Taken::Around(PlayerFaction::BlueMoon))
+        };
+        for reach in [8, 60] {
+            let by = PlayerFaction::BlueMoon;
+            let facts = BeatFacts {
+                captures: vec![lost, captured(Taken::Board { by, reach })],
+                ..BeatFacts::default()
+            };
+            let script = plan_beat(&facts, false).unwrap();
+            let ground = ground(&script);
+            assert_eq!(ground.len(), usize::from(reach) + 1);
+            assert_eq!(ground.last().unwrap().1, COUNT_BEFORE + HQ_CROSSING);
+            assert_eq!(script.ends_at, COUNT_BEFORE + HQ_CROSSING + HQ_COVER);
+            assert!(
+                !cues(&script)
+                    .iter()
+                    .any(|cue| matches!(cue, Cue::Count { at, .. } if *at == ATTACKER))
+            );
+
+            // Still, it marks the HQ and crosses nothing.
+            let still = plan_beat(&facts, true).unwrap();
+            assert!(!still.holds_board());
+            assert!(self::ground(&still).len() < 5);
+        }
     }
 
     #[test]
@@ -4044,14 +4344,14 @@ mod tests {
         assert_eq!(script.clone().quickened(1), script);
     }
 
-    /// At 4x a power is over within about 300 ms, as its pill is, however
-    /// many units ring: the rings set out twice as close together and each
+    /// At 4x a power is over soon after the page's 300 ms, however many units
+    /// ring: the rings set out twice as close together and each
     /// plays every other frame of its flipbook, 5 of its 9 frames of 33 ms.
     #[test]
-    fn at_four_times_a_power_rings_with_its_pill() {
+    fn at_four_times_a_power_rings_with_the_page() {
         // The units that ring, when the last ring sets out, and when the
         // last ring is over.
-        for (count, last, ends) in [(1, 0, 165), (3, 75, 240), (13, 150, 315)] {
+        for (count, last, ends) in [(1, 165, 330), (3, 195, 360), (13, 195, 360)] {
             let power = BeatFacts {
                 power: (0..count).map(|x| Pos::new(x, 0)).collect(),
                 ..BeatFacts::default()
@@ -4112,14 +4412,14 @@ mod tests {
     }
 
     #[test]
-    fn a_power_rings_its_army_unit_by_unit_and_is_over_within_six_hundred_ms() {
+    fn a_power_rings_its_army_unit_by_unit_and_is_over_with_the_page() {
         let few = BeatFacts {
             power: vec![Pos::new(1, 1), Pos::new(2, 1), Pos::new(1, 2)],
             ..BeatFacts::default()
         };
         let script = plan_beat(&few, false).unwrap();
         let starts: Vec<u64> = timeline(&script).iter().map(|(at, _)| *at).collect();
-        assert_eq!(starts, vec![0, 75, 150], "the source tool's 75 ms apart");
+        assert_eq!(starts, vec![330, 360, 390]);
         assert_eq!(script.commit_at, Duration::ZERO, "in force at once");
 
         let many = BeatFacts {
@@ -4128,8 +4428,8 @@ mod tests {
         };
         let script = plan_beat(&many, false).unwrap();
         let last = script.cues.last().unwrap().at;
-        assert!(last <= POWER_RING_SPREAD, "{last:?}");
-        assert!(script.ends_at <= ms(600), "{:?}", script.ends_at);
+        assert!(last <= POWER_LEAD + POWER_RING_SPREAD, "{last:?}");
+        assert!(script.ends_at <= ms(690), "{:?}", script.ends_at);
 
         assert_eq!(plan_beat(&many, true), None, "less motion rings nothing");
     }
@@ -4362,7 +4662,7 @@ mod tests {
 
     /// The lengths the board waits on follow the speed only while the
     /// archive plays itself; stepped by hand they are 2×'s. With motion a
-    /// moment holds no longer than its pill at 2× stands.
+    /// moment holds no longer than the page's words at 2× stands.
     #[test]
     fn an_archive_paces_its_marks_and_moments_only_while_it_plays() {
         use super::super::playback::{ReplayPlayback, ReplaySpeed};
@@ -4441,7 +4741,7 @@ mod tests {
                 tile: DEFENDER,
                 before: 10,
                 after: 6,
-                flipped: false,
+                taken: None,
             }],
             ..BeatFacts::default()
         };

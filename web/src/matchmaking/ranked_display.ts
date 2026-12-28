@@ -13,6 +13,7 @@
  *      redaction happens on the server; the copy here must agree with it.
  */
 
+import type { RankedPoolSnapshot } from "#/matchmaking/ranked_overview.server.ts";
 import type { RankedPool } from "#/matches/schemas.ts";
 
 /**
@@ -170,4 +171,13 @@ export function leadingOwedPairingId(
   pending: readonly { matchId: string; isReady: boolean }[],
 ): string | null {
   return pending.find((pairing) => !pairing.isReady)?.matchId ?? null;
+}
+
+/** The pool's games that the player's list of matches does not hold yet. */
+export function unlistedMatchIds(
+  { inPlay, pending }: Pick<RankedPoolSnapshot, "inPlay" | "pending">,
+  matches: readonly { matchId: string }[],
+): string[] {
+  const listed = new Set(matches.map((match) => match.matchId));
+  return [...inPlay, ...pending].map((game) => game.matchId).filter((id) => !listed.has(id));
 }

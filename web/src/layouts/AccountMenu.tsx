@@ -20,10 +20,8 @@ import { forgetViewerQueries } from "#/auth/forget_viewer.ts";
 import { viewerActor } from "#/auth/actor.ts";
 import { authClient } from "#/auth/client.ts";
 import type { ClientSession } from "#/auth/session.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
-import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
-import { playerKeys } from "#/players/players.keys.ts";
+import { pushKeys } from "#/players/players.keys.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -55,17 +53,11 @@ export function AccountMenu({ session }: { session: ClientSession }) {
       const result = await authClient.signOut();
       if (result.error) {
         // Still signed in, with this browser's turn alerts now off.
-        void queryClient.invalidateQueries({ queryKey: ["push", "subscription"] });
+        void queryClient.invalidateQueries({ queryKey: pushKeys.subscription() });
         setSignOutError(result.error.message ?? "Sign out failed");
         return;
       }
 
-      queryClient.removeQueries({ queryKey: matchKeys.mine() });
-      queryClient.removeQueries({ queryKey: matchKeys.awaiting() });
-      queryClient.removeQueries({ queryKey: rankedKeys.all });
-      queryClient.removeQueries({ queryKey: matchKeys.completed() });
-      queryClient.removeQueries({ queryKey: playerKeys.all });
-      queryClient.removeQueries({ queryKey: ["push", "subscription"] });
       forgetViewerQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: authKeys.all });
       setIsOpen(false);
@@ -262,7 +254,7 @@ const styles = stylex.create({
     color: colorVars["--color-text-primary"],
     fontWeight: 650,
     textDecoration: "none",
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: `calc(-1 * ${focusVars["--focus-outline-offset"]})`,
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: focusVars["--focus-outline-width"],

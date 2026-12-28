@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireSignIn } from "#/auth/sign_in_redirect.ts";
-import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { RankedHubPage } from "#/matchmaking/screens/RankedHubPage.tsx";
 import {
   rankedOverviewQueryOptions,
   rankedStandingsQueryOptions,
 } from "#/matchmaking/matchmaking.queries.ts";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
+import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
+import { prefetchMatchRows } from "#/play/prefetch_rows.ts";
 import { rankedPoolSchema, type RankedPool } from "#/matches/schemas.ts";
 import { pageHead } from "#/site_head.ts";
 
@@ -30,18 +32,21 @@ export const Route = createFileRoute("/ranked")({
   loader: async ({ context, deps }) => {
     // The standings are part of the first view, so they render with it rather
     // than arriving after it and pushing the panel down.
-    const [overview] = await Promise.all([
+    const [overview, mine] = await Promise.all([
       context.queryClient.ensureQueryData(rankedOverviewQueryOptions()),
+      context.queryClient.ensureQueryData(myMatchesQueryOptions()),
       context.queryClient.ensureQueryData(rankedStandingsQueryOptions(deps.pool)),
+      context.queryClient.ensureInfiniteQueryData(rankedMapsQueryOptions()).catch(() => undefined),
     ]);
-    // The pool's slots lead the panel, so their minimaps arrive with it.
+    // The pool's games lead the page, so their pictures arrive with it.
     const slots = overview.pools.find((entry) => entry.pool === deps.pool);
-    await Promise.all(
-      [...(slots?.pending ?? []), ...(slots?.inPlay ?? [])].map((slot) =>
-        context.queryClient
-          .ensureQueryData(mapCatalogEntryQueryOptions(slot.mapId, slot.mapRevision))
-          .catch(() => undefined),
-      ),
+    const ids = new Set(
+      [...(slots?.pending ?? []), ...(slots?.inPlay ?? [])].map((slot) => slot.matchId),
+    );
+    await prefetchMatchRows(
+      context.queryClient,
+      mine.matches.filter((match) => ids.has(match.matchId)),
+      overview,
     );
   },
   head: () => pageHead("Ranked"),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lobbyStatus } from "./lobby_status.ts";
+import { invitePath, lobbyStatus } from "./lobby_status.ts";
 import type { MatchParticipantSnapshot } from "./schemas.ts";
 
 const HOST = "u1";
@@ -64,5 +64,20 @@ describe("lobbyStatus", () => {
       "Waiting for Player u2",
     );
     expect(status(2, [seat(0, HOST, true), seat(1, HOST, false)])).toBe("Ready when you are");
+  });
+});
+
+describe("invitePath", () => {
+  const lobby = { matchId: "m1", maxPlayers: 2, participants: [seat(0, HOST, false)] };
+
+  it("links a public lobby plainly and a private one with its invite", () => {
+    expect(invitePath({ ...lobby, isPrivate: false, joinSlug: null })).toBe("/matches/m1");
+    expect(invitePath({ ...lobby, isPrivate: true, joinSlug: "s1" })).toBe("/matches/m1?join=s1");
+  });
+
+  it("gives no link that would not lead to a seat", () => {
+    expect(invitePath({ ...lobby, isPrivate: true, joinSlug: null })).toBeNull();
+    const participants = [seat(0, HOST, false), seat(1, "u2", false)];
+    expect(invitePath({ ...lobby, participants, isPrivate: false, joinSlug: null })).toBeNull();
   });
 });

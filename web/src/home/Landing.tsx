@@ -1,851 +1,508 @@
 /*
- * The visitor's home page. It shows only what a new account can reach today;
- * what needs an account says so.
+ * The visitor's home page, for somebody who has never heard of the game: a match to watch,
+ * then what the game has beyond it. It shows only what a new account can reach today.
  */
 
 import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  focusVars,
-  spacingVars,
-  textSizeVars,
-  typeScaleVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import { useInfiniteQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import { getRouteApi, Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { getFactionById } from "#/factions.ts";
-import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
+import { Link } from "@tanstack/react-router";
+import { useMemo, type ReactNode } from "react";
+import { getCoAbilities } from "#/co_abilities.ts";
+import { coRoster } from "#/co_roster.ts";
+import { CoArt } from "#/components/CoArt.tsx";
+import { duelMaps } from "#/home/home_maps.ts";
+import { WatchStage } from "#/home/watch/WatchStage.tsx";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
-import { mapCatalogQueryOptions } from "#/maps/maps.queries.ts";
-import { MAP_RANKS, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
-import type { MatchBrowseSummary } from "#/matches/schemas.ts";
-import { MatchThumb } from "#/play/MatchThumb.tsx";
-import { SeatStamp } from "#/play/Opponents.tsx";
-import { Postage, mapPostage } from "#/play/Postage.tsx";
-import { clockTerms, seatsFigure } from "#/play/terms.ts";
+import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
-import { IconNext, IconUpload } from "#/ui/icons.tsx";
+import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark } from "#/ui/Postmark.tsx";
-import { DepictedMatch } from "./DepictedMatch.tsx";
-import { DepictedReplay } from "./DepictedReplay.tsx";
-import { chooseLandingMaps } from "./depicted.ts";
 
-/** The landing, the first match and Newly ranked all read this one list. */
-export function rankedMapsQueryOptions() {
-  return mapCatalogQueryOptions(null, { ranks: [...MAP_RANKS] });
-}
+const MAP_COUNT = 6;
 
-const homeRoute = getRouteApi("/");
+/** `pageLayout.tabletMedia` without the phones held sideways, which are as wide. */
+const TABLET = "@media (721px <= width <= 1180px) and (height >= 500px)";
 
-/** Of the map rows beside the featured map, a phone shows the first two. */
-const PHONE_MAP_ROWS = 2;
+/**
+ * Five who play apart, each with the army they serve: what their units do every day, and what
+ * their super power does. `co_abilities.ts` has both in full.
+ */
+const COMMANDERS = [
+  {
+    coKey: "sami",
+    code: "os",
+    name: "Sami",
+    everyDay: "Infantry capture 50% faster.",
+    power: "Infantry capture in one turn.",
+  },
+  {
+    coKey: "colin",
+    code: "bm",
+    name: "Colin",
+    everyDay: "Units cost 20% less and hit 10% weaker.",
+    power: "The more money saved, the harder units hit.",
+  },
+  {
+    coKey: "eagle",
+    code: "ge",
+    name: "Eagle",
+    everyDay: "Aircraft hit 15% harder, ships 30% weaker.",
+    power: "Tanks, ships and aircraft act again.",
+  },
+  {
+    coKey: "kanbei",
+    code: "yc",
+    name: "Kanbei",
+    everyDay: "Units cost 20% more but hit and defend 30% better.",
+    power: "Units defend better and strike back 50% harder.",
+  },
+  {
+    coKey: "hawke",
+    code: "bh",
+    name: "Hawke",
+    everyDay: "Units hit 10% harder.",
+    power: "His army heals and every enemy unit is hurt.",
+  },
+] as const;
 
 export function Landing() {
   const { data } = useInfiniteQuery(rankedMapsQueryOptions());
-  const lobbies = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
-  const {
-    featured,
-    rows,
-    replay: replayMap,
-  } = useMemo(() => chooseLandingMaps(data?.pages.flatMap((page) => page.maps) ?? []), [data]);
-  const lobby = lobbies.data.pages[0]?.matches[0] ?? null;
+  const maps = useMemo(() => {
+    const catalog = data?.pages.flatMap((page) => page.maps) ?? [];
+    return [...new Set([...duelMaps(catalog), ...catalog])].slice(0, MAP_COUNT);
+  }, [data]);
+
+  const blue = styles.ground(factionColorVar("bm", "accent"), factionColorVar("bm", "on"));
 
   return (
-    <VStack>
-      <Hero map={featured} />
-      <VStack xstyle={[styles.paper, styles.gutters]}>
-        <Section
-          body="Live on a clock, or async over days. Turn alerts tell you when it is your move."
-          title="Someone to play at any hour."
+    <VStack gap={0}>
+      <section {...stylex.props(styles.hero)}>
+        <Stack xstyle={[styles.titleBox, blue]}>
+          <Heading level={1} xstyle={styles.title}>
+            Advance Wars
+          </Heading>
+        </Stack>
+        <VStack gap={0} xstyle={[styles.panel, blue]}>
+          <VStack gap={2} xstyle={styles.join}>
+            <SignUp />
+          </VStack>
+          <Stack aria-hidden="true" as="span" xstyle={styles.ally}>
+            <CoArt coKey="rachel" facing="right" x="0px" y={0} />
+          </Stack>
+        </VStack>
+        <WatchStage />
+        <Stack
+          aria-hidden="true"
+          xstyle={[
+            styles.enemy,
+            styles.ground(factionColorVar("gs", "accent"), factionColorVar("gs", "on")),
+          ]}
         >
-          <Opponents lobby={lobby} />
-        </Section>
-        {featured ? (
-          <Section
-            body="Curated from AWBW and ranked S to C. Signed in, add any other by its AWBW map ID."
-            title="The maps you know."
-          >
-            <MapsSheet featured={featured} rows={rows} />
-          </Section>
-        ) : null}
-      </VStack>
-      <Replays map={replayMap} />
-      <Close />
+          <CoArt coKey="andy" facing="left" x="50%" y={24} />
+        </Stack>
+      </section>
+
+      <section aria-labelledby="commanders" {...stylex.props(styles.section)}>
+        <Title id="commanders">Pick one of {coRoster.length} commanders</Title>
+        <ul {...stylex.props(styles.commanders)}>
+          {COMMANDERS.map(({ code, coKey, everyDay, name, power }) => (
+            <li
+              key={coKey}
+              {...stylex.props(
+                styles.commander,
+                styles.ground(factionColorVar(code, "accent"), factionColorVar(code, "on")),
+              )}
+            >
+              <Stack
+                aria-hidden="true"
+                as="span"
+                xstyle={[styles.portrait, styles.back(factionColorVar(code, "dark"))]}
+              >
+                <CoArt coKey={coKey} facing="left" x="50%" y={18} />
+              </Stack>
+              <VStack gap={0.5} xstyle={styles.commanderWords}>
+                <b {...stylex.props(styles.commanderName)}>{name}</b>
+                {everyDay}
+                <Stack xstyle={styles.power}>
+                  <b {...stylex.props(styles.powerName)}>
+                    {getCoAbilities(coKey)?.superPower.name}
+                  </b>
+                  {power}
+                </Stack>
+              </VStack>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {maps.length > 0 ? (
+        <section aria-labelledby="maps" {...stylex.props(styles.section)}>
+          <HStack align="end" justify="between" xstyle={styles.mapsHead}>
+            <Title id="maps">Maps</Title>
+            <Link to="/maps" {...stylex.props(styles.link)}>
+              All maps
+            </Link>
+          </HStack>
+          <Stack xstyle={styles.maps}>
+            {maps.map((map) => (
+              <MapPlate key={map.mapId} map={map} />
+            ))}
+          </Stack>
+        </section>
+      ) : null}
+
+      <section
+        aria-labelledby="opponents"
+        {...stylex.props(
+          styles.closing,
+          styles.ground(factionColorVar("os", "accent"), factionColorVar("os", "on")),
+        )}
+      >
+        <VStack xstyle={styles.closingWords}>
+          <Heading id="opponents" level={2} xstyle={styles.closingTitle}>
+            Play the CPU or people
+          </Heading>
+          <p {...stylex.props(styles.closingText)}>
+            The CPU is Easy, Medium or Hard. Against people, play live or a turn a day.
+          </p>
+          <SignUp />
+        </VStack>
+        <Stack aria-hidden="true" as="span" xstyle={styles.closingArt}>
+          <CoArt coKey="max" facing="left" x="0px" y={0} />
+        </Stack>
+      </section>
+
+      <p {...stylex.props(styles.awbw)}>
+        From AWBW?{" "}
+        <Link to="/replay" {...stylex.props(styles.link)}>
+          Open a replay
+        </Link>{" "}
+        or{" "}
+        <Link to="/planner" {...stylex.props(styles.link)}>
+          plan a turn
+        </Link>
+        .
+        <br />
+        AWBRN is not affiliated with Nintendo or Intelligent Systems.
+      </p>
     </VStack>
   );
 }
 
-function Hero({ map }: { map: MapCatalogEntry | null }) {
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} {...stylex.props(styles.hero)}>
-      <VStack xstyle={[styles.heroIn, styles.gutters]}>
-        <Text as="div" color="inherit" display="block" type="inherit" xstyle={styles.copy}>
-          <Heading id={headingId} level={1} xstyle={styles.display}>
-            Your move.
-            <br />
-            On your phone.
-          </Heading>
-          <p {...stylex.props(styles.lede)}>
-            Play Advance Wars in your browser, on a phone or at a desk. Sign up and play the CPU
-            right away.
-          </p>
-          <CreateAccountKey />
-        </Text>
-        {map ? (
-          <VStack xstyle={styles.heroScreen}>
-            <DepictedMatch map={map} />
-          </VStack>
-        ) : null}
-      </VStack>
-    </section>
-  );
-}
-
-function CreateAccountKey() {
+function SignUp() {
   return (
     <RouterButton
-      label="Create account"
+      label="Sign up to play"
       search={{ mode: "register" }}
       size="lg"
       to="/auth"
       variant="primary"
-      xstyle={[styles.phoneWide, styles.cta]}
+      xstyle={styles.go}
     />
   );
 }
 
-function Section({ body, children, title }: { body: string; children: ReactNode; title: string }) {
-  const headingId = useId();
+function Title({ children, id }: { children: ReactNode; id: string }) {
   return (
-    <section aria-labelledby={headingId} {...stylex.props(styles.section)}>
-      <Text as="div" color="inherit" display="block" type="inherit" xstyle={styles.sectionCopy}>
-        <Heading id={headingId} level={2} xstyle={styles.h2}>
-          {title}
-        </Heading>
-        <p {...stylex.props(styles.body)}>{body}</p>
-      </Text>
+    <Heading id={id} level={2} xstyle={styles.sectionTitle}>
       {children}
-    </section>
+    </Heading>
   );
 }
 
-function Opponents({ lobby }: { lobby: MatchBrowseSummary | null }) {
+function MapPlate({ map }: { map: MapCatalogEntry }) {
+  const picture = mapScreenshotSize("full", map.width, map.height);
   return (
-    <ul {...stylex.props(styles.sheet, styles.list)}>
-      <WayRow
-        line="Ready the moment you sign up."
-        link={
-          <Link
-            search={{ mode: "register" }}
-            to="/auth"
-            {...stylex.props(stylex.defaultMarker(), styles.wayLink)}
-          >
-            The CPU
-          </Link>
-        }
-        real={
-          <SegmentedControl
-            label="CPU"
-            layout="fill"
-            onChange={() => {}}
-            value="medium"
-            xstyle={styles.tier}
-          >
-            <SegmentedControlItem label="Easy" value="easy" />
-            <SegmentedControlItem label="Medium" value="medium" />
-            <SegmentedControlItem label="Hard" value="hard" />
-          </SegmentedControl>
-        }
-      />
-      <WayRow
-        line="Browse now; join with an account."
-        link={
-          <Link to="/matches" {...stylex.props(stylex.defaultMarker(), styles.wayLink)}>
-            Open lobbies
-          </Link>
-        }
-        real={lobby ? <LobbyPicture lobby={lobby} /> : null}
-      />
-    </ul>
+    <Link params={{ mapId: map.mapId }} to="/maps/$mapId" {...stylex.props(styles.map)}>
+      <Stack as="span" xstyle={styles.mapWell}>
+        <img
+          alt=""
+          decoding="async"
+          height={picture.height}
+          loading="lazy"
+          src={map.screenshot.full}
+          width={picture.width}
+          {...stylex.props(styles.mapPicture)}
+        />
+      </Stack>
+      <span {...stylex.props(styles.mapName)}>{map.name}</span>
+    </Link>
   );
 }
-
-/**
- * The whole row is the link (its name stretches over the row); the control
- * beside it is a picture of where the link lands.
- */
-function WayRow({ line, link, real }: { line: string; link: ReactNode; real: ReactNode }) {
-  return (
-    <li {...stylex.props(styles.way)}>
-      <VStack as="span" xstyle={styles.wayText}>
-        <b {...stylex.props(styles.wayName)}>{link}</b>
-        <Text color="inherit" type="inherit" xstyle={styles.wayLine}>
-          {line}
-        </Text>
-      </VStack>
-      <HStack as="span" aria-hidden="true" inert xstyle={styles.wayReal}>
-        {real}
-      </HStack>
-      <Icon icon={IconNext} size="md" xstyle={styles.wayGo} />
-    </li>
-  );
-}
-
-function LobbyPicture({ lobby }: { lobby: MatchBrowseSummary }) {
-  const host = lobby.seats.find((seat) => seat.isHost) ?? null;
-  return (
-    <HStack as="span" xstyle={styles.lobby}>
-      <MatchThumb isEager mapId={lobby.mapId} revision={lobby.mapRevision} size={56} />
-      <VStack as="span" xstyle={styles.lobbyMain}>
-        <b {...stylex.props(styles.lobbyTitle)}>{lobby.name}</b>
-        <HStack as="span" xstyle={styles.lobbyMeta}>
-          {host ? (
-            <HStack as="span" xstyle={styles.lobbyHost}>
-              {/* The lobby seals the host's commander until the match starts. */}
-              <SeatStamp
-                coId={null}
-                factionCode={getFactionById(host.factionId)?.code ?? null}
-                isDecorative
-              />
-              {host.userName}
-            </HStack>
-          ) : null}
-          <Postage xstyle={styles.inlinePostage}>
-            {clockTerms(lobby.settings.clock)} ·{" "}
-            {seatsFigure(lobby.participantCount, lobby.maxPlayers)}
-          </Postage>
-        </HStack>
-      </VStack>
-    </HStack>
-  );
-}
-
-function MapsSheet({ featured, rows }: { featured: MapCatalogEntry; rows: MapCatalogEntry[] }) {
-  const picture = mapScreenshotSize("full", featured.width, featured.height);
-  return (
-    <VStack xstyle={[styles.sheet, styles.mapSheet]}>
-      <Link params={{ mapId: featured.mapId }} to="/maps/$mapId" {...stylex.props(styles.feat)}>
-        <VStack as="span" xstyle={styles.featWell}>
-          <img
-            alt={`The ${featured.name} battlefield`}
-            decoding="async"
-            height={picture.height}
-            loading="lazy"
-            src={featured.screenshot.full}
-            width={picture.width}
-            {...stylex.props(styles.featPicture)}
-          />
-        </VStack>
-        <HStack as="span" xstyle={styles.mapName}>
-          <MapName map={featured} />
-        </HStack>
-      </Link>
-      <VStack xstyle={styles.mapList}>
-        <ul {...stylex.props(styles.list)}>
-          {rows.map((map, index) => (
-            <li
-              key={map.mapId}
-              {...stylex.props(styles.mapRowItem, index >= PHONE_MAP_ROWS && styles.notPhone)}
-            >
-              <Link
-                params={{ mapId: map.mapId }}
-                to="/maps/$mapId"
-                {...stylex.props(styles.mapRow)}
-              >
-                <MatchThumb isEager map={map} size={56} />
-                <MapName map={map} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <Link to="/maps" {...stylex.props(styles.more)}>
-          Browse maps
-          <Icon icon={IconNext} size="md" xstyle={styles.moreIcon} />
-        </Link>
-      </VStack>
-    </VStack>
-  );
-}
-
-function MapName({ map }: { map: MapCatalogEntry }) {
-  return (
-    <>
-      <VStack as="span" xstyle={styles.mapNameText}>
-        <b {...stylex.props(styles.mapTitle)}>{map.name}</b>
-        <Postage>{mapPostage(map)}</Postage>
-      </VStack>
-      <MapRankMedal rank={map.rank} size="sm" xstyle={styles.mapMedal} />
-    </>
-  );
-}
-
-function Replays({ map }: { map: MapCatalogEntry | null }) {
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} {...stylex.props(styles.band)}>
-      <VStack xstyle={[styles.bandIn, styles.gutters]}>
-        <Text as="div" color="inherit" display="block" type="inherit" xstyle={styles.sectionCopy}>
-          <Heading id={headingId} level={2} xstyle={[styles.h2, styles.h2OnInk]}>
-            Study your AWBW replays.
-          </Heading>
-          <p {...stylex.props(styles.body, styles.bodyOnInk)}>
-            Open the .zip and step through it action by action. The file stays on your device.
-          </p>
-          <RouterButton
-            icon={<Icon icon={IconUpload} />}
-            label="Open a replay"
-            size="lg"
-            to="/replay"
-            variant="on-ink"
-            xstyle={[styles.phoneWide, styles.bandKey]}
-          />
-        </Text>
-        {map ? <DepictedReplay map={map} /> : null}
-      </VStack>
-    </section>
-  );
-}
-
-function Close() {
-  const headingId = useId();
-  const ringDate = useRingDate();
-  return (
-    <section aria-labelledby={headingId} {...stylex.props(styles.close, styles.gutters)}>
-      <Postmark figure={1} label="Day 1" ringText={ringDate} word="DAY" xstyle={styles.closeMark} />
-      <Heading id={headingId} level={2} xstyle={styles.h2}>
-        Day 1 starts when you do.
-      </Heading>
-      <CreateAccountKey />
-    </section>
-  );
-}
-
-/** A day as the postmark's ring reads it (`NOV 12 · 2026`). */
-export function ringDateText(day: Date): string {
-  const month = day.toLocaleString("en-US", { month: "short" }).toUpperCase();
-  return `${month} ${day.getDate()} · ${day.getFullYear()}`;
-}
-
-/**
- * The page is drawn with the date the route loaded on (the server's, on a
- * first visit), so the ring is there at first paint; once on the viewer's
- * device it reads their own day.
- */
-function useRingDate(): string {
-  const { ringDate } = homeRoute.useLoaderData();
-  const [text, setText] = useState(ringDate);
-  useEffect(() => setText(ringDateText(new Date())), []);
-  return text;
-}
-
-/** Between a phone and 960px the hero stacks: copy over the screen. */
-const TABLET_MEDIA = "@media (min-width: 721px) and (max-width: 960px)";
-/**
- * Below the rail breakpoint but wider than a phone. Kept apart from the phone
- * query rather than overlapping it, so a phone value never loses to it.
- */
-const BELOW_RAIL_MEDIA = "@media (min-width: 721px) and (max-width: 1180px)";
 
 const styles = stylex.create({
-  // The gutter `Page` in `#/ui/Page.tsx` keeps.
-  gutters: {
-    paddingInlineStart: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetLeft})`,
-    },
-    paddingInlineEnd: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetRight})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetRight})`,
-    },
-  },
   hero: {
-    overflow: "hidden",
-    backgroundColor: awbrnVars.ink950,
-  },
-  heroIn: {
-    display: {
-      default: "grid",
-      [pageLayout.phoneMedia]: "block",
-    },
-    gridTemplateColumns: {
-      default: "minmax(0, 520px) 390px",
-      [TABLET_MEDIA]: "minmax(0, 1fr)",
-    },
-    justifyContent: "center",
-    alignItems: "center",
-    columnGap: "clamp(48px, 8vw, 120px)",
-    rowGap: "48px",
-    maxInlineSize: pageLayout.standardWidth,
-    marginInline: "auto",
-    paddingBlock: {
-      default: "48px",
-      [TABLET_MEDIA]: "56px",
-      [pageLayout.phoneMedia]: "32px 40px",
-    },
-  },
-  heroScreen: {
-    marginBlockStart: {
-      default: 0,
-      [pageLayout.phoneMedia]: "32px",
-    },
-  },
-  display: {
-    color: awbrnVars.textOnInk,
-    fontSize: {
-      default: "96px",
-      [BELOW_RAIL_MEDIA]: "80px",
-      [pageLayout.phoneMedia]: "46px",
-    },
-    fontWeight: 820,
-    lineHeight: 0.92,
-    fontStretch: "62%",
-    letterSpacing: "-0.01em",
-    wordSpacing: "0.12em",
-  },
-  lede: {
-    maxInlineSize: "34ch",
-    marginBlock: 0,
-    marginBlockStart: {
-      default: "28px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: {
-      default: "19px",
-      [pageLayout.phoneMedia]: awbrnVars.text16,
-    },
-    lineHeight: 1.5,
-    textWrap: "pretty",
-  },
-  phoneWide: {
-    display: {
-      default: "inline-flex",
-      [pageLayout.phoneMedia]: "flex",
-    },
-    inlineSize: {
-      default: "auto",
-      [pageLayout.phoneMedia]: "100%",
-    },
-  },
-  cta: {
-    minInlineSize: "220px",
-    // A size up from lg.
-    blockSize: "56px",
-    paddingInline: spacingVars["--spacing-6"],
-    fontSize: typeScaleVars["--text-large-size"],
-    fontWeight: 700,
-    marginBlockStart: {
-      default: "36px",
-      [pageLayout.phoneMedia]: "24px",
-    },
-  },
-  paper: {
-    display: "grid",
-    gap: {
-      default: "112px",
-      [pageLayout.phoneMedia]: "64px",
-    },
-    boxSizing: "border-box",
-    inlineSize: "100%",
-    maxInlineSize: pageLayout.standardWidth,
-    marginInline: "auto",
-    paddingBlock: {
-      default: "104px",
-      [pageLayout.phoneMedia]: "56px",
-    },
-  },
-  section: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "360px minmax(0, 1fr)",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
-    alignItems: "start",
-    gap: {
-      default: "64px",
-      [BELOW_RAIL_MEDIA]: "32px",
-      [pageLayout.phoneMedia]: "24px",
-    },
-  },
-  // A column of copy. Text would pass break-word down to the balanced
-  // headings inside, which changes where they break.
-  copy: {
-    overflowWrap: "normal",
-  },
-  sectionCopy: {
-    minInlineSize: 0,
-    overflowWrap: "normal",
-  },
-  h2: {
-    color: colorVars["--color-text-primary"],
-    fontSize: {
-      default: "44px",
-      [pageLayout.phoneMedia]: "34px",
-    },
-    fontWeight: 800,
-    lineHeight: 0.98,
-    fontStretch: "62%",
-    letterSpacing: "-0.005em",
-    wordSpacing: "0.12em",
-    textWrap: "balance",
-  },
-  h2OnInk: {
-    color: awbrnVars.textOnInk,
-  },
-  body: {
-    maxInlineSize: "38ch",
-    marginBlock: 0,
-    marginBlockStart: {
-      default: "16px",
-      [pageLayout.phoneMedia]: "12px",
-    },
-    color: colorVars["--color-text-secondary"],
-    fontSize: {
-      default: awbrnVars.text17,
-      [pageLayout.phoneMedia]: awbrnVars.text16,
-    },
-    lineHeight: 1.5,
-    textWrap: "pretty",
-  },
-  bodyOnInk: {
-    color: awbrnVars.textOnInkSecondary,
-  },
-  sheet: {
-    overflow: "hidden",
-    borderRadius: "10px",
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `0 0 0 1px ${awbrnVars.rule}, ${awbrnVars.shadowSheet}`,
-  },
-  list: {
-    marginBlock: 0,
-    paddingInline: 0,
-    listStyle: "none",
-  },
-  way: {
     position: "relative",
     display: "grid",
+    // The board has the middle, between the two armies.
     gridTemplateColumns: {
-      default: "minmax(0, 240px) minmax(0, 1fr) 20px",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr) 16px",
+      default: "clamp(296px, 20.5vw, 456px) minmax(0, 1fr) clamp(128px, 9vw, 186px)",
+      [TABLET]: "290px minmax(0, 1fr)",
+      [pageLayout.uprightPhoneMedia]: "minmax(0, 1fr)",
+      [pageLayout.sidewaysPhoneMedia]: "180px minmax(0, 1fr)",
+      [pageLayout.sidewaysWidePhoneMedia]: "290px minmax(0, 1fr)",
     },
-    gridTemplateAreas: {
-      default: '"text real go"',
-      [pageLayout.phoneMedia]: '"text go" "real go"',
-    },
-    alignItems: "center",
-    columnGap: {
-      default: "32px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    rowGap: "12px",
-    minBlockSize: {
-      default: "104px",
-      [pageLayout.phoneMedia]: 0,
-    },
-    paddingBlock: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    paddingInline: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
-    },
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: {
-      default: "1px",
-      ":first-child": 0,
-    },
-    transitionProperty: "background-color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-    outlineColor: focusVars["--focus-outline-color"],
-    outlineOffset: "-2px",
-    outlineStyle: {
-      default: "none",
-      [stylex.when.descendant(":focus-visible")]: "solid",
-    },
-    outlineWidth: "2px",
-  },
-  wayText: {
-    gridArea: "text",
-    display: "grid",
-    gap: "4px",
-  },
-  wayName: {
-    fontSize: {
-      default: awbrnVars.text17,
-      [pageLayout.phoneMedia]: awbrnVars.text16,
-    },
-    lineHeight: 1.25,
-  },
-  // The name is the link; it stretches over the whole row, and the row
-  // carries its focus ring.
-  wayLink: {
-    color: colorVars["--color-text-primary"],
-    textDecoration: "none",
-    outline: "none",
-    "::after": {
-      content: "''",
-      position: "absolute",
-      inset: 0,
+    gridTemplateRows: { default: "auto minmax(0, 1fr)", [pageLayout.uprightPhoneMedia]: "auto" },
+    blockSize: {
+      default: `clamp(560px, calc(100svh - ${pageLayout.topBarHeight}), 1400px)`,
+      [pageLayout.uprightPhoneMedia]: "auto",
+      [pageLayout.sidewaysMedia]: `max(320px, calc(100svh - ${pageLayout.topBarHeight}))`,
     },
   },
-  wayLine: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: textSizeVars["--font-size-base"],
-    lineHeight: 1.5,
-  },
-  wayReal: {
-    gridArea: "real",
-    alignItems: "center",
-    minInlineSize: 0,
-    pointerEvents: "none",
-    userSelect: "none",
-  },
-  tier: {
-    flexShrink: 0,
-    inlineSize: {
-      default: "300px",
-      [pageLayout.phoneMedia]: "100%",
+  titleBox: {
+    gridColumn: "1",
+    gridRow: "1",
+    padding: {
+      default: "clamp(24px, 4vh, 56px) 28px 0",
+      [pageLayout.uprightPhoneMedia]: "7px 14px 8px",
+      [pageLayout.sidewaysMedia]: "14px 16px 0",
     },
   },
-  wayGo: {
-    gridArea: "go",
-    alignSelf: "center",
-    color: awbrnVars.textTertiary,
-  },
-  lobby: {
-    alignItems: "center",
-    gap: "14px",
-    minInlineSize: 0,
-  },
-  lobbyMain: {
-    display: "grid",
-    gap: "6px",
-    minInlineSize: 0,
-  },
-  lobbyTitle: {
-    minInlineSize: 0,
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 700,
+  // On a phone the board comes before the rest of the words.
+  panel: {
+    position: "relative",
+    gridColumn: "1",
+    gridRow: { default: "2", [pageLayout.uprightPhoneMedia]: "3" },
     overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    alignItems: "flex-start",
+    padding: {
+      default: "0 28px 28px",
+      [pageLayout.uprightPhoneMedia]: "20px 16px 24px",
+      [pageLayout.sidewaysMedia]: "0 16px",
+    },
   },
-  lobbyMeta: {
-    flexWrap: "wrap",
-    alignItems: "center",
-    columnGap: "12px",
-    rowGap: "6px",
+  title: {
+    position: "relative",
+    color: "inherit",
+    fontSize: {
+      default: "clamp(43px, 3.2vw, 72px)",
+      [TABLET]: "42px",
+      [pageLayout.uprightPhoneMedia]: "clamp(28px, 9.4vw, 38px)",
+      [pageLayout.sidewaysMedia]: "26px",
+    },
+    overflowWrap: "normal",
+    letterSpacing: "-0.035em",
+    lineHeight: 0.98,
   },
-  lobbyHost: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "8px",
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
+  join: {
+    position: "relative",
+    alignItems: { default: "flex-start", [pageLayout.uprightPhoneMedia]: "stretch" },
+    inlineSize: { default: null, [pageLayout.uprightPhoneMedia]: "100%" },
+    marginBlockStart: {
+      default: "26px",
+      [pageLayout.phoneMedia]: "12px",
+      [pageLayout.sidewaysWidePhoneMedia]: "12px",
+    },
   },
-  inlinePostage: {
-    display: "inline",
+  go: {
+    minBlockSize: {
+      default: "64px",
+      [pageLayout.phoneMedia]: "50px",
+      [pageLayout.sidewaysWidePhoneMedia]: "48px",
+    },
+    paddingInline: "26px",
+    fontSize: {
+      default: "21px",
+      [pageLayout.phoneMedia]: "18px",
+      [pageLayout.sidewaysWidePhoneMedia]: "18px",
+    },
+    fontWeight: 900,
   },
-  mapSheet: {
+  ally: {
+    position: "absolute",
+    display: {
+      default: "block",
+      [pageLayout.uprightPhoneMedia]: "none",
+      [pageLayout.sidewaysMedia]: "none",
+    },
+    insetInlineStart: { default: "58%", [TABLET]: "56%" },
+    // Whole where the window is tall, cut by the foot of it where it is not.
+    insetBlockStart: {
+      default: "max(252px, calc(100% - 380px))",
+      [TABLET]: "max(290px, calc(100% - 300px))",
+    },
+    inlineSize: 0,
+    blockSize: 0,
+  },
+  enemy: {
+    position: "relative",
+    gridColumn: "3",
+    gridRow: "1 / 3",
+    display: {
+      default: "block",
+      [TABLET]: "none",
+      [pageLayout.uprightPhoneMedia]: "none",
+      [pageLayout.sidewaysMedia]: "none",
+    },
+    overflow: "hidden",
+    minInlineSize: 0,
+  },
+  section: {
+    boxSizing: "border-box",
+    inlineSize: "100%",
+    maxInlineSize: "1720px",
+    marginInline: "auto",
+    paddingBlockStart: { default: "88px", [pageLayout.phoneMedia]: "52px" },
+    paddingInline: {
+      default: pageLayout.gutterDesktop,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
+    },
+  },
+  sectionTitle: {
+    color: awbrnVars.textOnInkStrong,
+    fontSize: { default: "clamp(34px, 3.4vw, 56px)", [pageLayout.phoneMedia]: "30px" },
+    letterSpacing: "-0.03em",
+    lineHeight: 1.02,
+    textWrap: "balance",
+  },
+  commanders: {
     display: "grid",
     gridTemplateColumns: {
-      default: "352px minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+      default: "repeat(5, minmax(0, 1fr))",
+      [pageLayout.phoneMedia]: "repeat(5, 210px)",
     },
-  },
-  feat: {
-    display: "grid",
-    alignContent: "start",
-    gap: "12px",
-    paddingBlock: {
-      default: "16px",
-      [pageLayout.phoneMedia]: "16px 12px",
-    },
-    paddingInline: "16px",
-    color: colorVars["--color-text-primary"],
-    textDecoration: "none",
-    borderInlineEndColor: awbrnVars.rule,
-    borderInlineEndStyle: "solid",
-    borderInlineEndWidth: {
-      default: "1px",
-      [pageLayout.phoneMedia]: 0,
-    },
-    borderBlockEndColor: awbrnVars.rule,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: {
+    gap: "3px",
+    margin: 0,
+    marginBlockStart: { default: "28px", [pageLayout.phoneMedia]: "18px" },
+    marginInlineEnd: {
       default: 0,
-      [pageLayout.phoneMedia]: "1px",
+      [pageLayout.phoneMedia]: `calc(-1 * ${pageLayout.gutterPhone})`,
     },
+    padding: 0,
+    listStyle: "none",
+    // A phone runs them past its edge, to swipe.
+    overflowX: { default: "visible", [pageLayout.phoneMedia]: "auto" },
+    scrollbarWidth: "none",
   },
-  featWell: {
+  commander: {
+    display: "flex",
+    flexDirection: "column",
+    minInlineSize: 0,
+  },
+  ground: (backgroundColor: string, color: string) => ({ backgroundColor, color }),
+  back: (backgroundColor: string) => ({ backgroundColor }),
+  portrait: {
+    position: "relative",
+    overflow: "hidden",
+    blockSize: { default: "300px", [pageLayout.phoneMedia]: "230px" },
+  },
+  commanderWords: {
+    padding: "12px 14px 16px",
+    fontSize: awbrnVars.text15,
+    fontWeight: 600,
+    lineHeight: 1.35,
+  },
+  commanderName: {
+    fontSize: "24px",
+    fontStretch: "120%",
+    fontWeight: 900,
+  },
+  power: {
+    marginBlockStart: "10px",
+  },
+  powerName: {
+    fontSize: awbrnVars.text17,
+    fontWeight: 900,
+  },
+  mapsHead: {
+    marginBlockEnd: { default: "22px", [pageLayout.phoneMedia]: "16px" },
+  },
+  maps: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "repeat(6, minmax(0, 1fr))",
+      [pageLayout.belowRailMedia]: "repeat(3, minmax(0, 1fr))",
+      [pageLayout.phoneMedia]: "repeat(2, minmax(0, 1fr))",
+    },
+    gap: "3px",
+  },
+  map: {
+    display: "flex",
+    flexDirection: "column",
+    minInlineSize: 0,
+    backgroundColor: {
+      default: awbrnVars.ink800,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink700 },
+      ":active": awbrnVars.ink700,
+    },
+    color: awbrnVars.textOnInkStrong,
+    textDecoration: "none",
+    outline: { default: "none", ":focus-visible": `4px solid ${awbrnVars.textOnInkStrong}` },
+    outlineOffset: "-4px",
+  },
+  mapWell: {
     display: "grid",
     placeItems: "center",
-    paddingBlockEnd: "8px",
+    blockSize: "220px",
     overflow: "hidden",
-    borderRadius: "6px",
-    backgroundColor: awbrnVars.ink900,
   },
-  featPicture: {
+  mapPicture: {
     display: "block",
     maxInlineSize: "none",
     imageRendering: "pixelated",
   },
   mapName: {
-    alignItems: "center",
-    gap: "12px",
+    overflow: "hidden",
+    padding: "10px 12px 12px",
+    fontSize: awbrnVars.text15,
+    fontWeight: 800,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
-  mapNameText: {
-    gap: "2px",
-    flexGrow: 1,
-    minInlineSize: 0,
+  closing: {
+    position: "relative",
+    overflow: "hidden",
+    marginBlockStart: { default: "104px", [pageLayout.phoneMedia]: "60px" },
+    minBlockSize: { default: "520px", [pageLayout.phoneMedia]: "560px" },
   },
-  // The compact pennant beside a postage line; a phone keeps the sm pennant.
-  mapMedal: {
-    inlineSize: { default: "24px", [pageLayout.phoneMedia]: "26px" },
-    blockSize: { default: "30px", [pageLayout.phoneMedia]: "34px" },
-    paddingBlockEnd: { default: "5px", [pageLayout.phoneMedia]: "6px" },
-    fontSize: {
-      default: typeScaleVars["--text-label-size"],
-      [pageLayout.phoneMedia]: typeScaleVars["--text-body-size"],
-    },
-  },
-  mapTitle: {
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 700,
-  },
-  mapList: {
-    minInlineSize: 0,
-  },
-  mapRowItem: {
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: {
-      default: "1px",
-      ":first-child": 0,
-    },
-  },
-  notPhone: {
-    display: {
-      default: "block",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  mapRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    paddingBlock: {
-      default: "18px",
-      [pageLayout.phoneMedia]: "12px",
-    },
+  closingWords: {
+    position: "relative",
+    alignItems: "flex-start",
+    gap: "20px",
+    paddingBlock: { default: "88px", [pageLayout.phoneMedia]: "40px" },
     paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    color: colorVars["--color-text-primary"],
-    textDecoration: "none",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
+      default: `max(${pageLayout.gutterDesktop}, calc((100% - 1720px) / 2 + ${pageLayout.gutterDesktop}))`,
+      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
     },
   },
-  more: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "6px",
-    minBlockSize: "56px",
-    marginBlockStart: "auto",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    color: {
-      default: colorVars["--color-text-primary"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.blue },
-      ":active": awbrnVars.blue,
-    },
-    fontSize: textSizeVars["--font-size-base"],
+  closingTitle: {
+    maxInlineSize: "9ch",
+    color: "inherit",
+    fontSize: { default: "clamp(64px, 7.4vw, 128px)", [pageLayout.phoneMedia]: "46px" },
+    letterSpacing: "-0.035em",
+    lineHeight: 0.96,
+  },
+  closingText: {
+    margin: 0,
+    color: "inherit",
+    fontSize: { default: "21px", [pageLayout.phoneMedia]: "17px" },
     fontWeight: 650,
-    textDecoration: "none",
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: "1px",
   },
-  moreIcon: {
-    color: awbrnVars.textTertiary,
+  closingArt: {
+    position: "absolute",
+    display: "block",
+    insetInlineStart: "72%",
+    insetBlockStart: { default: "56px", [pageLayout.phoneMedia]: "300px" },
+    inlineSize: 0,
+    blockSize: 0,
   },
-  band: {
-    backgroundColor: awbrnVars.ink950,
-  },
-  bandIn: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "360px minmax(0, 1fr)",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
-    alignItems: "center",
-    gap: {
-      default: "64px",
-      [BELOW_RAIL_MEDIA]: "32px",
-      [pageLayout.phoneMedia]: "28px",
-    },
-    maxInlineSize: pageLayout.standardWidth,
-    marginInline: "auto",
-    paddingBlock: {
-      default: "96px",
-      [pageLayout.phoneMedia]: "56px",
-    },
-  },
-  bandKey: {
-    marginBlockStart: {
-      default: "32px",
-      [pageLayout.phoneMedia]: "24px",
-    },
-  },
-  close: {
-    display: "grid",
-    justifyItems: "center",
-    gap: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    paddingBlock: {
-      default: "112px 120px",
-      [pageLayout.phoneMedia]: "64px 72px",
-    },
+  awbw: {
+    margin: 0,
+    paddingBlock: { default: "72px 48px", [pageLayout.phoneMedia]: "44px 28px" },
+    color: awbrnVars.textOnInkSecondary,
+    fontSize: awbrnVars.text14_5,
     textAlign: "center",
   },
-  closeMark: {
-    inlineSize: {
-      default: "88px",
-      [pageLayout.phoneMedia]: "72px",
-    },
-    blockSize: {
-      default: "88px",
-      [pageLayout.phoneMedia]: "72px",
-    },
+  link: {
+    display: "inline-block",
+    paddingBlock: "12px",
+    marginBlock: "-12px",
+    color: awbrnVars.textOnInkStrong,
+    fontWeight: 650,
+    textUnderlineOffset: "4px",
   },
 });

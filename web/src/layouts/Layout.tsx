@@ -19,7 +19,7 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellMarker, shellVars } from "#/ui/shell.stylex.ts";
 
 /**
- * A screen that is not a paper page says so with `<ShellMode>`; the root reads
+ * A screen that is not an ordinary page says so with `<ShellMode>`; the root reads
  * that marker with `:has()` and hides the chrome that screen does not want, in
  * the first paint.
  */
@@ -45,7 +45,7 @@ export function Layout({ children }: { children: ReactNode }) {
   useArrivalFocus();
 
   return (
-    <VStack gap={0} xstyle={styles.root}>
+    <VStack gap={0} xstyle={[styles.root, isNewVersionOut && styles.rootNoticed]}>
       {routeShellMode ? <ShellMode mode={routeShellMode} /> : null}
       <AppShell
         contentPadding={0}
@@ -80,21 +80,16 @@ const styles = stylex.create({
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
       [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "none",
     },
-    [shellVars.topBarPhoneDisplay]: {
+    [shellVars.topBarDisplay]: {
       default: "flex",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
     },
     [shellVars.footerDisplay]: {
       default: "flex",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-      [stylex.when.descendant('[data-shell-mode="tool"]', shellMarker)]: "none",
     },
-    [shellVars.newMatchDisplay]: {
-      default: "contents",
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-    },
-    [shellVars.topBarPhoneSpace]: {
-      default: pageLayout.topBarHeightPhone,
+    [shellVars.topBarSpace]: {
+      default: pageLayout.topBarHeight,
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
     },
     [shellVars.tabBarSpace]: {
@@ -102,6 +97,10 @@ const styles = stylex.create({
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
       [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "0px",
     },
+  },
+  // A screen as tall as the window takes this off its height.
+  rootNoticed: {
+    [shellVars.noticeSpace]: "64px",
   },
   // The page grows to the window, so a short page still puts its foot at the
   // bottom of the screen, and the document is exactly the window tall.
@@ -112,10 +111,7 @@ const styles = stylex.create({
     boxSizing: "border-box",
     inlineSize: "100%",
     minInlineSize: 0,
-    minBlockSize: {
-      default: `calc(100dvh - ${pageLayout.topBarHeight} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
-      [pageLayout.phoneMedia]: `calc(100dvh - ${pageLayout.topBarHeightPhone} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
-    },
+    minBlockSize: `calc(100dvh - ${shellVars.topBarSpace} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
     // The fixed tab bar covers the bottom of the page on a phone; the page
     // leaves it that much room, inside its own height.
     paddingBlockEnd: {
@@ -131,11 +127,10 @@ const styles = stylex.create({
   // inset, so a reader far down the page still sees it. It stands over the
   // page as the bar does; the two never overlap.
   newVersion: {
+    display: "grid",
+    blockSize: shellVars.noticeSpace,
     position: "sticky",
-    insetBlockStart: {
-      default: `calc(${pageLayout.topBarHeight} + env(safe-area-inset-top, 0px))`,
-      [pageLayout.phoneMedia]: `calc(${shellVars.topBarPhoneSpace} + env(safe-area-inset-top, 0px))`,
-    },
+    insetBlockStart: `calc(${shellVars.topBarSpace} + env(safe-area-inset-top, 0px))`,
     zIndex: 1,
   },
 });

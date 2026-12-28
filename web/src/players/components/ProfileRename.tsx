@@ -6,6 +6,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "#/auth/client.ts";
 import { displayNameProblem, normalizeDisplayName } from "#/auth/display_name.ts";
+import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 
 const RENAME_FAILED = "The rename didn't go through. Try again.";
@@ -75,9 +76,12 @@ export function ProfileRename({ name, onDone }: { name: string; onDone: () => vo
 }
 
 const styles = stylex.create({
+  // The field and its keys are drawn for ink, not for an army's color.
   row: {
-    flexGrow: 1,
-    minInlineSize: 0,
+    inlineSize: "460px",
+    maxInlineSize: "100%",
+    padding: "12px",
+    backgroundColor: awbrnVars.ink900,
   },
   // On a phone the field takes the row, and the keys go below it.
   field: {

@@ -1,13 +1,12 @@
 use crate::core::VisualFootprint;
 use crate::core::coords::position_to_world_translation;
 use crate::core::view::{Prescale, ViewTransform, Viewport, device_pixel_offset};
-use crate::visuals::UiAtlas;
 use crate::visuals::animation::{
     Animation, UnitPathAnimation, UnitVisualState, flip_x_for_movement, restore_unit_visual_state,
     set_unit_animation_state,
 };
 use crate::visuals::course_arrow::{
-    COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, CourseArrowSpawn, course_arrow_piece,
+    COURSE_ARROW_SPRITE_SIZE, CourseArrowLook, CourseArrowSpawn, course_arrow_piece,
     course_arrow_tip,
 };
 use awbrn_bevy::world::UnitId;
@@ -213,7 +212,7 @@ pub(crate) struct CourseArrowOf(pub(crate) Entity);
 #[relationship_target(relationship = CourseArrowOf)]
 pub(crate) struct CourseArrows(Vec<Entity>);
 
-/// One sprite of a walked course: a piece's fill or one copy of its casing.
+/// One rectangle of a walked course: some of a piece's line or its ink.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct CourseArrowPiece {
     /// The index in the walked path of the tile the piece lies on. The piece
@@ -256,7 +255,6 @@ fn current_segment_and_progress(path_animation: &UnitPathAnimation) -> (usize, f
 pub(crate) fn spawn_course_arrows(
     course: On<ShowCourse>,
     mut commands: Commands,
-    ui_atlas: UiAtlas,
     game_map: Res<GameMap>,
 ) {
     let owner = course.entity;
@@ -271,8 +269,9 @@ pub(crate) fn spawn_course_arrows(
                 spawn.position,
                 game_map.as_ref(),
             );
-            course_arrow_piece(&spawn, center, CourseArrowDepth::WALKED, &ui_atlas).map(
-                |(sprite, transform)| {
+            course_arrow_piece(&spawn, center, CourseArrowLook::WALKED)
+                .into_iter()
+                .map(move |(sprite, transform)| {
                     (
                         sprite,
                         transform,
@@ -281,8 +280,7 @@ pub(crate) fn spawn_course_arrows(
                             path_index: spawn.path_index,
                         },
                     )
-                },
-            )
+                })
         })
         .collect();
 
@@ -599,10 +597,6 @@ mod tests {
         ));
         let mut app = App::new();
         app.insert_resource(game_map)
-            .insert_resource(crate::visuals::UiAtlasResource {
-                texture: Handle::default(),
-                layout: Handle::default(),
-            })
             .insert_resource(Time::<()>::default())
             .add_observer(spawn_course_arrows)
             .add_systems(Update, consume_course_arrows);
@@ -676,14 +670,14 @@ mod tests {
         let first = pieces(&mut app);
         assert_eq!(
             first.len(),
-            2 * 5,
-            "two pieces, each a fill and four casings"
+            2 + 4,
+            "a straight piece and an end, each a line and its ink"
         );
 
         app.world_mut().trigger(course(unit, &[(0, 0), (1, 0)]));
         app.world_mut().flush();
         let second = pieces(&mut app);
-        assert_eq!(second.len(), 5);
+        assert_eq!(second.len(), 4);
         assert!(first.iter().all(|piece| !second.contains(piece)));
     }
 
@@ -717,7 +711,7 @@ mod tests {
     }
 
     /// The walked course lies under the units, the walker included, and
-    /// over the range's glass and edges, casing and all.
+    /// over the range's shade and edges.
     #[test]
     fn the_walked_course_lies_between_the_range_and_the_units() {
         let mut app = course_app();

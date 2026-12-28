@@ -1,7 +1,4 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { Kbd } from "@astryxdesign/core/Kbd";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode, type Ref } from "react";
 import { terrainTileStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
@@ -15,10 +12,10 @@ import {
   type ResizeDraft,
 } from "#/maps/editor/SetupMenus.tsx";
 import { DefenseStars } from "#/maps/editor/DefenseStars.tsx";
-import { BoardKeys, TILE_PX } from "#/matches/components/BoardControls.tsx";
+import { BoardKeys } from "#/matches/components/BoardControls.tsx";
+import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
-import { IconEyedropper } from "#/ui/icons.tsx";
 import type {
   Brush,
   EditorStateChanged,
@@ -86,7 +83,7 @@ export function BoardWell({
             />
           </>
         ) : null}
-        <Stack xstyle={styles.spacer} />
+        <TileLine state={state} />
         <BoardKeys runner={runner} />
       </HStack>
       <Stack xstyle={styles.table}>
@@ -96,7 +93,6 @@ export function BoardWell({
           {state && draft ? <ResizePreview draft={draft} state={state} /> : null}
         </Stack>
       </Stack>
-      <TileLine state={state} />
     </section>
   );
 }
@@ -194,11 +190,6 @@ function TileLine({ state }: { state: EditorStateChanged | null }) {
           </HStack>
         </>
       ) : null}
-      <HStack as="span" align="center" gap={2} xstyle={styles.pick}>
-        <Icon icon={IconEyedropper} size="sm" />
-        Pick up
-        <Kbd keys="alt" xstyle={styles.keycap} />
-      </HStack>
     </HStack>
   );
 }
@@ -206,26 +197,18 @@ function TileLine({ state }: { state: EditorStateChanged | null }) {
 const styles = stylex.create({
   well: {
     display: "grid",
-    gridTemplateRows: "56px minmax(0, 1fr) 44px",
+    gridTemplateRows: "56px minmax(0, 1fr)",
     minInlineSize: 0,
     minBlockSize: 0,
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.ink950,
   },
   bar: {
     paddingInline: "8px",
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: "1px",
     backgroundColor: awbrnVars.ink900,
-  },
-  spacer: {
-    flexGrow: 1,
   },
   table: {
     minBlockSize: 0,
-    padding: "16px",
   },
   // Clipped to its box: the resize preview's bands and outline are laid on
   // the map, which may run past the canvas.
@@ -251,13 +234,11 @@ const styles = stylex.create({
     pointerEvents: "none",
   },
   line: {
+    flexGrow: 1,
+    flexBasis: 0,
     minInlineSize: 0,
     paddingInline: "12px",
     overflow: "hidden",
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: "1px",
-    backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInk,
     fontSize: awbrnVars.text14,
     fontWeight: 650,
@@ -275,16 +256,6 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.ink700,
   },
   uneven: {
-    color: awbrnVars.warnFill,
-  },
-  keycap: {
-    [colorVars["--color-neutral"]]: awbrnVars.ink850,
-    [colorVars["--color-border-emphasized"]]: awbrnVars.ink600,
-    [colorVars["--color-text-primary"]]: awbrnVars.textOnInkSecondary,
-  },
-  pick: {
-    marginInlineStart: "auto",
-    color: awbrnVars.textOnInkSecondary,
-    fontWeight: 600,
+    color: awbrnVars.warn,
   },
 });

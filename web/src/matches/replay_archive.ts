@@ -151,21 +151,6 @@ export async function uploadMatchReplay(
   });
 }
 
-/** Whether an archive was stored for each of these matches. */
-export async function matchReplaysExist(
-  bucket: R2Bucket,
-  matchIds: readonly string[],
-): Promise<Set<string>> {
-  const found = await Promise.all(
-    matchIds.map(async (matchId) => {
-      const head = await bucket.head(matchReplayKey(matchId));
-      return head === null ? null : matchId;
-    }),
-  );
-
-  return new Set(found.filter((matchId): matchId is string => matchId !== null));
-}
-
 /**
  * The answer for an archive that is missing, or that this viewer may not read.
  *

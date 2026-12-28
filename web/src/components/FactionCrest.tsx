@@ -1,7 +1,7 @@
 import { Button } from "#/ui/Button.tsx";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Popover } from "@astryxdesign/core/Popover";
-import { VStack } from "@astryxdesign/core/Stack";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
@@ -21,6 +21,8 @@ interface FactionCrestProps {
   /** Omit to render the crest as a plain mark rather than a control. */
   onChange?: (factionId: number) => void | Promise<void>;
   isDisabled?: boolean;
+  /** What the control does, where the crest beside it does not say so. */
+  keyWord?: string;
   size?: number;
 }
 
@@ -34,6 +36,7 @@ interface FactionCrestProps {
 export function FactionCrest({
   factionCode,
   isDisabled = false,
+  keyWord,
   onChange,
   size = 24,
 }: FactionCrestProps) {
@@ -78,15 +81,18 @@ export function FactionCrest({
   // The chevron says the crest opens a list, as the seat selects beside it do.
   const crest = (
     <Button
-      endContent={<Icon icon={IconChevronDown} size="xsm" />}
+      endContent={keyWord ? undefined : <Icon icon={IconChevronDown} size="xsm" />}
       isDisabled={isDisabled}
       label={`${activeName}. Choose a different army.`}
       onClick={isCompactTouch ? () => setIsOpen(true) : undefined}
       size="sm"
       variant="secondary"
-      xstyle={styles.key}
+      xstyle={[styles.key, keyWord !== undefined && styles.wordKey]}
     >
-      <FactionLogo factionCode={factionCode} isLabelHidden size={size} />
+      <HStack align="center" as="span" gap={2}>
+        <FactionLogo factionCode={factionCode} isLabelHidden size={size} />
+        {keyWord}
+      </HStack>
     </Button>
   );
 
@@ -124,6 +130,10 @@ const styles = stylex.create({
   key: {
     gap: spacingVars["--spacing-1"],
     paddingInline: spacingVars["--spacing-1-5"],
+  },
+  wordKey: {
+    minBlockSize: "44px",
+    paddingInline: spacingVars["--spacing-3"],
   },
   // A two-column roll: the crest teaches the mark, the name identifies it.
   grid: {

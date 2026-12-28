@@ -8,17 +8,18 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
-import { SeatStamp } from "#/play/Opponents.tsx";
+import { SeatFace } from "#/play/Opponents.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconArrowDown, IconArrowUp } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { aiProfileDisplays, DEFAULT_AI_PROFILE_ID } from "../ai_profiles.ts";
+import { aiProfileDisplays } from "../ai_profiles.ts";
 import type { AiProfileId } from "../schemas.ts";
 import { moveSeat } from "../teams.ts";
 import { TeamKey } from "./Teams.tsx";
@@ -102,29 +103,25 @@ export function SeatRoster({
             {slotIndex === hostSlot ? (
               <HStack as="span" xstyle={styles.who}>
                 {/* On a phone with team keys the crest key already shows the
-                    army, so the empty stamp gives its room to the move keys. */}
+                    army, so the empty face gives its room to the move keys. */}
                 <HStack as="span" xstyle={teams && styles.phoneHidden}>
-                  <SeatStamp
+                  <SeatFace
                     coId={null}
                     factionCode={factionCode}
-                    isYours
+                    isFullColor
                     label="Your commander is picked in the lobby"
                   />
                 </HStack>
                 <b>{viewerName ?? "You"}</b>
                 {/* Signed out, the seat's name is already "You". */}
-                {viewerName !== null ? (
-                  <HStack as="span" xstyle={styles.you}>
-                    YOU
-                  </HStack>
-                ) : null}
+                {viewerName !== null ? <VisuallyHidden>(you)</VisuallyHidden> : null}
                 {/* Turn order is the seat: these move the host through it. */}
                 <HStack as="span" xstyle={styles.move}>
                   <Button
                     icon={<Icon icon={IconArrowUp} />}
                     isDisabled={slotIndex === 0}
                     isIconOnly
-                    label={`Move to seat ${slotIndex}`}
+                    label="Move earlier"
                     onClick={() => moveHost(slotIndex - 1)}
                     size="sm"
                     tooltip="Move earlier"
@@ -134,7 +131,7 @@ export function SeatRoster({
                     icon={<Icon icon={IconArrowDown} />}
                     isDisabled={slotIndex === factionIds.length - 1}
                     isIconOnly
-                    label={`Move to seat ${slotIndex + 2}`}
+                    label="Move later"
                     onClick={() => moveHost(slotIndex + 1)}
                     size="sm"
                     tooltip="Move later"
@@ -174,9 +171,6 @@ export function SeatRoster({
 
 /** A roster with nobody seated, which is what a new match starts as. */
 export const NO_AI_SEATS: ReadonlyMap<number, AiProfileId> = new Map();
-
-/** The opponent a seat takes the first time a host hands one over. */
-export { DEFAULT_AI_PROFILE_ID };
 
 const styles = stylex.create({
   list: {
@@ -222,17 +216,5 @@ const styles = stylex.create({
     gap: "8px",
     minInlineSize: 0,
     color: colorVars["--color-text-primary"],
-  },
-  you: {
-    display: "inline-flex",
-    alignItems: "center",
-    blockSize: "18px",
-    paddingInline: "6px",
-    borderRadius: "4px",
-    backgroundColor: awbrnVars.ink100,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 750,
-    letterSpacing: "0.14em",
   },
 });

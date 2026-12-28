@@ -15,7 +15,7 @@ const styles = stylex.create({
   },
   row: {
     position: "relative",
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: `calc(-1 * ${focusVars["--focus-outline-offset"]})`,
     outlineStyle: {
       default: "none",

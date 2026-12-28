@@ -18,7 +18,7 @@ use crate::visuals::{UiAtlas, UiAtlasResource};
 use awbrn_bevy::world::{GameMap, GraphicalHp};
 use awbrn_content::UiFrame;
 use awbrn_map::Pos;
-use awbrn_types::UnitDomain;
+use awbrn_types::{PlayerFaction, UnitDomain};
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -710,6 +710,111 @@ pub(crate) fn settle_nudges(world: &mut World) {
     }
 }
 
+/// The color an army's ground is taken in: its accent on the page
+/// (`awbrnTheme.ts`), so the board and the page around it are one front.
+fn ground_color(army: PlayerFaction) -> Color {
+    let [red, green, blue] = match army {
+        PlayerFaction::OrangeStar => [0xff, 0x4f, 0x4e],
+        PlayerFaction::BlueMoon => [0x70, 0x8c, 0xfe],
+        PlayerFaction::GreenEarth => [0x61, 0xd0, 0x5a],
+        PlayerFaction::YellowComet => [0xf0, 0xd2, 0x04],
+        PlayerFaction::BlackHole => [0x74, 0x59, 0x8a],
+        PlayerFaction::RedFire => [0xc2, 0x71, 0x84],
+        PlayerFaction::GreySky => [0x97, 0x97, 0x97],
+        PlayerFaction::BrownDesert => [0xad, 0x7e, 0x5f],
+        PlayerFaction::AmberBlossom => [0xfe, 0xc0, 0x78],
+        PlayerFaction::JadeSun => [0xc4, 0xd7, 0xb4],
+        PlayerFaction::CobaltIce => [0x23, 0x42, 0xba],
+        PlayerFaction::PinkCosmos => [0xff, 0x99, 0xcc],
+        PlayerFaction::TealGalaxy => [0x6c, 0xd9, 0xd0],
+        PlayerFaction::PurpleLightning => [0xa4, 0x47, 0xd3],
+        PlayerFaction::AcidRain => [0x7a, 0x9d, 0x11],
+        PlayerFaction::WhiteNova => [0xd4, 0xbf, 0x9f],
+        PlayerFaction::AzureAsteroid => [0x84, 0xdf, 0xe8],
+        PlayerFaction::NoirEclipse => [0x6e, 0x60, 0x60],
+        PlayerFaction::SilverClaw => [0x8c, 0xac, 0xbc],
+        PlayerFaction::UmberWilds => [0xd4, 0x77, 0x00],
+    };
+    Color::srgb_u8(red, green, blue)
+}
+
+/// A tile of ground an army has taken, under the units on it: white as the
+/// front reaches it, then the army's color, thinning before it is let go of.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct Ground {
+    army: PlayerFaction,
+    /// The board clock when it was taken.
+    born: Duration,
+    lasts: Duration,
+    /// Whether it flashes and thins, or is one color throughout.
+    moves: bool,
+}
+
+/// How long the front's white edge stands on a tile, and how long the color
+/// thins before it goes.
+const FRONT_EDGE: Duration = Duration::from_millis(40);
+const GROUND_THINS: Duration = Duration::from_millis(70);
+
+impl Ground {
+    /// Its color `elapsed` into it, or `None` once it is let go of.
+    fn color(&self, elapsed: Duration) -> Option<Color> {
+        let color = ground_color(self.army);
+        if elapsed >= self.lasts {
+            None
+        } else if !self.moves {
+            Some(color.with_alpha(0.7))
+        } else if elapsed < FRONT_EDGE.min(self.lasts / 3) {
+            Some(Color::WHITE.with_alpha(0.9))
+        } else if elapsed + GROUND_THINS.min(self.lasts / 3) >= self.lasts {
+            Some(color.with_alpha(0.4))
+        } else {
+            Some(color.with_alpha(0.8))
+        }
+    }
+}
+
+/// `tile` taken by `army` at `born`, for `lasts`.
+pub(crate) fn ground(
+    tile: Pos,
+    army: PlayerFaction,
+    born: Duration,
+    lasts: Duration,
+    moves: bool,
+    game_map: &GameMap,
+) -> impl Bundle {
+    let ground = Ground {
+        army,
+        born,
+        lasts,
+        moves,
+    };
+    let at = tile_center_world_position(tile, game_map).to_vec2();
+    (
+        Sprite::from_color(
+            ground.color(Duration::ZERO).unwrap_or(Color::NONE),
+            Vec2::splat(TILE_SIZE),
+        ),
+        // Where an area strike's fire lies.
+        Transform::from_translation(at.extend(f32::from(DrawLayer::UNIT) - 0.35)),
+        ground,
+    )
+}
+
+/// Bring taken ground up to the board clock, and let go of what is due.
+pub(crate) fn animate_ground(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut taken: Query<(Entity, &Ground, &mut Sprite)>,
+) {
+    for (entity, ground, mut sprite) in &mut taken {
+        match ground.color(time.elapsed().saturating_sub(ground.born)) {
+            Some(color) if sprite.color != color => sprite.color = color,
+            Some(_) => {}
+            None => commands.entity(entity).despawn(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct EffectsPlugin;
 
@@ -719,7 +824,7 @@ impl Plugin for EffectsPlugin {
             Update,
             // Placed on the view the camera settled on this frame, at its
             // prescale, and on the board as this frame's edits left it.
-            (animate_board_effects, animate_nudges)
+            (animate_board_effects, animate_nudges, animate_ground)
                 .chain()
                 .in_set(crate::core::frame::AnimateSet::Effects)
                 .run_if(in_state(crate::core::AppState::InGame)),
@@ -730,6 +835,21 @@ impl Plugin for EffectsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page's accents are the source of the colors: the board and the
+    /// flanks beside it take ground in the same ones.
+    #[test]
+    fn every_army_takes_ground_in_its_accent_on_the_page() {
+        let theme = include_str!("../../../../web/src/themes/awbrnTheme.ts");
+        for army in (0..=u8::MAX).filter_map(PlayerFaction::from_id) {
+            let [red, green, blue, _] = ground_color(army).to_srgba().to_u8_array();
+            let accent = format!(
+                "{}: factionColors(\"#{red:02x}{green:02x}{blue:02x}\"",
+                army.country_code()
+            );
+            assert!(theme.contains(&accent), "{accent}");
+        }
+    }
 
     #[test]
     fn a_still_mark_lies_under_the_units_and_their_digits() {

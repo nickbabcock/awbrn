@@ -8,6 +8,7 @@ import type {
   Terrain,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
+import { getCoAbilities } from "#/co_abilities.ts";
 import type { LogLine, UnitRef } from "#/matches/log_line.ts";
 
 /**
@@ -20,6 +21,18 @@ import type { LogLine, UnitRef } from "#/matches/log_line.ts";
  * by its player, and the page names them as it says the line.
  */
 export type Viewer = "seat" | "watcher";
+
+/** The power the army on turn has just used, by the name its commander gives it. */
+function powerLine(post: Observation): LogLine {
+  const army = post.players.find((player) => player.id === post.turn.active_player);
+  if (!army || army.power_state.type === "none") {
+    return { kind: "usedPower", name: null, level: null };
+  }
+  const { type: level, commander_slot: slot } = army.power_state;
+  const abilities = getCoAbilities(army.commanders[slot]?.id ?? "");
+  const power = level === "scop" ? abilities?.superPower : abilities?.power;
+  return { kind: "usedPower", name: power?.name ?? null, level };
+}
 
 /** One action as a seat was shown it: the board after it, and what it saw happen. */
 export interface SeenAction {
@@ -50,7 +63,7 @@ export function seenLogLine(
     return null;
   }
   if (events.some((event) => event.type === "public-event" && event.kind === "power-activated")) {
-    return { kind: "usedPower", name: null, level: null };
+    return powerLine(post);
   }
 
   const movedAt = events.findIndex((event) => event.type === "unit-moved");

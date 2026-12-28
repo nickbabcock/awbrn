@@ -76,6 +76,8 @@ describe("the match page's notice of a match the server stopped", () => {
   it.each([
     ["crashed", "The game engine stopped", "Try again"],
     ["voided", "This match was voided", "Reload"],
+    ["superseded", "The match is open elsewhere", "Try again"],
+    ["failed", "The match stopped updating", "Try again"],
   ] as const)("says it %s, with the way on", (stopped, title, key) => {
     const html = renderToStaticMarkup(<MatchStoppedNotice onRetry={ignore} stopped={stopped} />);
     expect(textOf(html)).toContain(title);

@@ -378,8 +378,6 @@ export interface MyMatchSummary {
 export interface MyMatchesResponse {
   /** The viewer's ongoing matches. */
   matches: MyMatchSummary[];
-  /** The viewer has held a seat in any match that was not canceled, finished ones included. */
-  hasPlayed: boolean;
 }
 
 /** How many of the viewer's matches are waiting on them to act. */
@@ -557,8 +555,6 @@ export interface MatchHistoryEntry {
   /** The ranked pool this match was played in, or null when it was not ranked. */
   pool: RankedPool | null;
   seats: MatchHistorySeat[];
-  /** False when the archive is missing, so the page never offers a dead file. */
-  hasReplay: boolean;
 }
 
 export interface MatchHistoryResponse {

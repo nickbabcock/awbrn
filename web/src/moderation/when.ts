@@ -14,7 +14,6 @@ const shortDayFormat = new Intl.DateTimeFormat("en-GB", {
   month: "short",
   timeZone: "UTC",
 });
-const monthFormat = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
 
 /** `Tue 15 Dec, 14:02 UTC` */
 export function formatWhen(iso: string): string {
@@ -36,11 +35,6 @@ export function formatDay(iso: string, now: Date = new Date()): string {
 /** `15 Dec` */
 export function formatShortDay(iso: string): string {
   return shortDayFormat.format(new Date(iso));
-}
-
-/** `DEC` */
-export function formatMonthWord(iso: string): string {
-  return monthFormat.format(new Date(iso)).toUpperCase();
 }
 
 /** The UTC calendar day an instant falls on, to group rows by. */

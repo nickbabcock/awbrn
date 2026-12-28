@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type {
   AreaStrikesPreviewed,
-  AttackAim,
+  AttackPreview,
   BoardMoment,
   BoardView,
   PlannerSelectedUnit,
@@ -10,23 +10,27 @@ import type {
   PlayerRosterSnapshot,
   RefusalReason,
   ProductionOptionsChanged,
+  ProductionSite,
   HoveredTile,
   InspectedUnitReadout,
   TurnReadinessChanged,
   UnitActionsMenu,
 } from "#/wasm/awbrn_wasm.js";
 
+/** What an open build menu offers, at its site. */
+export type ProductionMenu = ProductionOptionsChanged & { site: ProductionSite };
+
 /** What the store holds of one board, as it stands before the board says anything. */
 interface BoardState {
   currentDay: number;
   playerRoster: PlayerRosterSnapshot | null;
-  productionOptions: ProductionOptionsChanged | null;
+  productionOptions: ProductionMenu | null;
   hoveredTile: HoveredTile | null;
   turnReadiness: TurnReadinessChanged | undefined;
   /** The orders offered at a proposed destination, or null when none is. */
   unitActions: UnitActionsMenu | null;
-  /** What the pointer is aimed at costs both sides, or null when it aims at nothing. */
-  attackPreview: AttackAim | null;
+  /** What each target in reach would cost both sides, or null with none in reach. */
+  attackPreview: AttackPreview | null;
   /** What the unit being read reaches, or null when none is being read. */
   inspectedUnit: InspectedUnitReadout | null;
   /** Where the viewer is standing in a loaded archive, or null without one. */
@@ -97,11 +101,11 @@ export interface BoardStepBacks {
 interface GameActions {
   setCurrentDay: (day: number) => void;
   setPlayerRoster: (playerRoster: PlayerRosterSnapshot | null) => void;
-  setProductionOptions: (productionOptions: ProductionOptionsChanged | null) => void;
+  setProductionOptions: (productionOptions: ProductionMenu | null) => void;
   setHoveredTile: (hoveredTile: HoveredTile | null) => void;
   setTurnReadiness: (turnReadiness: TurnReadinessChanged | undefined) => void;
   setUnitActions: (unitActions: UnitActionsMenu | null) => void;
-  setAttackPreview: (attackPreview: AttackAim | null) => void;
+  setAttackPreview: (attackPreview: AttackPreview | null) => void;
   setInspectedUnit: (inspectedUnit: InspectedUnitReadout | null) => void;
   setReplayPosition: (replayPosition: ReplayPositionChanged | null) => void;
   setReplayViewpoint: (replayViewpoint: ReplayViewpointChanged | null) => void;

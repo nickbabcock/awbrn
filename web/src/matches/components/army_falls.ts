@@ -18,7 +18,7 @@ function fallReason(status: PlayerStatus): string | null {
     case "resigned":
       return "Resigned";
     case "timed-out":
-      return "Clock ran out";
+      return "Timed out";
     case "eliminated":
       return "Defeated";
   }

@@ -1,5 +1,6 @@
 import { useLayerDismissal } from "@astryxdesign/core/Layer";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import {
   escapeAnswer,
   isLayerOpen,
@@ -12,12 +13,12 @@ import {
 } from "#/matches/components/review_key_rules.ts";
 
 /** Whether this is the board's canvas. */
-function isBoard(target: EventTarget | null): boolean {
+export function isBoard(target: EventTarget | null): boolean {
   return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
 /**
- * The live board's keys while it is reviewed ({@link reviewKeyDown}), heard
+ * The page's keys while the match is reviewed ({@link reviewKeyDown}), heard
  * before the board's own, so the engine never sees them.
  */
 export function useReviewKeys({
@@ -34,7 +35,7 @@ export function useReviewKeys({
     const { state, isTaken, action } = reviewKeyDown(
       held.current,
       event,
-      isBoard(event.target),
+      isKeyedElsewhere(event.target) || layerOpen(),
       isReviewing,
     );
     held.current = state;
@@ -58,7 +59,12 @@ export function useReviewKeys({
   }, []);
 }
 
-const layerOpen = () => isLayerOpen(document.querySelectorAll(LAYER_SELECTOR));
+/** Whether a dialog, a menu or the like is open over the page. */
+export const layerOpen = () =>
+  isLayerOpen(
+    // A closed dropdown keeps its list in the page, unseen.
+    [...document.querySelectorAll(LAYER_SELECTOR)].filter((layer) => layer.checkVisibility()),
+  );
 
 /**
  * Escape leaves a review ({@link isReviewEscape}), as the bottom layer of the

@@ -9,7 +9,7 @@ const src = join(import.meta.dirname, "..", "web", "src");
 const limits = {
   // Every player downloads this one. The limit is about a tenth over its size,
   // so raise it only for a feature that is worth the download.
-  "wasm/awbrn_wasm_bg.wasm": 14_000_000,
+  "wasm/awbrn_wasm_bg.wasm": 10_300_000,
   // Cloudflare serves no file over 25 MiB.
   "wasm_bevy/awbrn_wasm_bg.wasm": 25 * 1024 * 1024,
 };

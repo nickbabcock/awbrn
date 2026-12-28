@@ -14,7 +14,8 @@ import { ArmyLedger } from "#/maps/editor/ArmyLedger.tsx";
 import { BoardWell } from "#/maps/editor/BoardWell.tsx";
 import { BrushTray } from "#/maps/editor/BrushTray.tsx";
 import { SendSheet } from "#/maps/editor/SendSheet.tsx";
-import { isField, useEditorShortcuts } from "#/maps/editor/useEditorShortcuts.ts";
+import { isField } from "#/canvas_courier/index.ts";
+import { useEditorShortcuts } from "#/maps/editor/useEditorShortcuts.ts";
 import { useMapEditor, type MapEditorSource } from "#/maps/editor/useMapEditor.ts";
 import { MapPicture } from "#/maps/components/MapPicture.tsx";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
@@ -50,10 +51,12 @@ import {
 } from "#/maps/maps.queries.ts";
 import { MAP_EDITOR_DEFAULT_SIZE, MAP_NAME_MAX, type MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconAlert, IconBack, IconFork } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { shellVars } from "#/ui/shell.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import type { Brush, PaletteCell } from "#/wasm/awbrn_wasm.js";
 
@@ -343,7 +346,7 @@ function MapEditor({
   }
   return (
     <>
-      <ShellMode mode="tool" />
+      <ShellMode mode="pushed" />
       {/* A save reads the board once, so nothing may change it while one is out.
           A crash leaves the save unanswered, and its notice must take a press. */}
       <div
@@ -372,7 +375,7 @@ function MapEditor({
           state={state}
           surfaceRef={surfaceRef}
         />
-        <aside ref={railRef} {...stylex.props(styles.rail)}>
+        <aside ref={railRef} {...stylex.props(styles.rail, armyGround.ground(factionCode))}>
           <EditorHead
             entry={entry}
             intent={intent}
@@ -433,7 +436,6 @@ function MapEditor({
             focusedAt={focusedAt}
             isPristine={isPristine}
             isSaving={save.isPending}
-            isUnsaved={isUnsaved}
             latestHref={mapId === undefined ? null : `/maps/${mapId}`}
             notice={engineFailure ? null : editor.error}
             onRedo={editor.redo}
@@ -495,13 +497,13 @@ function EditorHead({
           </span>
         )}
         {entry !== null && intent === "revise" ? (
-          <p {...stylex.props(figureStyles.figure, styles.postage)}>
+          <p {...stylex.props(figureStyles.figure, styles.facts)}>
             Rev {entry.revision} · {entry.author}
           </p>
         ) : null}
         {entry !== null && intent === "fork" ? (
-          <p {...stylex.props(figureStyles.figure, styles.postage)}>
-            <Icon icon={IconFork} size="sm" xstyle={styles.postageIcon} />
+          <p {...stylex.props(figureStyles.figure, styles.facts)}>
+            <Icon icon={IconFork} size="sm" xstyle={styles.factsIcon} />
             <Link
               params={{ mapId: entry.mapId }}
               rel="noopener"
@@ -525,7 +527,6 @@ function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
   const picture = map === null ? null : mapScreenshotSize("small", map.width, map.height);
   return (
     <Stack xstyle={styles.phone}>
-      <ShellMode mode="tool" />
       <Stack gap={5} xstyle={styles.phoneSheet}>
         {map === null || picture === null ? null : (
           <Stack xstyle={[styles.phoneWell, styles.phoneWellWidth(picture.width * 2)]}>
@@ -568,12 +569,8 @@ const styles = stylex.create({
   page: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) 384px",
-    gap: "20px",
-    boxSizing: "border-box",
-    blockSize: `calc(100dvh - ${pageLayout.topBarHeight})`,
+    blockSize: `calc(100dvh - ${shellVars.noticeSpace})`,
     minBlockSize: "640px",
-    paddingBlock: "16px 20px",
-    paddingInline: "24px",
   },
   canvas: {
     display: "block",
@@ -587,6 +584,8 @@ const styles = stylex.create({
     flexDirection: "column",
     gap: { default: "12px", [pageLayout.shortMedia]: "10px" },
     minBlockSize: 0,
+    paddingBlock: "14px",
+    paddingInline: "12px",
   },
   spacer: {
     flexGrow: 1,
@@ -607,8 +606,7 @@ const styles = stylex.create({
     inlineSize: "28px",
     blockSize: "36px",
     marginInlineStart: "-6px",
-    borderRadius: "6px",
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
   },
   headMain: {
     minInlineSize: 0,
@@ -625,11 +623,11 @@ const styles = stylex.create({
     backgroundColor: "transparent",
     color: colorVars["--color-text-primary"],
     fontFamily: awbrnVars.fontUi,
-    fontSize: { default: "28px", [pageLayout.shortMedia]: "26px" },
-    fontStretch: "68%",
-    fontWeight: 800,
+    fontSize: "20px",
+    fontStretch: "125%",
+    fontWeight: 900,
     lineHeight: 1.1,
-    wordSpacing: "0.1em",
+    letterSpacing: "-0.025em",
     outline: {
       default: "none",
       ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
@@ -651,7 +649,7 @@ const styles = stylex.create({
     fontSize: awbrnVars.text13_5,
     fontWeight: 650,
   },
-  postage: {
+  facts: {
     display: "flex",
     alignItems: "center",
     gap: "6px",
@@ -660,11 +658,11 @@ const styles = stylex.create({
     overflow: "hidden",
     color: colorVars["--color-text-secondary"],
   },
-  postageIcon: {
+  factsIcon: {
     color: awbrnVars.textTertiary,
   },
   source: {
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     fontFamily: awbrnVars.fontUi,
     fontSize: awbrnVars.text13_5,
     fontWeight: 650,
@@ -679,20 +677,18 @@ const styles = stylex.create({
     alignItems: "center",
     padding: "28px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "10px",
     borderStyle: "dashed",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
     textAlign: "center",
   },
   phoneTitle: {
-    fontSize: awbrnVars.text26,
+    fontSize: awbrnVars.textTitle,
   },
   phoneWell: {
     boxSizing: "content-box",
     maxInlineSize: "100%",
     padding: "16px",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.ink950,
   },
   phoneWellWidth: (width: number) => ({

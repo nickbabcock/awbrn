@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PHONE_QUERY, SIDEWAYS_WIDE_PHONE_QUERY } from "#/ui/layout.ts";
+import { SIDEWAYS_QUERY, UPRIGHT_PHONE_QUERY } from "#/ui/layout.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 type Size = readonly [width: number, height: number];
@@ -68,7 +68,7 @@ describe("the phone's layouts", () => {
   });
 
   it("reads the same in a script as in a stylesheet", () => {
-    expect(`@media ${PHONE_QUERY}`).toBe(pageLayout.phoneMedia);
-    expect(`@media ${SIDEWAYS_WIDE_PHONE_QUERY}`).toBe(pageLayout.sidewaysWidePhoneMedia);
+    expect(`@media ${UPRIGHT_PHONE_QUERY}`).toBe(pageLayout.uprightPhoneMedia);
+    expect(`@media ${SIDEWAYS_QUERY}`).toBe(pageLayout.sidewaysMedia);
   });
 });
