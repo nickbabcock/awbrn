@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "run_id": "candidate-vs-hard-multiplayer",
-  "candidate": { "kind": "planner", "identifier": "planner-v9", "configuration": "v9" },
+  "candidate": { "kind": "planner", "identifier": "planner-v10", "configuration": "v10" },
   "baseline": { "kind": "ai-profile", "profile_id": "ai-hard-v5" },
   "multiplayer": true,
   "maps": [162795, 168602, 108806, 186800],

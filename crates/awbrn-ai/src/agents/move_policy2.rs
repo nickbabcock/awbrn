@@ -1092,9 +1092,15 @@ impl<const N: usize> TreeModel<N> {
         Ok(Self { trees, forest })
     }
 
-    /// The first row with the highest utility.
-    pub(super) fn best(&self, rows: &[[f32; N]], buffers: &mut ForestBuffers) -> Option<usize> {
-        self.forest.best(rows, |row| self.trees.score(row), buffers)
+    /// The first row with the highest utility, with `noise` added to each.
+    pub(super) fn best(
+        &self,
+        rows: &[[f32; N]],
+        noise: Option<impl Fn(usize) -> f64>,
+        buffers: &mut ForestBuffers,
+    ) -> Option<usize> {
+        self.forest
+            .best(rows, |row| self.trees.score(row), noise, buffers)
     }
 }
 
@@ -1221,6 +1227,8 @@ mod tests {
         assert_scores(&fog_unit_model().trees, "unit2-fog.rows");
     }
 
+    const NO_NOISE: Option<fn(usize) -> f64> = None;
+
     /// The model takes the first row with the highest exact score. The rows are
     /// fixture rows with some values replaced by a threshold of the model or a
     /// value next to it, so that many splits are decided by the smallest margin.
@@ -1266,8 +1274,17 @@ mod tests {
             let expected = scores.iter().position(|score| *score == high);
             ties += usize::from(scores.iter().filter(|score| **score == high).count() > 1);
             for choice in ["first", "second"] {
-                assert_eq!(model.best(&rows, buffers), expected, "{name}, {choice}");
+                let best = model.best(&rows, NO_NOISE, buffers);
+                assert_eq!(best, expected, "{name}, {choice}");
             }
+            // This noise leaves differences that fixed point cannot tell apart.
+            let noise = |row: usize| (row * 7 % 11) as f64 * 1e-9 - scores[row];
+            let sums: Vec<f64> = (0..rows.len())
+                .map(|row| scores[row] + noise(row))
+                .collect();
+            let high = sums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let expected = sums.iter().position(|sum| *sum == high);
+            assert_eq!(model.best(&rows, Some(noise), buffers), expected, "{name}");
         }
         assert!(ties > 10, "{name}: only {ties} ties");
     }
@@ -1291,7 +1308,8 @@ mod tests {
             let leaves = leaves.map(|value| value * 2.0_f64.powi(-29));
             let trees = TreeEnsemble::new(1, &[0, 1], &nodes, &leaves).expect("two trees");
             let model = TreeModel::<1>::new(trees).expect("a model");
-            assert_eq!(model.best(&[[0.0], [1.0]], buffers), Some(best));
+            let chosen = model.best(&[[0.0], [1.0]], NO_NOISE, buffers);
+            assert_eq!(chosen, Some(best));
         }
     }
 

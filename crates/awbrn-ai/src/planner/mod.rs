@@ -28,13 +28,14 @@
 //!      to one ([`silo`]).
 //! 3. Each complete turn gets a score: the position value from
 //!    [`crate::eval`] at the start of the enemy turn, less a fast estimate of
-//!    the enemy reply ([`reply`]). The best plans are then played against a
-//!    simulated Hard reply. A plan can enter this check with a score below the
-//!    seed plan when it is inside the reply window, because the fast estimate
-//!    does not see how the enemy reply changes the board.
-//!    With [`PlannerConfig::rollout`], this check plays more turns after the
-//!    line, for both sides, and scores the position at the end
-//!    ([`RolloutConfig`]).
+//!    the enemy reply ([`reply`]). From the end of each of the best plans, the
+//!    Hard policy then plays more turns of both sides, and the position at the
+//!    end decides ([`RolloutConfig`]). A plan can enter this check with a score
+//!    below the seed plan when it is inside the reply window, because the fast
+//!    estimate does not see how the enemy reply changes the board.
+//!    With [`PlannerConfig::duel`], in a match of two seats, turns sampled
+//!    from the greedy policy join the lines, and a race of the lines takes the
+//!    place of this check ([`SearchConfig`]).
 //! 4. The agent plays the best turn one order at a time. Before each order it
 //!    compares the observed position with the predicted one. A combat roll or
 //!    a fog reveal changes the position, and the agent then plans again from
@@ -48,8 +49,11 @@ mod ferry;
 mod march;
 mod position;
 mod reply;
+mod search;
 mod silo;
+mod turn;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use awvm::commander::Domain;
@@ -72,7 +76,11 @@ use crate::rng::Rng;
 use ferry::ferry_plays;
 use ferry::ferry_plays_with;
 pub use reply::{PropertyValues, ReplyEstimate};
+pub use search::{Duel, SearchConfig};
+pub use turn::Playout;
+use turn::play_turn;
 
+use crate::position_value::ValueModel;
 use crate::replay_score::{ReplayReader, ReplayScore};
 
 /// Everything that decides how the planner plays.
@@ -99,28 +107,18 @@ pub struct PlannerConfig {
     pub plans_per_turn: u32,
     /// The threshold for simulated greedy decisions in one own turn.
     ///
-    /// Each greedy decision in a candidate turn or a simulated reply is
-    /// one decision. When the turn has used this number, the planner starts
-    /// no new candidate, and the agent plays Hard for the rest of the turn.
-    /// A simulation that has started finishes and can exceed the threshold.
+    /// Each greedy decision in a candidate turn and each order of a simulated
+    /// reply is one decision. When the turn has used this number, the planner
+    /// starts no new candidate, and the agent plays Hard for the rest of the
+    /// turn. A simulation that has started finishes and can exceed the threshold,
+    /// as can the last turns of a race ([`TurnPlanner::race`]).
     /// Each combat search phase has a separate bound of 20,000 nodes.
     /// The threshold counts work and not time, so a turn is the same on every
     /// host. A Worker does not advance its clock during computation, so a
     /// wall-clock limit cannot stop a turn there.
     pub turn_work: Option<u64>,
-    /// The threshold in place of [`PlannerConfig::turn_work`] in a match of
-    /// two seats. `None` keeps that threshold.
-    ///
-    /// The maps for two seats hold fewer units, so a decision takes less time
-    /// and a turn can use more of them. A larger match keeps the other
-    /// threshold when only two seats are left, because its armies stay large.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duel_turn_work: Option<u64>,
     /// The score margin an alternative must have over the seed plan.
     pub seed_margin: f64,
-    /// The number of best alternatives that a simulated Hard reply checks
-    /// against the seed plan. Zero turns the check off.
-    pub hard_reply_top: usize,
     /// The largest number of exposed units that get reroute plans in one
     /// decision.
     #[serde(skip_serializing_if = "is_zero")]
@@ -129,19 +127,16 @@ pub struct PlannerConfig {
     #[serde(skip_serializing_if = "is_zero")]
     pub reroute_orders: usize,
     /// How far below the seed score an alternative can be and still enter the
-    /// simulated Hard reply check, in funds.
-    ///
-    /// Only the reply check can choose such an alternative. Without the
-    /// check, an alternative must still be better than the seed plan.
+    /// check of the best lines, in funds. When the check does not run, an
+    /// alternative must be better than the seed plan.
     #[serde(skip_serializing_if = "is_zero_funds")]
     pub reply_window: f64,
     /// The score of active duels without fog, fitted to human replays.
     ///
-    /// When present, it replaces [`PlannerConfig::eval_weights`] at every
+    /// It replaces [`PlannerConfig::eval_weights`] at every
     /// search leaf and reroute screen of such a game. Terminal positions and
     /// other games keep the stock score.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replay_score: Option<ReplayScore>,
+    pub replay_score: ReplayScore,
     /// Whether the agent remembers the enemy in fog ([`crate::fog`]), in a
     /// match of two seats.
     ///
@@ -175,7 +170,7 @@ pub struct PlannerConfig {
     /// - When the seed plan does not win and a power of the seat lets a
     ///   capturer take a whole property in one capture, the planner looks for
     ///   a capture that wins in this turn, with no power and with each legal
-    ///   power. If it finds one, it plays it. The reply check does the same
+    ///   power. If it finds one, it plays it. The rollouts do the same
     ///   for the enemy when it has such a power.
     /// - When a power of the seat lets a capturer take a whole property in
     ///   one capture, a plan over many turns holds the other powers and
@@ -210,7 +205,7 @@ pub struct PlannerConfig {
     /// capture there. A simulated turn that captures such a property then
     /// fails: when the seed plan fails, the plan fails and the greedy policy
     /// plays the decision alone, and a simulated enemy reply that fails
-    /// drops its line from the reply check. With this switch, such a
+    /// drops its line from the check. With this switch, such a
     /// property has the points of an untouched property in the position of
     /// the planner, before it plans and before it compares the view with
     /// the plan. A game without fog does not change.
@@ -219,11 +214,11 @@ pub struct PlannerConfig {
     /// Whether the simulated enemy reply follows a line that ends with an
     /// explicit end of the turn.
     ///
-    /// The reply check applies a second end of the turn after a line whose
+    /// The rollout check applies a second end of the turn after a line whose
     /// last play is the end of the turn, and that second end passes the
     /// enemy turn: the simulated enemy does nothing. The greedy policy plays
     /// such an end of the turn on the last two days of a game with a day
-    /// limit when it saves its funds. With this switch, the reply check
+    /// limit when it saves its funds. With this switch, the check
     /// plays the enemy turn after every line. Use it with a greedy policy
     /// that plays the last two days ([`crate::agents::Weights::play_last_days`]).
     #[serde(skip_serializing_if = "is_false")]
@@ -252,14 +247,12 @@ pub struct PlannerConfig {
     /// [`PlannerConfig::march`].
     #[serde(skip_serializing_if = "is_false")]
     pub march_guard: bool,
-    /// Whether the reply check values our capture of an enemy decisive
+    /// Whether the check of the lines values our capture of an enemy decisive
     /// property that completes in our next turn ([`contest::run_bonus`]).
     #[serde(skip_serializing_if = "is_false")]
     pub run: bool,
-    /// The rollout check that replaces the simulated Hard reply check
-    /// ([`RolloutConfig`]). `None` keeps the reply check.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rollout: Option<RolloutConfig>,
+    /// The check of the best lines.
+    pub rollout: RolloutConfig,
     /// Whether a game of more than two live seats models every seat that
     /// moves before our next turn. Two live seats play as without it.
     #[serde(skip_serializing_if = "is_false")]
@@ -268,54 +261,33 @@ pub struct PlannerConfig {
     /// of both sides fire them ([`silo`]).
     #[serde(skip_serializing_if = "is_false")]
     pub silos: bool,
+    /// What changes in a match of two seats. Other matches play without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duel: Option<Duel>,
 }
 
 /// A check of the best lines that plays more turns after each line.
 ///
-/// It replaces the simulated Hard reply check of
-/// [`PlannerConfig::hard_reply_top`]. The seed plan and the best
-/// [`RolloutConfig::top`] other lines by score enter. From the end of each
-/// line, the greedy policy of the planner ([`PlannerConfig::baseline`],
-/// with the move model when its weights have one) plays
+/// The seed plan and the best [`RolloutConfig::top`] other lines by score
+/// enter. From the end of each line, the greedy policy of the planner plays
 /// [`RolloutConfig::turns`] whole turns, alternating sides: the enemy, then
-/// the own side, then the enemy. Each turn includes the builds and the
-/// powers that the greedy policy plays. With [`RolloutConfig::openings`],
-/// each turn first plays the opening plays that the planner would put before
-/// the greedy policy in its seed plan for that side
-/// ([`TurnPlanner::rollout_opening`]). The position after the last turn is
-/// scored with the leaf score, and the line with the best value wins. With
-/// two turns or more, when that position is at the start of an enemy turn,
-/// the score subtracts the reply estimate, as the score of a line does. A
-/// line ends at the start of the enemy turn, or with the game, so each
-/// rollout turn is a new turn of its side and starts its own turn so far.
-/// The first rollout turn is the enemy turn, unless the extra end of the
-/// turn below passes it.
+/// the own side, then the enemy. The position after the last turn is scored
+/// with the leaf score and the contest terms
+/// ([`TurnPlanner::contest_value`]), and the line with the best value wins.
+/// With two turns or more, when that position is at the start of an enemy
+/// turn, the score subtracts the reply estimate, as the score of a line does.
 ///
-/// The check reads only the position that the planner plans on: in fog,
-/// the observed position of the planning seat, as the reply check does.
-/// Simulation uses mean luck, and the greedy policy takes the order with the
-/// highest utility, so each line has one rollout.
-///
-/// With [`PlannerConfig::contest`] and [`PlannerConfig::run`], the value of
-/// a position at the start of our turn, after a rollout of one or three
-/// turns, has the contest terms of the reply check
-/// ([`TurnPlanner::contest_value`]). A rollout of one turn with no opening
-/// plays is that reply check. A rollout of two turns ends at the
-/// start of an enemy turn, where the reply estimate subtracted from the
-/// value has the contest terms of the estimate
-/// ([`reply::ReplyOptions::contest`]).
-///
-/// With [`PlannerConfig::last_days`], a line that ends with an explicit end
-/// of the turn gets no extra end of the turn, as in the reply check, so the
-/// first rollout turn is the enemy turn. The rollouts do not spend the node
-/// budget; [`RolloutConfig::top`] bounds them.
+/// The check reads only the position that the planner plans on: in fog, the
+/// observed position of the planning seat. Simulation uses mean luck, and the
+/// greedy policy takes the order with the highest utility, so each line has
+/// one rollout. The rollouts do not spend the node budget;
+/// [`RolloutConfig::top`] bounds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct RolloutConfig {
     /// The whole turns played after the own turn of a line. One is the
     /// enemy reply only, two add an own turn, three add another enemy turn.
     pub turns: u8,
     /// The number of best lines other than the seed plan that get rollouts.
-    /// Zero checks every line that is inside the reply window.
     pub top: usize,
     /// Whether each rollout turn plays the opening plays of the planner for
     /// its side before the greedy policy: a capture that wins at once, the
@@ -325,6 +297,14 @@ pub struct RolloutConfig {
 }
 
 impl RolloutConfig {
+    /// The rollout of `planner-v8`: the enemy reply after the seed and the 16
+    /// best lines.
+    pub const REPLY: Self = Self {
+        turns: 1,
+        top: 16,
+        openings: false,
+    };
+
     /// The rollout of `planner-v9`: three turns after each line, the seed
     /// and the 16 best lines, with the opening plays.
     pub const THREE_TURNS: Self = Self {
@@ -369,8 +349,8 @@ impl PlannerConfig {
     /// - The march plan ([`PlannerConfig::march`]).
     ///
     /// A power that the march plan holds gets no plan at a later
-    /// position, and on a swing turn the power stays first. One plan uses at
-    /// most 215 nodes, so use a node budget of 256.
+    /// position, and on a swing turn the power stays first. Use a node budget
+    /// of 256, which no plan reaches.
     pub(crate) const V8: Self = Self {
         identifier: "planner-v8",
         baseline: crate::profile::V8_GREEDY_CONFIG,
@@ -386,13 +366,11 @@ impl PlannerConfig {
         block_plans: 12,
         plans_per_turn: 48,
         turn_work: None,
-        duel_turn_work: None,
         seed_margin: 0.0,
-        hard_reply_top: 16,
         reroute_units: 12,
         reroute_orders: 12,
         reply_window: 20_000.0,
-        replay_score: Some(ReplayScore::CUP_3_4),
+        replay_score: ReplayScore::CUP_3_4,
         fog_memory: false,
         ferry: true,
         march: true,
@@ -401,9 +379,10 @@ impl PlannerConfig {
         contest: false,
         march_guard: false,
         run: false,
-        rollout: None,
+        rollout: RolloutConfig::REPLY,
         rounds: false,
         silos: false,
+        duel: None,
     };
 
     /// planner-v8 with the move model fitted to human unit orders at
@@ -433,28 +412,53 @@ impl PlannerConfig {
     /// - The contest of decisive captures: [`PlannerConfig::fog_repair`],
     ///   [`PlannerConfig::last_days`], [`PlannerConfig::contest`],
     ///   [`PlannerConfig::march_guard`] and [`PlannerConfig::run`].
-    /// - The rollout check of three turns ([`RolloutConfig::THREE_TURNS`]) in
-    ///   place of the Hard reply check.
+    /// - Rollouts of three turns ([`RolloutConfig::THREE_TURNS`]).
     /// - The fog memory with two seats ([`PlannerConfig::fog_memory`]).
     /// - Missile silos ([`PlannerConfig::silos`]).
-    /// - The work thresholds [`TURN_WORK_V9`] and [`DUEL_TURN_WORK_V9`].
+    /// - The work threshold [`TURN_WORK_V9`].
     ///
     /// Use a node budget of 256. The rollouts do not spend it, and a turn
     /// takes several times as long as a turn of planner-v8-move.
     pub const V9: Self = Self {
         identifier: "planner-v9",
         turn_work: Some(TURN_WORK_V9),
-        duel_turn_work: Some(DUEL_TURN_WORK_V9),
         baseline: crate::profile::V9_GREEDY_CONFIG,
         fog_repair: true,
         last_days: true,
         contest: true,
         march_guard: true,
         run: true,
-        rollout: Some(RolloutConfig::THREE_TURNS),
+        rollout: RolloutConfig::THREE_TURNS,
         fog_memory: true,
         silos: true,
         ..Self::V8
+    };
+
+    /// planner-v9 with these changes in a match of two seats. Other matches
+    /// play as planner-v9.
+    ///
+    /// - Lines sampled from the greedy policy, the rest of the last plan as a
+    ///   line, fewer kill and reroute plans, and a race of the lines in place
+    ///   of the rollout check ([`SearchConfig`]).
+    /// - The fitted value of a position ([`Duel::value`]).
+    /// - A plan goes on after a luck roll that changes no more than one shown
+    ///   health point ([`SearchConfig::keep_within`]).
+    pub const V10: Self = Self {
+        identifier: "planner-v10",
+        duel: Some(Duel {
+            search: SearchConfig {
+                kill_plans: 3,
+                reroutes: 3,
+                samples: 14,
+                noise: 0.4,
+                lines: 16,
+                finalists: 6,
+                turns: 3,
+                keep_within: 10,
+            },
+            value: ValueModel::Fitted,
+        }),
+        ..Self::V9
     };
 
     /// planner-v9 that models every seat of a round in games of more than
@@ -466,11 +470,15 @@ impl PlannerConfig {
         ..Self::V9
     };
 
-    /// The work threshold of a turn in `state`.
-    fn work_limit(&self, state: &State) -> Option<u64> {
-        self.duel_turn_work
-            .filter(|_| state.players.len() <= 2)
-            .or(self.turn_work)
+    /// The reader of the replay score. The position value is fitted to the
+    /// readings of that of planner-v10.
+    pub fn reader(&self) -> ReplayReader {
+        ReplayReader::new(self.replay_score, self.baseline.weights.commander_effects)
+    }
+
+    /// [`PlannerConfig::duel`] of a match with `seats` seats.
+    fn duel(&self, seats: usize) -> Option<Duel> {
+        self.duel.filter(|_| seats == 2)
     }
 
     /// Whether a match with these settings and seats uses the fog memory.
@@ -504,22 +512,18 @@ impl PlannerConfig {
 /// reach it.
 pub const TURN_WORK_V8_MOVE: u64 = 20_000;
 
-/// The work threshold of [`PlannerConfig::V9`] with more than two seats, in
-/// simulated greedy decisions and reroute screens.
+/// The work threshold of [`PlannerConfig::V9`], in simulated greedy decisions
+/// and reroute screens.
 ///
 /// It keeps the longest turns of maps for five and six seats near 10 seconds
 /// in Wasm, where one decision of such a turn takes 0.4 to 0.7 ms, and up to
 /// 1.2 ms in fog.
 pub const TURN_WORK_V9: u64 = 8_000;
 
-/// The work threshold of [`PlannerConfig::V9`] in a match of two seats, for
-/// turns near the same time: one decision of the longest turns takes 0.4 ms
-/// without fog. In fog, [`PlannerConfig::fog_memory`] makes a decision about
-/// 14% more work for the host on average.
-pub const DUEL_TURN_WORK_V9: u64 = 16_000;
-
 /// Which generator made a plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Generator {
     Seed,
@@ -534,6 +538,10 @@ pub enum Generator {
     Contest,
     /// A silo strike or a move toward a silo ([`silo`]).
     Silo,
+    /// The seed policy with noise ([`SearchConfig::samples`]).
+    Sample,
+    /// The rest of the last plan of the turn.
+    Carry,
 }
 
 /// Counters for one agent over a match.
@@ -545,29 +553,9 @@ pub struct PlannerStats {
     pub evaluations: u64,
     /// Complete candidate turns scored.
     pub candidates: u64,
-    /// Plans where the seed won.
-    pub chose_seed: u64,
-    /// Plans where a kill plan won.
-    pub chose_kill: u64,
-    /// Plans where a safety plan won.
-    pub chose_safety: u64,
-    /// Plans where a block plan won.
-    pub chose_block: u64,
-    /// Plans where a reroute plan won.
+    /// The plans that each generator won.
     #[serde(default)]
-    pub chose_reroute: u64,
-    /// Plans where a power plan won.
-    #[serde(default)]
-    pub chose_power: u64,
-    /// Plans where a winning capture of [`march::win_now`] won.
-    #[serde(default, skip_serializing_if = "is_zero_count")]
-    pub chose_march: u64,
-    /// Plans where a contest plan of [`contest::plays`] won.
-    #[serde(default, skip_serializing_if = "is_zero_count")]
-    pub chose_contest: u64,
-    /// Plans where a silo plan of [`silo`] won.
-    #[serde(default, skip_serializing_if = "is_zero_count")]
-    pub chose_silo: u64,
+    pub chosen: BTreeMap<Generator, u64>,
     /// Plans in which the march plan of [`march::prepare`] was live.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub march_live: u64,
@@ -591,7 +579,7 @@ pub struct PlannerStats {
     pub work: u64,
     /// The most simulated greedy decisions in one own turn.
     pub max_turn_work: u64,
-    /// Plans with a rollout check ([`PlannerConfig::rollout`]).
+    /// Plans with a rollout check or a race.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub rollout_checks: u64,
     /// Rollouts that failed: a simulated order was refused.
@@ -607,15 +595,7 @@ impl PlannerStats {
             plans,
             evaluations,
             candidates,
-            chose_seed,
-            chose_kill,
-            chose_safety,
-            chose_block,
-            chose_reroute,
-            chose_power,
-            chose_march,
-            chose_contest,
-            chose_silo,
+            chosen,
             march_live,
             swing_live,
             swing_fired,
@@ -631,15 +611,9 @@ impl PlannerStats {
         self.plans += plans;
         self.evaluations += evaluations;
         self.candidates += candidates;
-        self.chose_seed += chose_seed;
-        self.chose_kill += chose_kill;
-        self.chose_safety += chose_safety;
-        self.chose_block += chose_block;
-        self.chose_reroute += chose_reroute;
-        self.chose_power += chose_power;
-        self.chose_march += chose_march;
-        self.chose_contest += chose_contest;
-        self.chose_silo += chose_silo;
+        for (generator, plans) in chosen {
+            *self.chosen.entry(*generator).or_default() += plans;
+        }
         self.march_live += march_live;
         self.swing_live += swing_live;
         self.swing_fired += swing_fired;
@@ -681,6 +655,44 @@ struct Line {
     penalty: f64,
 }
 
+/// Another plan before it is played.
+#[derive(Debug, PartialEq)]
+struct Alternative {
+    generator: Generator,
+    /// The plays that come before those of the Hard policy.
+    prefix: Vec<Play>,
+    start: Start,
+}
+
+/// What comes before the prefix of an [`Alternative`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// The opening plays and the power of the seed plan ([`alternative_plays`]).
+    Opening,
+    /// Nothing: the prefix copies the seed plan, but puts its power later. The
+    /// line must gain [`POWER_LATER_MARGIN`].
+    LaterPower,
+    /// Nothing.
+    Alone,
+}
+
+impl Alternative {
+    const fn new(generator: Generator, prefix: Vec<Play>) -> Self {
+        Self {
+            generator,
+            prefix,
+            start: Start::Opening,
+        }
+    }
+}
+
+/// Without a check of the lines, only one with a score above `better` replaces
+/// the seed plan. `contenders` are sorted by score.
+fn unchecked(seed: Line, contenders: Vec<Line>, better: f64) -> Line {
+    let best = contenders.into_iter().next();
+    best.filter(|line| line.score > better).unwrap_or(seed)
+}
+
 /// How much better than the power first a later position of the power must
 /// be, in funds, with [`crate::agents::Weights::power_policy`].
 ///
@@ -702,7 +714,7 @@ pub struct PlannerAgent {
     rollout: Option<GreedyAgent>,
     observed: Option<Session>,
     evaluator: Evaluator,
-    replay: Option<ReplayReader>,
+    replay: ReplayReader,
     plan: Vec<Play>,
     positions: Vec<State>,
     next: usize,
@@ -724,6 +736,8 @@ pub struct PlannerAgent {
     /// the host drops without a report, does not.
     played: TurnLog,
     played_pending: Option<LogEntry>,
+    /// The rest of the plan that a surprise ended.
+    carry: Vec<Play>,
 }
 
 /// The own power meter at the start of the recent own turns, for the march
@@ -795,10 +809,7 @@ impl PlannerAgent {
             rollout: None,
             observed: None,
             evaluator: Evaluator::new(config.eval_weights),
-            replay: config.replay_score.map(|score| {
-                ReplayReader::new(score)
-                    .with_commander_effects(config.baseline.weights.commander_effects)
-            }),
+            replay: config.reader(),
             plan: Vec::new(),
             positions: Vec::new(),
             next: 0,
@@ -812,6 +823,7 @@ impl PlannerAgent {
             hold: None,
             played: TurnLog::new(),
             played_pending: None,
+            carry: Vec::new(),
         }
     }
 
@@ -837,6 +849,7 @@ impl PlannerAgent {
             self.hold = None;
             self.played.clear();
             self.played_pending = None;
+            self.carry.clear();
         }
     }
 
@@ -868,13 +881,22 @@ impl PlannerAgent {
         self.fog.as_ref().map(|(_, estimate)| Arc::clone(estimate))
     }
 
-    fn may_plan(&self, state: &State) -> bool {
-        if self.plans_this_turn >= self.config.plans_per_turn {
-            return false;
-        }
-        self.config
-            .work_limit(state)
-            .is_none_or(|limit| self.work_this_turn < limit)
+    fn may_plan(&self) -> bool {
+        self.plans_this_turn < self.config.plans_per_turn
+            && self
+                .config
+                .turn_work
+                .is_none_or(|limit| self.work_this_turn < limit)
+    }
+
+    /// The position with the hidden enemy that the fog memory models, when the
+    /// agent plans on one.
+    fn modeled(&self, session: &Session) -> Option<Session> {
+        self.remembers(session.state()).then(|| {
+            let mut state = self.memory.planning_state(session.state());
+            self.memory.add_reserve(&mut state);
+            Session::new(state)
+        })
     }
 
     /// Build a plan for the position in `session` and keep it.
@@ -890,22 +912,23 @@ impl PlannerAgent {
             .seat(&session.state().turn.active_player)?;
         let work_left = self
             .config
-            .work_limit(session.state())
+            .turn_work
             .map(|limit| limit.saturating_sub(self.work_this_turn));
-        let modeled = self.remembers(session.state()).then(|| {
-            let mut state = self.memory.planning_state(session.state());
-            self.memory.add_reserve(&mut state);
-            Session::new(state)
-        });
+        let modeled = self.modeled(session);
         let planning = modeled.as_ref().unwrap_or(session);
+        let carry = std::mem::take(&mut self.carry);
         let mut planner = TurnPlanner {
             config: &self.config,
+            duel: self
+                .config
+                .duel(session.state().players.len())
+                .map(|duel| duel.after(self.plans_this_turn, session.state().settings.fog)),
             played: &self.played,
             rollout: self.rollout.take(),
             seed: Rng::mix(self.seed ^ u64::from(self.plans_this_turn)),
             seat,
             evaluator: &mut self.evaluator,
-            replay: self.replay.as_mut(),
+            replay: &mut self.replay,
             candidates: 0,
             work: 0,
             work_left,
@@ -918,6 +941,7 @@ impl PlannerAgent {
             },
             rollout_stats: RolloutStats::default(),
             decisions: DecisionMemo::default(),
+            carry: &carry,
         };
         let line = planner.plan(planning);
         self.hold = planner.march.hold;
@@ -945,17 +969,7 @@ impl PlannerAgent {
             modeled.is_some(),
             self.config.fog_repair,
         )?;
-        match line.generator {
-            Generator::Seed => self.stats.chose_seed += 1,
-            Generator::Kill => self.stats.chose_kill += 1,
-            Generator::Safety => self.stats.chose_safety += 1,
-            Generator::Block => self.stats.chose_block += 1,
-            Generator::Reroute => self.stats.chose_reroute += 1,
-            Generator::Power => self.stats.chose_power += 1,
-            Generator::March => self.stats.chose_march += 1,
-            Generator::Contest => self.stats.chose_contest += 1,
-            Generator::Silo => self.stats.chose_silo += 1,
-        }
+        *self.stats.chosen.entry(line.generator).or_default() += 1;
         self.plan = line.plays;
         self.positions = positions;
         self.next = 0;
@@ -964,6 +978,37 @@ impl PlannerAgent {
 }
 
 impl PlannerAgent {
+    /// Keep the rest of the plan after a small luck change
+    /// ([`SearchConfig::keep_within`]), when each of its plays is still legal.
+    fn keep_plan(&mut self, session: &Session) -> bool {
+        let within = self
+            .config
+            .duel(session.state().players.len())
+            .map_or(0, |duel| duel.search.keep_within);
+        let small = within > 0
+            && self
+                .positions
+                .get(self.next)
+                .is_some_and(|expected| search::luck_change(expected, session.state(), within));
+        if !small || self.next >= self.plan.len() {
+            return false;
+        }
+        let modeled = self.modeled(session);
+        let rest = &self.plan[self.next..];
+        let Some(positions) = line_positions(
+            modeled.as_ref().unwrap_or(session),
+            rest,
+            modeled.is_some(),
+            self.config.fog_repair,
+        ) else {
+            return false;
+        };
+        self.plan = rest.to_vec();
+        self.positions = positions;
+        self.next = 0;
+        true
+    }
+
     fn act_observed(
         &mut self,
         view: &Observation,
@@ -1012,16 +1057,16 @@ impl PlannerAgent {
             .positions
             .get(self.next)
             .is_some_and(|expected| position::matches(expected, session.state()));
-        if !on_plan {
+        if !on_plan && !self.keep_plan(session) {
             if !self.positions.is_empty() {
                 self.stats.mismatches += 1;
+                self.carry = self.plan.split_off(self.next.min(self.plan.len()));
             }
             self.plan.clear();
             self.positions.clear();
             self.next = 0;
             let fog = self.fog_estimate(session);
-            if !self.may_plan(session.state()) || self.build(session, budget, fog.clone()).is_none()
-            {
+            if !self.may_plan() || self.build(session, budget, fog.clone()).is_none() {
                 self.stats.fallbacks += 1;
                 self.fallback.set_fog(fog);
                 self.fallback.set_power_hold(self.hold);
@@ -1110,6 +1155,8 @@ impl Agent for PlannerAgent {
 struct TurnPlanner<'a> {
     rollout: Option<GreedyAgent>,
     config: &'a PlannerConfig,
+    /// [`PlannerConfig::duel`], for the plans of this turn so far.
+    duel: Option<Duel>,
     /// The unit orders of this turn before the position of the plan. Each
     /// own line starts from it, for a greedy policy that reads the turn so
     /// far.
@@ -1117,7 +1164,7 @@ struct TurnPlanner<'a> {
     seed: u64,
     seat: PlayerIdx,
     evaluator: &'a mut Evaluator,
-    replay: Option<&'a mut ReplayReader>,
+    replay: &'a mut ReplayReader,
     candidates: u64,
     /// Simulated greedy decisions in this call.
     work: u64,
@@ -1133,6 +1180,8 @@ struct TurnPlanner<'a> {
     /// The simulated greedy decisions of this call, for the decisions that
     /// repeat one of them.
     decisions: DecisionMemo,
+    /// The rest of the last plan of this turn, or empty.
+    carry: &'a [Play],
 }
 
 /// The rollout counters of one planning call.
@@ -1167,17 +1216,14 @@ struct MarchTurn {
 
 impl TurnPlanner<'_> {
     fn leaf_value(&mut self, session: &Session) -> f64 {
-        let teams = self.rounds(session.state());
-        match self.replay.as_deref_mut() {
-            Some(replay) if ReplayScore::applies(session.state()) => {
-                Evaluator::terminal_value(session.state(), self.seat)
-                    .unwrap_or_else(|| replay.value_in(session, self.seat))
-            }
-            Some(replay) if teams && ReplayScore::applies_to_teams(session.state()) => {
-                Evaluator::terminal_value(session.state(), self.seat)
-                    .unwrap_or_else(|| replay.team_value_in(session, self.seat))
-            }
-            _ => self.evaluator.value_in(session, self.seat),
+        let state = session.state();
+        let terminal = || Evaluator::terminal_value(state, self.seat);
+        if ReplayScore::applies(state) {
+            terminal().unwrap_or_else(|| self.replay.value_in(session, self.seat))
+        } else if self.rounds(state) && ReplayScore::applies_to_teams(state) {
+            terminal().unwrap_or_else(|| self.replay.team_value_in(session, self.seat))
+        } else {
+            self.evaluator.value_in(session, self.seat)
         }
     }
 
@@ -1186,16 +1232,13 @@ impl TurnPlanner<'_> {
         self.config.rounds && live_seats(state) > 2
     }
 
-    fn plan(&mut self, root: &Session) -> Option<Line> {
-        let mut session = Session::new(root.state().clone());
-        // The opening plays come first in the lines of this call. On a swing
-        // turn they are the power and its captures, then the ferry plays.
-        // On other turns they are the ferry plays, then the moves of the march
-        // plan that steer capturers. The line of a capture that wins at once
-        // has no opening plays. An alternative can leave out some opening
-        // plays ([`alternative_plays`]). `fixed` is the number of opening plays
-        // that every alternative keeps: the power and the captures of a swing
-        // turn.
+    /// The plays that come first in the lines of this call, and how many of them
+    /// every alternative keeps ([`alternative_plays`]).
+    ///
+    /// On a swing turn they are the power and its captures, which every
+    /// alternative keeps, then the ferry plays. On other turns they are the
+    /// ferry plays, then the moves of the march plan that steer capturers.
+    fn opening(&mut self, root: &Session) -> (Vec<Play>, usize) {
         let mut fixed = 0;
         let mut opening = if self.config.ferry {
             ferry_plays_with(root, self.rounds(root.state()))
@@ -1242,6 +1285,12 @@ impl TurnPlanner<'_> {
                 opening.splice(0..0, std::iter::once(play).chain(captures));
             }
         }
+        (opening, fixed)
+    }
+
+    fn plan(&mut self, root: &Session) -> Option<Line> {
+        let mut session = Session::new(root.state().clone());
+        let (opening, fixed) = self.opening(root);
         let seed = self.line(&mut session, Generator::Seed, &opening)?;
         if self.config.march
             && Evaluator::terminal_value(&seed.end_state, self.seat)
@@ -1255,33 +1304,18 @@ impl TurnPlanner<'_> {
         {
             return Some(line);
         }
-        let mut best = seed;
-        let seed_score = best.score;
-
-        // Each alternative is the generator, the prefix, whether the opening
-        // plays that `alternative_plays` keeps go before the prefix, and
-        // whether it puts the power later than the seed plan does. A prefix
-        // that copies the seed plan already has the opening plays.
-        let mut alternatives: Vec<(Generator, Vec<Play>, bool, bool)> = Vec::new();
-        let placing = self.config.baseline.weights.power_policy;
-        if placing && !self.out_of_work() {
-            // The power plans come first: they are few, and a work limit must
-            // not stop them.
-            alternatives.extend(
-                self.placements(&session, &best)
-                    .into_iter()
-                    .map(|(prefix, opening, later)| (Generator::Power, prefix, opening, later)),
-            );
+        let alternatives = self.alternatives(&mut session, &seed);
+        if self.out_of_work() {
+            return Some(seed);
         }
         // With the power first, the other plans also use the power of the
         // seed plan before their own orders, except a plan that uses a power
         // of its own ([`alternative_plays`]). On a swing turn of the march
         // plan, the opening plays start with the power already, so the plans
         // do not add a second power.
-        let swing_fired = self.march.swing_fired;
-        let first_power = (placing && !swing_fired)
+        let first_power = (self.config.baseline.weights.power_policy && !self.march.swing_fired)
             .then(|| {
-                best.plays.iter().find(|play| match play.kind() {
+                seed.plays.iter().find(|play| match play.kind() {
                     OrderKind::Power(level) => {
                         crate::power::power_use(true, session.state(), self.seat, level)
                             == crate::power::PowerUse::First
@@ -1291,16 +1325,89 @@ impl TurnPlanner<'_> {
             })
             .flatten()
             .copied();
+        let better = seed.score + self.config.seed_margin;
+        let floor = better - self.config.reply_window;
+        let seed_meter = self.meter_term(&seed.end_state);
+        let mut contenders: Vec<Line> = Vec::new();
+        for Alternative {
+            generator,
+            prefix,
+            start,
+        } in alternatives
+        {
+            if self.out_of_work() {
+                break;
+            }
+            let prefix = match start {
+                Start::Opening => {
+                    alternative_plays(root.state(), &opening, fixed, first_power, prefix)
+                }
+                Start::LaterPower | Start::Alone => prefix,
+            };
+            let Some(mut line) = self.line(&mut session, generator, &prefix) else {
+                continue;
+            };
+            if start == Start::LaterPower {
+                line.penalty = POWER_LATER_MARGIN + self.meter_term(&line.end_state) - seed_meter;
+                line.score -= line.penalty;
+            }
+            contenders.push(line);
+        }
+        if let Some(duel) = self.duel {
+            contenders.extend(self.samples(&mut session, &opening, &duel.search));
+        }
+        contenders.retain(|line| line.score > floor);
+        if self.duel.is_some() {
+            // The race has few lines, so each has its own end.
+            for line in std::mem::take(&mut contenders) {
+                if std::iter::once(&seed)
+                    .chain(&contenders)
+                    .all(|other| other.end_state != line.end_state)
+                {
+                    contenders.push(line);
+                }
+            }
+        }
+        contenders.sort_by(|left, right| right.score.total_cmp(&left.score));
+        Some(if contenders.is_empty() {
+            seed
+        } else if self.work_spent() {
+            unchecked(seed, contenders, better)
+        } else if let Some(duel) = self.duel {
+            self.race(&mut session, seed, contenders, &duel)
+        } else {
+            self.rollout_check(&mut session, seed, contenders, self.config.rollout)
+        })
+    }
+
+    /// The other plans of this call, in the order that they play until the work
+    /// ends.
+    fn alternatives(&mut self, session: &mut Session, seed: &Line) -> Vec<Alternative> {
+        let mut alternatives = Vec::new();
+        if self.duel.is_some() && !self.carry.is_empty() {
+            alternatives.push(Alternative {
+                generator: Generator::Carry,
+                prefix: self.carry.to_vec(),
+                start: Start::Alone,
+            });
+        }
+        // The power plans are few.
+        if self.config.baseline.weights.power_policy && !self.out_of_work() {
+            alternatives.extend(self.placements(session, seed));
+        }
         if self.config.silos {
             alternatives.extend(
-                silo::launches(&session, self.seat)
+                silo::launches(session, self.seat)
                     .into_iter()
-                    .chain(silo::approaches(&session, self.seat))
-                    .map(|play| (Generator::Silo, vec![play], true, false)),
+                    .chain(silo::approaches(session, self.seat))
+                    .map(|play| Alternative::new(Generator::Silo, vec![play])),
             );
         }
-        if !self.out_of_work() && self.config.kill_plans > 0 {
-            let options = combat::attack_options(&session);
+        let kill_plans = self
+            .duel
+            .map_or(self.config.kill_plans, |duel| duel.search.kill_plans);
+        if !self.out_of_work() && kill_plans > 0 {
+            let options = combat::attack_options(session);
             let kills = combat::kills(&options);
             let capturers = if self.config.contest {
                 contest::capturers_near(session.state(), self.seat)
@@ -1335,11 +1442,11 @@ impl TurnPlanner<'_> {
                         })
                         .collect::<Option<Vec<_>>>();
                     if let Some(plays) = plays {
-                        alternatives.push((Generator::Contest, plays, true, false));
+                        alternatives.push(Alternative::new(Generator::Contest, plays));
                     }
                 }
             }
-            for mut plan in combat::plans(&kills, self.config.kill_plans) {
+            for mut plan in combat::plans(&kills, kill_plans) {
                 // With the contest switch, the kill of a capturer near a
                 // decisive property comes first, so that the other units can
                 // still finish it when a roll leaves it alive.
@@ -1363,119 +1470,48 @@ impl TurnPlanner<'_> {
                     })
                     .collect::<Option<Vec<_>>>();
                 if let Some(plays) = plays {
-                    alternatives.push((Generator::Kill, plays, true, false));
+                    alternatives.push(Alternative::new(Generator::Kill, plays));
                 }
             }
         }
         if self.out_of_work() {
-            return Some(best);
+            return alternatives;
         }
-        for unit in best.reply.destroyed.iter().take(self.config.safety_plans) {
-            if let Some(play) = hold(&session, *unit) {
-                alternatives.push((Generator::Safety, vec![play], true, false));
+        for unit in seed.reply.destroyed.iter().take(self.config.safety_plans) {
+            if let Some(play) = hold(session, *unit) {
+                alternatives.push(Alternative::new(Generator::Safety, vec![play]));
             }
         }
-        for cell in best.reply.threatened.iter().take(self.config.block_plans) {
-            if let Some(play) = block(&session, self.seat, *cell) {
-                alternatives.push((Generator::Block, vec![play], true, false));
+        for cell in seed.reply.threatened.iter().take(self.config.block_plans) {
+            if let Some(play) = block(session, self.seat, *cell) {
+                alternatives.push(Alternative::new(Generator::Block, vec![play]));
             }
         }
         if self.config.contest {
             alternatives.extend(
-                contest::plays(&session, self.seat, &best.reply.threatened)
+                contest::plays(session, self.seat, &seed.reply.threatened)
                     .into_iter()
-                    .filter(|play| best.plays.first() != Some(play))
-                    .map(|play| (Generator::Contest, vec![play], true, false)),
+                    .filter(|play| seed.plays.first() != Some(play))
+                    .map(|play| Alternative::new(Generator::Contest, vec![play])),
             );
         }
         // Reroutes come last: a block can save the headquarters, and a work
         // limit must not stop it.
-        for play in self.reroutes(&mut session, &best) {
-            alternatives.push((Generator::Reroute, vec![play], true, false));
+        for play in self.reroutes(session, seed) {
+            alternatives.push(Alternative::new(Generator::Reroute, vec![play]));
         }
-
-        let better = seed_score + self.config.seed_margin;
-        let mut contenders: Vec<Line> = Vec::new();
-        let seed_meter = self.meter_term(&best.end_state);
-        for (generator, prefix, opening_first, later) in alternatives {
-            if self.out_of_work() {
-                break;
-            }
-            // A prefix that puts the power later has no opening plays and no
-            // seed power: it copies the seed plan.
-            let prefix = if opening_first {
-                let power = if later { None } else { first_power };
-                alternative_plays(root.state(), &opening, fixed, power, prefix)
-            } else {
-                prefix
-            };
-            let Some(mut line) = self.line(&mut session, generator, &prefix) else {
-                continue;
-            };
-            if later {
-                line.penalty = POWER_LATER_MARGIN + self.meter_term(&line.end_state) - seed_meter;
-                line.score -= line.penalty;
-            }
-            if line.score > better - self.config.reply_window {
-                contenders.push(line);
-            }
-        }
-        contenders.sort_by(|left, right| right.score.total_cmp(&left.score));
-        // Without the reply check, only a contender above the seed can win.
-        let unchecked = |contenders: Vec<Line>, seed: Line| {
-            Some(
-                contenders
-                    .into_iter()
-                    .find(|line| line.score > better)
-                    .unwrap_or(seed),
-            )
-        };
-        if contenders.is_empty() {
-            return Some(best);
-        }
-        if let Some(rollout) = self.config.rollout {
-            if self.work_left.is_some_and(|left| self.work >= left) {
-                return unchecked(contenders, best);
-            }
-            return Some(self.rollout_check(&mut session, best, contenders, rollout));
-        }
-        if self.config.hard_reply_top == 0 {
-            return unchecked(contenders, best);
-        }
-
-        // Play the Hard reply for the seed and the best contenders, and keep
-        // the line with the best position after that reply. A line with a
-        // later power position must also gain its penalty there.
-        if self.out_of_work() || self.nodes_left < 2 {
-            return unchecked(contenders, best);
-        }
-        contenders.truncate(self.config.hard_reply_top.min(self.nodes_left as usize - 1));
-        let Some(mut best_value) = self.replied_value(&mut session, &best) else {
-            return unchecked(contenders, best);
-        };
-        for line in contenders {
-            if self.out_of_work() {
-                break;
-            }
-            if let Some(value) = self.replied_value(&mut session, &line)
-                && value - line.penalty > best_value
-            {
-                best_value = value - line.penalty;
-                best = line;
-            }
-        }
-        Some(best)
+        alternatives
     }
 
     /// The power meter term of the replay score in `state`, or zero when the
     /// replay score does not apply.
     fn meter_term(&self, state: &State) -> f64 {
-        match self.replay.as_deref() {
-            Some(replay) if ReplayScore::applies(state) => replay.meter_term(state, self.seat),
-            Some(replay) if self.rounds(state) && ReplayScore::applies_to_teams(state) => {
-                replay.team_meter_term(state, self.seat)
-            }
-            _ => 0.0,
+        if ReplayScore::applies(state) {
+            self.replay.meter_term(state, self.seat)
+        } else if self.rounds(state) && ReplayScore::applies_to_teams(state) {
+            self.replay.team_meter_term(state, self.seat)
+        } else {
+            0.0
         }
     }
 
@@ -1506,22 +1542,23 @@ impl TurnPlanner<'_> {
     /// ([`MarchTurn::hold`]) gets no prefix. On a swing turn of the march plan
     /// ([`MarchTurn::swing_fired`]), this returns no prefix.
     ///
-    /// Each prefix comes with two flags: whether the opening plays go before
-    /// it, and whether it puts the power later than the seed plan does. A
-    /// prefix that copies the seed plan has the opening plays already.
-    ///
     /// Known limit: the prefixes after the attacks and after the unit orders
     /// keep only the first play of each unit, and no build. Thus they do not
     /// keep the unload of a ferry or the build of its transport, and the Hard
     /// policy must find these orders again.
-    fn placements(&self, session: &Session, seed: &Line) -> Vec<(Vec<Play>, bool, bool)> {
+    fn placements(&self, session: &Session, seed: &Line) -> Vec<Alternative> {
         // On a swing turn of the march plan, the opening plays start with the
         // power and the captures that need it. The placement does not move
         // that power.
         if self.march.swing_fired {
             return Vec::new();
         }
-        let mut prefixes: Vec<(Vec<Play>, bool, bool)> = Vec::new();
+        let mut plans = Vec::new();
+        let later = |prefix| Alternative {
+            generator: Generator::Power,
+            prefix,
+            start: Start::LaterPower,
+        };
         for power in powers(session) {
             let OrderKind::Power(level) = power.kind() else {
                 continue;
@@ -1546,7 +1583,7 @@ impl TurnPlanner<'_> {
             if !seed.plays.contains(&power) {
                 // The seed plan uses the other power first. This power is
                 // tried first only.
-                prefixes.push((vec![power], true, false));
+                plans.push(Alternative::new(Generator::Power, vec![power]));
                 continue;
             }
             let units = first_orders(&seed.plays);
@@ -1557,7 +1594,7 @@ impl TurnPlanner<'_> {
             {
                 let mut prefix = units[..=last_attack].to_vec();
                 prefix.push(power);
-                prefixes.push((prefix, false, true));
+                plans.push(later(prefix));
             }
             let builds: Vec<Play> = seed
                 .plays
@@ -1568,17 +1605,17 @@ impl TurnPlanner<'_> {
             if !units.is_empty() {
                 let mut prefix = units.clone();
                 prefix.push(power);
-                prefixes.push((prefix, false, true));
+                plans.push(later(prefix));
             }
             if !builds.is_empty() && !units.is_empty() {
                 let mut prefix = units;
                 prefix.extend(builds);
                 prefix.push(power);
-                prefixes.push((prefix, false, true));
+                plans.push(later(prefix));
             }
         }
-        prefixes.dedup();
-        prefixes
+        plans.dedup();
+        plans
     }
 
     /// Other orders for the units that the seed plan leaves most exposed.
@@ -1589,8 +1626,9 @@ impl TurnPlanner<'_> {
     /// The screen keeps the best order of each kind: one wait, one capture,
     /// and one attack for each target. Many waits often get the same score,
     /// and the plans must not all be retreats. The best of these orders that
-    /// are not in the seed plan are returned. Each screened order is one unit
-    /// of work. The session is back at its start position when this returns.
+    /// are not in the seed plan are returned, the best of all units with
+    /// [`SearchConfig::reroutes`]. Each screened order is one unit of work.
+    /// The session is back at its start position when this returns.
     fn reroutes(&mut self, session: &mut Session, seed: &Line) -> Vec<Play> {
         if self.config.reroute_units == 0 || self.config.reroute_orders == 0 {
             return Vec::new();
@@ -1615,7 +1653,7 @@ impl TurnPlanner<'_> {
             },
             &mut Options(&mut orders),
         );
-        let mut plays = Vec::new();
+        let mut plays: Vec<(f64, Play)> = Vec::new();
         let mut units = 0;
         for unit in &seed.reply.exposed {
             if units >= self.config.reroute_units || self.out_of_work() {
@@ -1638,7 +1676,7 @@ impl TurnPlanner<'_> {
             units += 1;
             let mut scored: Vec<(f64, Play)> = Vec::new();
             for (order, play) in options {
-                if self.work_left.is_some_and(|left| self.work >= left) {
+                if self.work_spent() {
                     break;
                 }
                 self.work += 1;
@@ -1656,14 +1694,13 @@ impl TurnPlanner<'_> {
                 kinds.push(kind);
                 true
             });
-            plays.extend(
-                scored
-                    .into_iter()
-                    .take(self.config.reroute_orders)
-                    .map(|(_, play)| play),
-            );
+            plays.extend(scored.into_iter().take(self.config.reroute_orders));
         }
-        plays
+        if let Some(duel) = self.duel {
+            plays.sort_by(|left, right| right.0.total_cmp(&left.0));
+            plays.truncate(duel.search.reroutes);
+        }
+        plays.into_iter().map(|(_, play)| play).collect()
     }
 
     /// The score of a turn that plays only `order` and then ends.
@@ -1715,7 +1752,11 @@ impl TurnPlanner<'_> {
     }
 
     fn out_of_work(&self) -> bool {
-        self.nodes_left == 0 || self.work_left.is_some_and(|left| self.work >= left)
+        self.nodes_left == 0 || self.work_spent()
+    }
+
+    fn work_spent(&self) -> bool {
+        self.work_left.is_some_and(|left| self.work >= left)
     }
 
     /// The rollout check ([`RolloutConfig`]) of the seed plan and the best
@@ -1733,16 +1774,11 @@ impl TurnPlanner<'_> {
         rollout: RolloutConfig,
     ) -> Line {
         self.rollout_stats.checks += 1;
-        if rollout.top > 0 {
-            contenders.truncate(rollout.top);
-        }
+        contenders.truncate(rollout.top);
         let work = self.work;
         let Some(seed_value) = self.rolled_value(session, &seed, rollout) else {
             let better = seed.score + self.config.seed_margin;
-            return contenders
-                .into_iter()
-                .find(|line| line.score > better)
-                .unwrap_or(seed);
+            return unchecked(seed, contenders, better);
         };
         // The rollouts of one check share the policy, its seed, the fog
         // estimate and the march plan, and a rollout reads only the end
@@ -1756,7 +1792,7 @@ impl TurnPlanner<'_> {
         let mut best = None;
         let mut best_value = seed_value;
         for index in 0..contenders.len() {
-            if self.work_left.is_some_and(|left| self.work >= left) {
+            if self.work_spent() {
                 break;
             }
             let line = &contenders[index];
@@ -1801,29 +1837,14 @@ impl TurnPlanner<'_> {
         line: &Line,
         rollout: RolloutConfig,
     ) -> Option<f64> {
-        let mut hard = self
-            .rollout
-            .take()
-            .unwrap_or_else(|| self.config.baseline.build_greedy(self.seed));
-        hard.restart(Rng::mix(self.seed ^ 0x5eed));
-        hard.set_viewer(Some(self.seat));
-        // For a greedy policy that reads the turn so far, each rollout turn
-        // keeps its own log ([`TurnLog`]).
-        let logged = self.config.baseline.weights.uses_turn_log();
-        let mut entropy = MeanLuck;
-        let root = session.state().clone();
-        session.reset(line.end_state.clone());
-        // A node is counted for the statistics only: the rollouts do not
-        // spend the node budget.
-        self.nodes_left = self.nodes_left.saturating_sub(1);
-        let result = (|| {
+        self.roll(session, line.end_state.clone(), |planner, session, hard| {
             if !matches!(session.state().match_state, Match::Active { .. }) {
-                return Some(self.leaf_value(session));
+                return Some(planner.leaf_value(session));
             }
             // Keep the extra boundary that command replay applies after
-            // EndTurn, as the reply check does: without the last days switch
-            // only ([`PlannerConfig::last_days`]).
-            if !self.config.last_days
+            // EndTurn, without the last days switch only
+            // ([`PlannerConfig::last_days`]).
+            if !planner.config.last_days
                 && line
                     .plays
                     .last()
@@ -1834,10 +1855,10 @@ impl TurnPlanner<'_> {
                         player: session.state().turn.active_player.clone(),
                     })
                     .ok()?;
-                session.apply(end, &mut entropy, &mut ()).ok()?;
+                session.apply(end, &mut MeanLuck, &mut ()).ok()?;
             }
             // In rounds, the rollout plays the other seats up to our next turn.
-            let rounds = self.rounds(session.state());
+            let rounds = planner.rounds(session.state());
             let turns = if rounds {
                 session.state().players.len()
             } else {
@@ -1847,103 +1868,90 @@ impl TurnPlanner<'_> {
                 if !matches!(session.state().match_state, Match::Active { .. }) {
                     break;
                 }
-                let side = session.state().turn.active_player.clone();
-                let seat = session.state().players.seat(&side)?;
-                let own = seat == self.seat;
-                if rounds && own {
+                if rounds && active_seat(session.state()) == Some(planner.seat) {
                     break;
                 }
-                // Each rollout turn is a new turn of its side: a line ends
-                // at the start of the enemy turn, or with the game. So the
-                // turn so far starts empty.
-                if logged {
-                    hard.clear_turn_log();
-                }
-                hard.set_fog(if own { self.fog.clone() } else { None });
-                let opening = if rollout.openings {
-                    let (plays, hold) = self.rollout_opening(session, seat);
-                    hard.set_power_hold(hold);
-                    plays
-                } else {
-                    hard.set_power_hold(self.march.hold);
-                    // As the reply check: the enemy plays a capture that
-                    // wins at once before the greedy policy.
-                    if self.config.march
-                        && !own
-                        && !march::decisive_powers(session.state(), seat).is_empty()
-                    {
-                        march::win_now(session, seat).unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    }
-                };
-                for play in opening {
-                    if session.state().turn.active_player != side
-                        || !matches!(session.state().match_state, Match::Active { .. })
-                    {
-                        break;
-                    }
-                    // A play can become illegal after an earlier one. Skip it.
-                    let Some(order) = play_order(session, &play) else {
-                        continue;
-                    };
-                    self.work += 1;
-                    // The opening plays are part of the turn, so they join
-                    // the turn so far of the greedy policy after them.
-                    let entry = logged
-                        .then(|| LogEntry::of_order(session.state(), order))
-                        .flatten();
-                    if session.apply(order, &mut entropy, &mut ()).is_err() {
-                        continue;
-                    }
-                    if let Some(entry) = entry {
-                        hard.push_turn_log(entry);
-                    }
-                }
-                while session.state().turn.active_player == side
-                    && matches!(session.state().match_state, Match::Active { .. })
-                {
-                    self.work += 1;
-                    let order = match hard.order_in_session_with(session, &mut self.decisions) {
-                        Some(order) => order,
-                        None => session
-                            .resolve(&Command::EndTurn {
-                                player: side.clone(),
-                            })
-                            .ok()?,
-                    };
-                    let entry = logged
-                        .then(|| LogEntry::of_order(session.state(), order))
-                        .flatten();
-                    session.apply(order, &mut entropy, &mut ()).ok()?;
-                    if let Some(entry) = entry {
-                        hard.push_turn_log(entry);
-                    }
-                }
+                planner.roll_turn(session, hard, rollout.openings)?;
             }
-            let leaf = self.leaf_value(session);
+            let leaf = planner.leaf_value(session);
             // At the start of our turn, the value has the contest terms of
-            // the reply check ([`TurnPlanner::contest_value`]).
-            let mut value = self.contest_value(session, leaf);
+            // [`TurnPlanner::contest_value`].
+            let mut value = planner.contest_value(session, leaf);
             // At the start of an enemy turn, the value subtracts the reply
-            // estimate, as the score of a line does. One turn keeps the value
-            // of the Hard reply check, which never subtracts it.
+            // estimate, as the score of a line does.
             if (rollout.turns > 1 || rounds)
                 && matches!(session.state().match_state, Match::Active { .. })
-                && session
-                    .state()
-                    .players
-                    .seat(&session.state().turn.active_player)
-                    != Some(self.seat)
+                && active_seat(session.state()) != Some(planner.seat)
             {
-                value -= self.config.reply_weight * self.reply_estimate(session).total();
+                value -= planner.config.reply_weight * planner.reply_estimate(session).total();
             }
             Some(value)
-        })();
+        })
+    }
+
+    /// Call `play` at the position `start` with the greedy policy of the
+    /// rollouts. The session is back at its position when this returns.
+    ///
+    /// A node is counted for the statistics only: the rollouts do not spend the
+    /// node budget.
+    fn roll<T>(
+        &mut self,
+        session: &mut Session,
+        start: State,
+        play: impl FnOnce(&mut Self, &mut Session, &mut GreedyAgent) -> Option<T>,
+    ) -> Option<T> {
+        let mut hard = self
+            .rollout
+            .take()
+            .unwrap_or_else(|| self.config.baseline.build_greedy(self.seed));
+        hard.restart(Rng::mix(self.seed ^ 0x5eed));
+        hard.set_viewer(Some(self.seat));
+        self.nodes_left = self.nodes_left.saturating_sub(1);
+        let root = session.state().clone();
+        session.reset(start);
+        let result = play(self, session, &mut hard);
         session.reset(root);
         self.rollout = Some(hard);
         self.rollout_stats.failed += u64::from(result.is_none());
         result
+    }
+
+    /// Play the turn of the active seat with `hard` and mean luck, with the
+    /// opening plays of [`TurnPlanner::rollout_opening`] or without them.
+    fn roll_turn(
+        &mut self,
+        session: &mut Session,
+        hard: &mut GreedyAgent,
+        openings: bool,
+    ) -> Option<()> {
+        let seat = active_seat(session.state())?;
+        let own = seat == self.seat;
+        hard.set_fog(self.fog.clone().filter(|_| own));
+        let (opening, hold) = if openings {
+            self.rollout_opening(session, seat)
+        } else if self.config.march
+            && !own
+            && !march::decisive_powers(session.state(), seat).is_empty()
+        {
+            // The Hard policy does not always find a capture with a power that
+            // wins at once, and the check must not miss it.
+            let plays = march::win_now(session, seat).unwrap_or_default();
+            (plays, self.march.hold)
+        } else {
+            (Vec::new(), self.march.hold)
+        };
+        hard.set_power_hold(hold);
+        hard.clear_turn_log();
+        let turn = play_turn(
+            session,
+            hard,
+            &mut self.decisions,
+            &opening,
+            &mut MeanLuck,
+            true,
+        );
+        self.work += turn.given + turn.decisions;
+        turn.complete.then_some(())
     }
 
     /// The opening plays of a rollout turn of `seat`, the active seat in
@@ -2005,7 +2013,7 @@ impl TurnPlanner<'_> {
     }
 
     /// `value`, the leaf value of the position in `session`, with the
-    /// contest terms of the reply check: minus the loss of a decisive
+    /// contest terms: minus the loss of a decisive
     /// property that our attacks cannot stop ([`PlannerConfig::contest`],
     /// [`contest::danger`]), plus our capture of an enemy decisive property
     /// that completes now ([`PlannerConfig::run`], [`contest::run_bonus`]).
@@ -2026,100 +2034,6 @@ impl TurnPlanner<'_> {
         value
     }
 
-    /// Play a Hard reply from the end of `line`, and value the result.
-    ///
-    /// The session is back at its start position when this returns.
-    fn replied_value(&mut self, session: &mut Session, line: &Line) -> Option<f64> {
-        let mut hard = self
-            .rollout
-            .take()
-            .unwrap_or_else(|| self.config.baseline.build_greedy(self.seed));
-        hard.restart(Rng::mix(self.seed ^ 0x5eed));
-        hard.set_fog(None);
-        hard.set_viewer(Some(self.seat));
-        hard.set_power_hold(self.march.hold);
-        // The reply is a new turn of the enemy, so its turn so far starts
-        // empty.
-        let logged = self.config.baseline.weights.uses_turn_log();
-        if logged {
-            hard.clear_turn_log();
-        }
-        let mut entropy = MeanLuck;
-        let root = session.state().clone();
-        session.reset(line.end_state.clone());
-        let result = (|| {
-            if !matches!(session.state().match_state, Match::Active { .. }) {
-                self.nodes_left -= 1;
-                return Some(self.leaf_value(session));
-            }
-            // Keep the extra boundary that command replay applies after EndTurn.
-            if !self.config.last_days
-                && line
-                    .plays
-                    .last()
-                    .is_some_and(|play| play.kind() == OrderKind::EndTurn)
-            {
-                let end = session
-                    .resolve(&Command::EndTurn {
-                        player: session.state().turn.active_player.clone(),
-                    })
-                    .ok()?;
-                session.apply(end, &mut entropy, &mut ()).ok()?;
-            }
-            let enemy = session.state().turn.active_player.clone();
-            // With the march switch, the enemy plays a capture that wins at
-            // once before the Hard policy. The Hard policy does not always
-            // find such a capture with a power, and the check must not miss
-            // it. Only an enemy with a power that takes a property in one
-            // capture does this, so the games of other commanders do not
-            // change.
-            if self.config.march
-                && matches!(session.state().match_state, Match::Active { .. })
-                && let Some(seat) = session.state().players.seat(&enemy)
-                && !march::decisive_powers(session.state(), seat).is_empty()
-                && let Some(plays) = march::win_now(session, seat)
-            {
-                for play in plays {
-                    let order = play_order(session, &play)?;
-                    self.work += 1;
-                    let entry = logged
-                        .then(|| LogEntry::of_order(session.state(), order))
-                        .flatten();
-                    session.apply(order, &mut entropy, &mut ()).ok()?;
-                    if let Some(entry) = entry {
-                        hard.push_turn_log(entry);
-                    }
-                }
-            }
-            while session.state().turn.active_player == enemy
-                && matches!(session.state().match_state, Match::Active { .. })
-            {
-                self.work += 1;
-                let order = match hard.order_in_session_with(session, &mut self.decisions) {
-                    Some(order) => order,
-                    None => session
-                        .resolve(&Command::EndTurn {
-                            player: enemy.clone(),
-                        })
-                        .ok()?,
-                };
-                let entry = logged
-                    .then(|| LogEntry::of_order(session.state(), order))
-                    .flatten();
-                session.apply(order, &mut entropy, &mut ()).ok()?;
-                if let Some(entry) = entry {
-                    hard.push_turn_log(entry);
-                }
-            }
-            self.nodes_left -= 1;
-            let value = self.leaf_value(session);
-            Some(self.contest_value(session, value))
-        })();
-        session.reset(root);
-        self.rollout = Some(hard);
-        result
-    }
-
     /// Play `prefix`, then let Hard finish the turn, and score the result.
     ///
     /// The session is back at its start position when this returns.
@@ -2129,112 +2043,45 @@ impl TurnPlanner<'_> {
         generator: Generator,
         prefix: &[Play],
     ) -> Option<Line> {
-        let friendly = session.state().turn.active_player.clone();
-        let mut entropy = MeanLuck;
+        self.noisy_line(session, generator, prefix, None)
+    }
+
+    /// [`TurnPlanner::line`] with noise in the choices of Hard.
+    fn noisy_line(
+        &mut self,
+        session: &mut Session,
+        generator: Generator,
+        prefix: &[Play],
+        noise: Option<crate::agents::Noise>,
+    ) -> Option<Line> {
         let mut hard = self
             .rollout
             .take()
             .unwrap_or_else(|| self.config.baseline.build_greedy(self.seed));
         hard.restart(self.seed);
         hard.set_fog(self.fog.clone());
+        hard.set_noise(noise);
         hard.set_viewer(Some(self.seat));
         hard.set_power_hold(self.march.hold);
-        // The turn so far of the line: the orders played in this turn, then
-        // the orders of the line.
-        let logged = self.config.baseline.weights.uses_turn_log();
-        if logged {
-            hard.set_turn_log(self.played);
-        }
-        let mut plays = Vec::new();
-        let mut root = None;
-        let mut prefix = prefix.iter();
+        hard.set_turn_log(self.played);
         // With the power policy, a later power position copies orders that
         // the seed plan made with the power active, and some of them fail
-        // without it. The line skips them. A commander with a power that lets
-        // units act again uses that power last, so its lines do not skip a
-        // failed order.
+        // without it. A commander with a power that lets units act again uses
+        // that power last, so its lines do not skip a failed order.
         let lenient = self.config.baseline.weights.power_policy
             && !crate::power::has_refresh_power(session.state(), self.seat);
-        let mut work = 0;
-        let decisions = &mut work;
-        let result = (|| {
-            loop {
-                let state = session.state();
-                if state.turn.active_player != friendly
-                    || !matches!(state.match_state, Match::Active { .. })
-                {
-                    break;
-                }
-                // The turn so far of the greedy policy is the orders played
-                // in this turn, then the orders of this line: in debug
-                // builds, one entry for each unit order of either.
-                if cfg!(debug_assertions) && logged {
-                    let unit_orders = plays
-                        .iter()
-                        .filter(|play: &&Play| is_unit_order(play.kind()))
-                        .count();
-                    debug_assert_eq!(
-                        hard.turn_log().len(),
-                        self.played.len() + unit_orders,
-                        "the turn so far of a line"
-                    );
-                }
-                let next = loop {
-                    match prefix.next() {
-                        Some(play) => {
-                            // A prefix play can become illegal after an
-                            // earlier one, for example when its target is
-                            // already destroyed. Skip it.
-                            if let Some(order) = play_order(session, play) {
-                                break Some((*play, order));
-                            }
-                        }
-                        None => break None,
-                    }
-                };
-                if next.is_none() {
-                    *decisions += 1;
-                }
-                let from_prefix = next.is_some();
-                let (play, order) = match next {
-                    Some(next) => next,
-                    None => match hard.order_in_session_with(session, &mut self.decisions) {
-                        Some(order) => (Play::from_order(session, order)?, order),
-                        None => {
-                            let order = session
-                                .resolve(&Command::EndTurn {
-                                    player: friendly.clone(),
-                                })
-                                .ok()?;
-                            let mark = session.apply(order, &mut entropy, &mut ()).ok()?;
-                            root.get_or_insert(mark);
-                            break;
-                        }
-                    },
-                };
-                let entry = logged
-                    .then(|| LogEntry::of_order(session.state(), order))
-                    .flatten();
-                let mark = match session.apply(order, &mut entropy, &mut ()) {
-                    Ok(mark) => mark,
-                    // With the power first by default, a later power position
-                    // copies orders that the seed plan made with the power
-                    // active. Some of them fail without the power. Skip
-                    // them, as an illegal prefix play is skipped.
-                    Err(_) if from_prefix && lenient => continue,
-                    Err(_) => return None,
-                };
-                if let Some(entry) = entry {
-                    hard.push_turn_log(entry);
-                }
-                plays.push(play);
-                root.get_or_insert(mark);
-            }
-            Some(())
-        })();
+        let turn = play_turn(
+            session,
+            &mut hard,
+            &mut self.decisions,
+            prefix,
+            &mut MeanLuck,
+            lenient,
+        );
+        hard.set_noise(None);
         self.rollout = Some(hard);
-        self.work += work;
-        let scored = result.map(|()| {
+        self.work += turn.decisions;
+        let scored = turn.complete.then(|| {
             self.nodes_left -= 1;
             self.candidates += 1;
             let value = self.leaf_value(session);
@@ -2249,19 +2096,24 @@ impl TurnPlanner<'_> {
                 session.state().clone(),
             )
         });
-        if let Some(mark) = root {
+        if let Some(mark) = turn.start {
             session.rewind(mark);
         }
         let (score, reply, end_state) = scored?;
         Some(Line {
             generator,
-            plays,
+            plays: turn.plays,
             end_state,
             score,
             reply,
             penalty: 0.0,
         })
     }
+}
+
+/// The seat to move.
+fn active_seat(state: &State) -> Option<PlayerIdx> {
+    state.players.seat(&state.turn.active_player)
 }
 
 /// The seats still in the game.
@@ -2278,12 +2130,6 @@ fn ends_turn(plays: &[Play]) -> bool {
     plays
         .last()
         .is_some_and(|play| play.kind() == OrderKind::EndTurn)
-}
-
-/// Whether the turn so far keeps an order of this kind
-/// ([`crate::agents::move_policy2::ActionClass`]).
-fn is_unit_order(kind: OrderKind) -> bool {
-    crate::agents::move_policy2::ActionClass::of(kind).is_some()
 }
 
 /// The plays of an alternative: the opening plays, then the power of the
@@ -2519,5 +2365,26 @@ fn line_positions(
     Some(positions)
 }
 
+/// What the active seat threatens against `ours`, for
+/// [`crate::position_value`]: the unit loss in funds, the units destroyed,
+/// the property loss in funds, and whether a headquarters falls.
+pub(crate) fn reply_features(session: &Session, ours: PlayerIdx) -> [f64; 4] {
+    let estimate = reply::estimate(
+        session,
+        ours,
+        PropertyValues::STANDARD,
+        reply::ReplyOptions {
+            commander_effects: true,
+            ..reply::ReplyOptions::default()
+        },
+    );
+    [
+        estimate.unit_loss,
+        f64::from(estimate.units_destroyed),
+        estimate.property_loss,
+        f64::from(u8::from(estimate.headquarters_lost)),
+    ]
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

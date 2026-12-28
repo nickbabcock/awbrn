@@ -173,7 +173,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../awbrn-ai/tests/fixtures/replay_regressions/"
         );
-        let mut readers = scores.map(ReplayReader::new);
+        let mut readers = scores.map(|score| ReplayReader::new(score, false));
         let mut reads = 0;
         for day in 6..=11 {
             let bytes = std::fs::read(format!("{root}amber-valley-day{day:02}.json")).unwrap();

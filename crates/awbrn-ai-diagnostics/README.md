@@ -82,10 +82,10 @@ do not force a fixed-size run. Historical schema 1 results used a different
 stopping rule. A clean day-limit exit scores as a draw. Invalid commands or
 other missing outcomes stop the run with an error.
 
-The planner respects the plan's `node_budget`, including reply evaluations.
-Use `256` to match the Medium and Hard profiles, which use `planner-v8-move`
-and `planner-v9`. A budget of `1` scores only the seed turn. Use a new run directory after a
-policy or budget change.
+The plan's `node_budget` bounds the lines of a planner. Its rollouts do not
+spend it. Use `256` to match the Medium and Hard profiles, which use
+`planner-v8-move` and `planner-v10`. A budget of `1` scores only the seed turn.
+Use a new run directory after a policy or budget change.
 
 Use sequential runs for development. Keep the frozen gate and the sealed
 holdout for a release decision.
@@ -172,10 +172,6 @@ measurements of an earlier planner.
 
 ## Measure turn time
 
-The replay regression tests in `crates/awbrn-ai/tests/replay_regressions.rs`
-play positions from a match that a person won against the Hard profile. They
-are fast tactical checks. They do not replace a paired experiment.
-
 Run `mise run ai:timing` on an idle host for native turn times of the Hard
 profile. To measure Wasm turn times with Node and V8, run:
 
@@ -201,11 +197,11 @@ Wall-clock limits are excluded from CI; tests check deterministic work limits.
 
 The Medium profile seats `planner-v8-move`, which adds the move model
 (`assets/ai-diagnostics/move-policy/README.md`) to `planner-v8`, and the
-Hard profile seats `planner-v9` (below). The experiments that were
-not kept are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
+Hard profile seats `planner-v10` (below). The experiments that were not kept
+are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
 `planner-v8`, the common base of the two, has:
 
-- one plan of at most 215 nodes, so plans set a node budget of 256;
+- one plan of at most 198 nodes, so plans set a node budget of 256;
 - the build model fitted to human builds
   (`assets/ai-diagnostics/build-policy/README.md`), with a term for the
   attack range that the commander adds to indirect units (Grit buys more
@@ -238,8 +234,7 @@ directories outside the worktree.
 and the next-unit model in its greedy policy
 (`assets/ai-diagnostics/move-policy2/README.md`), the contest of decisive
 captures (`planner/contest.rs`), and a rollout check of three turns in place
-of the Hard reply check (`awbrn_ai::planner::RolloutConfig`). The Hard
-profile (`ai-hard-v5`) seats it.
+of one (`awbrn_ai::planner::RolloutConfig`).
 
 The plans `planner-v9-vs-v8-move-fixed280.json` and
 `planner-v9-vs-v8-move-fog-fixed280.json` compare it with `planner-v8-move`
@@ -268,26 +263,104 @@ other maps with spent silos loaded again, it scored +0.583 ± 0.153 without
 fog and +0.385 ± 0.138 in fog (48 pairs each).
 
 A decision takes several times as long as one of `planner-v8-move`;
-`planner_timing <manifest> <pairs> hard` measures it.
+`planner_timing <manifest> <pairs> v9` measures it.
+
+## Measure planner-v10
+
+`planner-v10` (configuration `v10`) is `planner-v9` with another search in a
+match of two seats (`planner/search.rs`). Turns sampled from the greedy policy
+with noise join the lines. All lines play one rollout turn, and only the best
+play three. A fitted position value (below) scores each turn, and a plan goes
+on after a small luck roll. In larger matches it plays as `planner-v9`.
+The Hard profile (`ai-hard-v5`) seats it.
+
+The final test ran on 7 maps without fog and 4 Fog of War maps of the Global
+League holdout, which no fit or choice of `planner-v10` used. The first two
+rows are the plans `planner-v10-vs-v9-fixed140.json` and
+`planner-v10-vs-v9-fog-fixed140.json`. The other rows are the first plan with
+28 pairs, the `commanders` and the `run_seed` of the row. Mean pair
+differential with the descriptive 95% half width, and the native mean time of a
+complete turn over that of `planner-v9` in the same run; no command was invalid:
+
+| Games | Commanders | Run seed | Pairs | Score | Time |
+| --- | --- | --- | --- | --- | --- |
+| Without fog | Andy, Andy | 2514972303580 | 140 | +0.750 ± 0.075 | 0.58 |
+| Fog | Andy, Andy | 2514087524473 | 140 | +0.839 ± 0.060 | 0.60 |
+| Without fog | Max, Sami | 2514993412473 | 28 | +0.643 ± 0.181 | 0.58 |
+| Without fog | Hawke, Sasha | 2516504255387 | 28 | +0.607 ± 0.210 | 0.60 |
+| Without fog | Grit, Sturm | 2516144080554 | 28 | +0.143 ± 0.166 | 0.53 |
+| Without fog | Eagle, Kanbei | 2514759885437 | 28 | −0.036 ± 0.070 | 0.58 |
+
+The same plans ran once before, with an earlier fit of the position value:
++0.686 ± 0.091 without fog and +0.864 ± 0.060 in fog.
+
+Each planner plays each commander once in a pair. The last two pairings show
+no clear gain: Sturm won 50 of 56 games and Kanbei 55 of 56, whichever planner
+played them. These maps are now used, so do not use them for a final
+test again.
+
+## Fit the position value
+
+`planner-v10` scores the rollouts of a match of two seats with small networks
+(`awbrn_ai::position_value`, `assets/ai-diagnostics/position-value/value.bin`)
+in place of the score of human replays. The value of a rollout is the mean over
+its turns.
+
+The data comes from self-play without fog: the greedy policy plays itself with
+the noise of a sampled turn. In some turns it also plays on from other sampled
+turns, as the race does, and their positions get the result. The maps are 89
+public AWBW maps for two seats, none of them in the Global League pool and most
+of them not in this repository. Put them in a directory as `<id>.json`, and run
+nine processes, `i` from 0 to 8:
+
+```text
+cargo build --release -p awbrn-ai-diagnostics --example selfplay
+target/release/examples/selfplay <maps> <ids,..> <data>/g$i.pos ${i}00000 2800
+mise run ai:fit:value -- value.bin value.rows <data>/g?.pos
+```
+
+Set `"position_value": "<file>"` in a planner of a plan to play another fit.
+`value.rows` has rows of the fit for the test of the Rust network. The present
+file came from the maps below, in this order. Its data gave the playouts that
+end in a draw a label from their value, where `selfplay` now gives 0. That was
+at most 0.6% of the positions of playouts in earlier data of the same kind.
+
+```text
+107315,107389,107495,111121,116119,118575,121735,126720,128648,131227,133055,
+133121,133605,133723,136301,137039,140314,142560,143619,146461,146471,146968,
+147529,148080,150039,151656,151870,151871,151877,153152,153972,154666,156616,
+157164,157601,163134,163313,163726,164657,164756,164885,168563,170381,172158,
+174556,174768,178597,181576,181746,187833,187835,28759,30765,36927,45557,
+48596,51208,52866,53437,56354,57364,58205,58436,58631,58897,58930,59589,61222,
+61748,62344,66571,66616,67073,69659,70292,72841,73021,76582,76604,76744,79404,
+79493,80184,82543,82950,85639,90379,90948,96502
+```
 
 ## Bound the turn time
 
 Cloudflare stops a Worker that computes too long, and a Worker cannot read
 the time while it computes. So a work threshold bounds a turn by its simulated
-greedy decisions (`turn_work` and `duel_turn_work` of `PlannerConfig`). After
-it, the greedy policy plays the rest of the turn.
+greedy decisions (`turn_work` of `PlannerConfig`). After it, the greedy policy
+plays the rest of the turn.
 
-| Planner | Two seats | More seats |
-| --- | --- | --- |
-| `planner-v8-move` | 20,000 | 20,000 |
-| `planner-v9` | 16,000 | 8,000 |
+| Planner | Decisions |
+| --- | --- |
+| `planner-v8-move` | 20,000 |
+| `planner-v9` | 8,000 |
+| `planner-v10` | 8,000 |
 
-The values come from the most expensive turns of games of `planner-v9` with no
-threshold: the planner in every seat on the maps for five and six seats, and
-against fixed Hard on the development maps. Those turns took up to 73 s and
-25 s of CPU time in Wasm under Node, on an i7-14700 that was busy with other
-work. The time follows the work. A simulation that has started finishes, and
-no turn passed the threshold by more than 200 decisions.
+Before `planner-v10`, `planner-v9` had 16,000 with two seats, and the plans that
+compare against it set that.
+
+The values of `planner-v8-move` and `planner-v9` come from the most expensive
+turns of games of `planner-v9` with no threshold: the planner in every seat on
+the maps for five and six seats, and against fixed Hard on the development
+maps. Those turns took up to 73 s and 25 s of CPU time in Wasm under Node, on an
+i7-14700 that was busy with other work. The time follows the work. A simulation
+that has started finishes, and no turn passed the threshold by more than 200
+decisions. With two seats, `planner-v10` at 8,000 scored +0.007 ± 0.029 against
+itself at 16,000. Its race can pass the threshold by the last two rollout turns
+of the seed and six lines: by about 200 decisions at most in the final test.
 
 With the thresholds, `planner_timing` in Wasm on the same machine, with little
 other work, took these CPU seconds for each turn of one game to day 35:
@@ -313,13 +386,18 @@ other work, took these CPU seconds for each turn of one game to day 35:
 
 In the longest turns, one decision of Hard took 0.4 to 0.7 ms without fog and
 up to 1.2 ms in fog, and one of Medium at most 0.22 ms. On the development
-maps, for two seats, the longest turn of Hard was 6.38 s, at 0.4 ms for each
-decision. The most in 16 consecutive turns was 64 s.
+maps, for two seats, the longest turn of `planner-v9` was 6.38 s, at 0.4 ms for
+each decision. The most in 16 consecutive turns was 64 s.
 
-These times come from before the fog memory of Hard. In one fog game on each of
-five two-seat maps, the memory raised the Wasm instructions for one decision by
-about 14% on average, from 12% less to 44% more by map. The seconds were not
-measured again on a quiet host. Other games keep their cost.
+On the same maps without fog, also in Wasm, the turns of `planner-v10` with the
+present fit took 0.29 s on average, 0.80 s at p95 and 1.54 s at most (one pair
+for each map).
+
+The times of Hard in the table are of `planner-v9`, before its fog memory. With
+more than two seats, Hard plays as `planner-v9`. In one fog game on each of five
+two-seat maps, the memory raised the Wasm instructions for one decision by about
+14% on average, from 12% less to 44% more by map. The seconds were not measured
+again on a quiet host. Other games keep their cost.
 
 Compare times only from a quiet host: the same games took up to five times as
 long while other builds and tests ran. The work counts do not change.

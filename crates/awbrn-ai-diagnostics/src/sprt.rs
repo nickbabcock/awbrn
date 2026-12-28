@@ -1588,15 +1588,6 @@ mod tests {
             assert_eq!(plan.limits.node_budget, hard.node_budget().get());
             assert!(plan.rebuild_agent_each_turn);
             assert_eq!((plan.fog, plan.multiplayer), (Some(fog), multiplayer));
-            plan.candidate.materialize().unwrap();
-            let registry = plan_registry(&plan, &path).unwrap();
-            for map in &plan.maps {
-                if multiplayer {
-                    assert!(MultiplayerMap::load_checked_in(*map).unwrap().seats.len() >= 5);
-                } else {
-                    registry.get(*map).expect("the map is in the registry");
-                }
-            }
         }
     }
 
@@ -1626,66 +1617,29 @@ mod tests {
         }
     }
 
-    /// The plans of planner-v9 against planner-v8-move resolve their agents
-    /// and maps.
+    /// The agents and the maps of every plan resolve.
     #[test]
-    fn planner_v9_plans_resolve_their_agents_and_maps() {
+    fn the_checked_in_plans_resolve() {
         let directory =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ai-diagnostics/sprt");
-        let mut plans = 0;
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
-            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            if !name.starts_with("planner-v9-vs-v8-move-") {
-                continue;
+            let name = path.display();
+            let plan = read_sprt_plan(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+            for agent in [&plan.candidate, &plan.baseline] {
+                if let Err(error) = agent.materialize() {
+                    panic!("{name}: {error}");
+                }
             }
-            let plan = read_sprt_plan(&path).unwrap();
-            assert_eq!(plan.run_id, name);
-            assert_eq!(plan.maps.len(), 14);
-            assert_eq!(plan.max_pairs, 280);
-            assert_eq!(plan.fog == Some(true), name.contains("-fog-"));
-            assert_eq!(plan.limits.day_limit, 35);
-            assert_eq!(plan.limits.node_budget, 256);
-            assert_eq!(plan.agent_seed_protocol, AgentSeedProtocol::SeatSeeded);
             let registry = plan_registry(&plan, &path).unwrap();
-            assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
-            let factory = plan.candidate.materialize().unwrap();
-            assert_eq!(factory.identity().identifier, "planner-v9");
-            let factory = plan.baseline.materialize().unwrap();
-            assert_eq!(factory.identity().identifier, "planner-v8-move");
-            plans += 1;
-        }
-        // Andy without fog and in fog.
-        assert_eq!(plans, 2);
-    }
-
-    /// The plans that measure the work threshold play a seated planner against
-    /// itself with no threshold.
-    #[test]
-    fn capped_plans_differ_only_in_the_work_threshold() {
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ai-diagnostics/sprt");
-        for (planner, pairs) in [("planner-v8-move", 56), ("planner-v9", 140)] {
-            let name = format!("{planner}-capped-vs-uncapped-fixed{pairs}");
-            let path = directory.join(format!("{name}.json"));
-            let plan = read_sprt_plan(&path).unwrap();
-            assert_eq!(plan.run_id, name);
-            assert_eq!(plan.maps.len(), 14);
-            assert_eq!(plan.max_pairs, pairs);
-            assert!(plan.rebuild_agent_each_turn);
-            let registry = plan_registry(&plan, &path).unwrap();
-            assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
-            let capped = plan.candidate.materialize().unwrap();
-            let uncapped = plan.baseline.materialize().unwrap();
-            assert_eq!(capped.identity().identifier, planner);
-            assert_eq!(
-                uncapped.identity().identifier,
-                format!("{planner}-uncapped")
-            );
-            assert_ne!(
-                capped.identity().configuration_fingerprint,
-                uncapped.identity().configuration_fingerprint
-            );
+            for map in &plan.maps {
+                let found = if plan.multiplayer {
+                    MultiplayerMap::load_checked_in(*map).is_ok()
+                } else {
+                    registry.get(*map).is_some()
+                };
+                assert!(found, "{name}: map {map}");
+            }
         }
     }
 

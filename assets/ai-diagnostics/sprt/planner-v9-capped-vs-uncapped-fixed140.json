@@ -6,7 +6,8 @@
     "identifier": "planner-v9",
     "configuration": "v9",
     "fog_memory": false,
-    "silos": false
+    "silos": false,
+    "turn_work": 16000
   },
   "baseline": {
     "kind": "planner",

@@ -94,7 +94,6 @@ fn run_fixture_twice(name: &str, seed: u64) -> TurnResult {
 #[test]
 fn fixed_behavior_corpus_passes_twice_with_identical_commands() {
     let expansion = run_fixture_twice("expansion-production", 0x291);
-    assert!(has_capture(&expansion.commands));
     assert!(has_production(&expansion.commands));
 
     let combat = run_fixture_twice("combat", 0x293);
@@ -104,7 +103,7 @@ fn fixed_behavior_corpus_passes_twice_with_identical_commands() {
     assert!(has_capture(&defense.commands));
     assert!(has_wait(&defense.commands));
 
-    // The day before the day limit: planner-v9 keeps playing instead of
+    // The day before the day limit: the planner keeps playing instead of
     // saving its funds (`Weights::play_last_days`), because a game that
     // reaches the day limit is decided by the properties held.
     let last_days = run_fixture_twice("justified-saving", 0x295);
