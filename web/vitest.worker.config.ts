@@ -57,7 +57,7 @@ export default defineProject(async () => {
         "src/matches/components/review_return.test.ts",
         "src/matches/components/tap_guard.test.ts",
         "src/replay/archive_corpus.test.ts",
-        "src/ui/pageLayout.test.ts",
+        "src/theme/*.test.ts",
       ],
       include: ["src/**/*.test.ts"],
       setupFiles: ["./test/apply-migrations.ts"],

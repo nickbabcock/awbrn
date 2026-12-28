@@ -1,13 +1,10 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack } from "@astryxdesign/core/Stack";
 import { useQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useCallback, useState } from "react";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconMap } from "#/ui/icons.tsx";
+import { css } from "#styled/css";
 
 /** Where a minimap stands: on its way, drawn, or failed to arrive. */
 type MinimapState = "loading" | "ready" | "failed";
@@ -61,13 +58,13 @@ export function MatchThumb({
   const isFailed = isError || state === "failed";
 
   return (
-    <HStack
-      as="span"
+    <span
       aria-hidden="true"
-      xstyle={[styles.well, state === "ready" && map && styles.inked, styles.edge(size)]}
+      className={css(styles.well, state === "ready" && map && styles.inked)}
+      style={{ inlineSize: `${size}px`, blockSize: `${size}px` }}
     >
       {isFailed ? (
-        <Icon icon={IconMap} size="md" xstyle={styles.failed} />
+        <IconMap size={20} className={css(styles.failed)} />
       ) : map && picture ? (
         <img
           alt=""
@@ -77,41 +74,32 @@ export function MatchThumb({
           src={map.screenshot.small}
           width={picture.width}
           {...imageProps}
-          {...stylex.props(styles.picture, state !== "ready" && styles.pending)}
+          className={css(styles.picture, state !== "ready" && styles.pending)}
         />
       ) : null}
-    </HStack>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  well: {
+const styles = {
+  well: css.raw({
+    display: "flex",
     // Flex centering overflows both edges equally, so a map wider than the
     // well shows its middle.
     alignItems: "center",
     justifyContent: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     overflow: "hidden",
-    backgroundColor: awbrnVars.paperWell,
-  },
-  inked: {
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  edge: (size: number) => ({
-    inlineSize: `${size}px`,
-    blockSize: `${size}px`,
+    backgroundColor: "paper.well",
   }),
-  picture: {
+  inked: css.raw({ backgroundColor: "ink.900", boxShadow: "inset 0 0 0 1px {colors.ink.700}" }),
+
+  picture: css.raw({
     display: "block",
-    flexShrink: 0,
+    flexShrink: "0",
     maxInlineSize: "none",
     imageRendering: "pixelated",
-  },
-  pending: {
-    visibility: "hidden",
-  },
-  failed: {
-    color: awbrnVars.textTertiary,
-  },
-});
+  }),
+  pending: css.raw({ visibility: "hidden" }),
+  failed: css.raw({ color: "text.tertiary" }),
+};

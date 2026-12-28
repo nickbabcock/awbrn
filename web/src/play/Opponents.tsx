@@ -1,10 +1,7 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { getCoById } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
+import { css } from "#styled/css";
 
 /**
  * A seat's commander by face. One not chosen, or sealed until the match
@@ -31,32 +28,28 @@ export function SeatFace({
   }
   const name = label ?? "No commander yet";
   return (
-    <HStack
-      as="span"
+    <span
+      data-army={factionCode}
       aria-hidden={isDecorative ? true : undefined}
       aria-label={isDecorative ? undefined : name}
       role={isDecorative ? undefined : "img"}
-      xstyle={[
+      className={css(
         styles.crest,
-        factionCode !== null &&
-          styles.crestGround(factionColorVar(factionCode, isFullColor ? "accent" : "soft")),
-      ]}
+        factionCode !== null && { backgroundColor: isFullColor ? "army.accent" : "army.soft" },
+      )}
     >
       {factionCode ? <FactionLogo factionCode={factionCode} isLabelHidden size={14} /> : null}
-    </HStack>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  crest: {
+const styles = {
+  crest: css.raw({
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     inlineSize: "32px",
     blockSize: "32px",
-    backgroundColor: awbrnVars.ink700,
-  },
-  crestGround: (color: string) => ({
-    backgroundColor: color,
+    backgroundColor: "ink.700",
   }),
-});
+};

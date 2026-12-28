@@ -1,8 +1,4 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { CoFace } from "#/components/CoFace.tsx";
@@ -17,12 +13,11 @@ import { armyWords, type FrontArmy } from "#/play/FrontLine.tsx";
 import { matchKeyLabel, rowTitle, type MatchRowData } from "#/play/match_rows.ts";
 import { isClockLow, timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
 import { useTable } from "#/play/useTable.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { RouterButton } from "#/ui/links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
+import { css } from "#styled/css";
+import { HStack, VisuallyHidden } from "#styled/jsx";
 
 /** One of the viewer's matches as a tile. */
 export function MatchBout({
@@ -49,7 +44,7 @@ export function MatchBout({
           params={{ matchId: match.matchId }}
           to="/matches/$matchId"
           variant={isKeyPrimary ? "primary" : "secondary"}
-          xstyle={isKeyPrimary ? null : quietKey.outline}
+          css={css.raw(isKeyPrimary ? null : quietKey.outline)}
         />
       }
       army={table.far ?? table.near}
@@ -100,17 +95,11 @@ export function MatchClock({
 /** A lobby's seats: filled ones taken, outlined ones open. */
 export function Seats({ taken, total }: { taken: number; total: number }) {
   return (
-    <HStack
-      as="span"
-      aria-label={`${taken} of ${total} seats taken`}
-      gap={1}
-      role="img"
-      xstyle={styles.seats}
-    >
+    <span aria-label={`${taken} of ${total} seats taken`} role="img" className={css(styles.seats)}>
       {Array.from({ length: total }, (_, index) => (
-        <Stack as="span" key={index} xstyle={[styles.seat, index < taken && styles.seatTaken]} />
+        <span key={index} className={css(styles.seat, index < taken && styles.seatTaken)} />
       ))}
-    </HStack>
+    </span>
   );
 }
 
@@ -154,12 +143,10 @@ export function Bout({
   const code = army?.factionCode ?? null;
   return (
     <article
-      {...stylex.props(
-        styles.bout,
-        styles.ground(code ? factionColorVar(code, "wash") : awbrnVars.ink700),
-      )}
+      data-army={code ?? undefined}
+      className={css(styles.bout, { backgroundColor: { base: "army.wash", _noArmy: "ink.700" } })}
     >
-      <Stack aria-hidden="true" as="span" xstyle={styles.picture}>
+      <span aria-hidden="true" className={css(styles.picture)}>
         {map ? (
           <MapCrop
             isEager={isAboveFold}
@@ -169,48 +156,50 @@ export function Bout({
               2,
               Math.ceil(620 / mapScreenshotSize("full", map.width, map.height).width),
             )}
-            xstyle={isTheirs && styles.mapQuiet}
+            css={css.raw(isTheirs && styles.mapQuiet)}
           />
         ) : null}
         {army ? (
           <>
-            <Stack
-              as="span"
-              xstyle={[
-                styles.corner,
-                styles.ground(code ? factionColorVar(code, "accent") : awbrnVars.ink200),
-              ]}
+            <span
+              data-army={code ?? undefined}
+              className={css(styles.corner, {
+                backgroundColor: { base: "army.accent", _noArmy: "ink.200" },
+              })}
             />
-            <Stack as="span" xstyle={[styles.stand, styles.ink(code)]}>
+            <span
+              className={css(styles.stand, { color: { base: "army.on", _noArmy: "ink.900" } })}
+              data-army={code ?? undefined}
+            >
               {getCoFullArt(army.coKey) ? (
                 <CoArt coKey={army.coKey} facing="left" x="0px" y={12} />
               ) : code ? (
-                <Stack as="span" xstyle={styles.crest}>
+                <span className={css(styles.crest)}>
                   <FactionLogo factionCode={code} isLabelHidden size={28} />
-                </Stack>
+                </span>
               ) : (
-                <b {...stylex.props(styles.unknown)}>?</b>
+                <b className={css(styles.unknown)}>?</b>
               )}
-            </Stack>
+            </span>
           </>
         ) : null}
-      </Stack>
-      <VStack gap={0} xstyle={styles.text}>
-        <VStack gap={0} xstyle={styles.words}>
-          <HStack as="span" align="center" gap={2} justify="between">
-            <Heading level={2} xstyle={styles.name}>
+      </span>
+      <div className={css(styles.text)}>
+        <div className={css(styles.words)}>
+          <HStack align="center" justify="space-between" gap="2" as="span">
+            <h2 className={css(styles.name)}>
               {name}
               {army && isArmyNamed ? <VisuallyHidden>{armyWords(army)}</VisuallyHidden> : null}
-            </Heading>
+            </h2>
             <Others armies={others} />
           </HStack>
-          {note ? <span {...stylex.props(styles.note)}>{note}</span> : null}
-        </VStack>
-        <HStack align="end" justify="between" xstyle={styles.foot}>
+          {note ? <span className={css(styles.note)}>{note}</span> : null}
+        </div>
+        <div className={css(styles.foot)}>
           <span>{clock}</span>
           {action}
-        </HStack>
-      </VStack>
+        </div>
+      </div>
     </article>
   );
 }
@@ -219,136 +208,128 @@ export function Bout({
 export function Others({ armies }: { armies: readonly FrontArmy[] }) {
   if (armies.length === 0) return null;
   return (
-    <HStack as="span" gap={0.5} xstyle={styles.others}>
+    <span className={css(styles.others)}>
       {armies.map((army) => (
         <CoFace coKey={army.coKey} factionCode={army.factionCode} key={army.factionCode} />
       ))}
-    </HStack>
+    </span>
   );
 }
 
-/** The corner an army holds: 176 by 148, in steps of 32. */
-const CORNER =
-  "polygon(18.2% 100%, 18.2% 78.4%, 0 78.4%, 0 56.8%, 36.4% 56.8%, 36.4% 35.2%, 18.2% 35.2%, 18.2% 13.6%, 54.5% 13.6%, 54.5% 0, 100% 0, 100% 100%)";
-
 /** The tiles of a screen, edge to edge. */
-export const boutGrid = stylex.create({
-  grid: {
+export const boutGrid = {
+  grid: css.raw({
     display: "grid",
     gridTemplateColumns: {
-      default: "repeat(auto-fill, minmax(340px, 1fr))",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+      base: "repeat(auto-fill, minmax(340px, 1fr))",
+      _phone: "minmax(0, 1fr)",
     },
-    gap: "3px",
-  },
-});
+    gap: "[3px]",
+  }),
+};
 
-const styles = stylex.create({
-  bout: {
+const styles = {
+  bout: css.raw({
     display: "flex",
     flexDirection: "column",
-    minInlineSize: 0,
+    minInlineSize: "0",
     minBlockSize: "300px",
     overflow: "hidden",
-    color: awbrnVars.textOnInkStrong,
-  },
-  ground: (color: string) => ({
-    backgroundColor: color,
+    color: "text",
   }),
-  picture: {
+  picture: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "block",
-    flexShrink: 0,
+    flexShrink: "0",
     blockSize: "148px",
     overflow: "hidden",
-  },
-  mapQuiet: {
-    filter: "grayscale(0.65) brightness(0.62)",
-  },
-  corner: {
+  }),
+  mapQuiet: css.raw({ filter: "grayscale(0.65) brightness(0.62)" }),
+  corner: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetInlineEnd: 0,
-    insetBlockEnd: 0,
+    insetInlineEnd: "0",
+    insetBlockEnd: "0",
     inlineSize: "176px",
     blockSize: "148px",
-    clipPath: CORNER,
-  },
-  stand: {
+    clipPath:
+      "polygon(18.2% 100%, 18.2% 78.4%, 0 78.4%, 0 56.8%, 36.4% 56.8%, 36.4% 35.2%, 18.2% 35.2%, 18.2% 13.6%, 54.5% 13.6%, 54.5% 0, 100% 0, 100% 100%)",
+  }),
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     insetInlineEnd: "64px",
-    insetBlockStart: 0,
-    inlineSize: 0,
-    blockSize: 0,
-  },
-  ink: (code: string | null) => ({
-    color: code ? factionColorVar(code, "on") : awbrnVars.ink900,
+    insetBlockStart: "0",
+    inlineSize: "0",
+    blockSize: "0",
   }),
-  unknown: {
+  unknown: css.raw({
     position: "absolute",
     insetBlockStart: "10px",
     transform: "translateX(-50%)",
-    fontSize: "120px",
+    fontSize: "[120px]",
     fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  crest: {
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  crest: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     insetBlockStart: "58px",
     transform: "translateX(-50%)",
-  },
-  text: {
-    flexGrow: 1,
+  }),
+  text: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
     justifyContent: "space-between",
-    gap: "12px",
-    padding: "14px 16px 16px",
-  },
-  words: {
-    gap: "4px",
-    minInlineSize: 0,
-  },
-  name: {
-    minInlineSize: 0,
+    gap: "3",
+    padding: "[14px 16px 16px]",
+  }),
+  words: css.raw({ display: "flex", flexDirection: "column", gap: "1", minInlineSize: "0" }),
+  name: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     color: "inherit",
-    fontSize: "24px",
+    fontSize: "24",
     fontStretch: "118%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.02em",
-    lineHeight: 1.15,
+    lineHeight: "1.15",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  note: {
+  }),
+  note: css.raw({
     minBlockSize: "20px",
     overflow: "hidden",
-    color: awbrnVars.textOnInk,
-    fontSize: awbrnVars.text14_5,
-    fontWeight: 600,
-    lineHeight: 1.35,
+    color: "text.body",
+    fontSize: "14.5",
+    fontWeight: "600",
+    lineHeight: "1.35",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  foot: {
+  }),
+  foot: css.raw({
+    alignItems: "flex-end",
+    justifyContent: "space-between",
     // The clock gives way before the key does.
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) auto",
-    gap: "12px",
+    gap: "3",
     minBlockSize: "44px",
-  },
-  others: {
-    flexShrink: 0,
-  },
-  seats: {
-    display: "inline-flex",
-    verticalAlign: "middle",
-  },
-  seat: {
+  }),
+  others: css.raw({ display: "flex", gap: "0.5", flexShrink: "0" }),
+  seats: css.raw({ gap: "1", display: "inline-flex", verticalAlign: "middle" }),
+  seat: css.raw({
+    display: "flex",
+    flexDirection: "column",
     inlineSize: "14px",
     blockSize: "14px",
     boxShadow: "inset 0 0 0 2px currentColor",
-  },
-  seatTaken: {
-    backgroundColor: "currentColor",
-  },
-});
+  }),
+  seatTaken: css.raw({ backgroundColor: "currentColor" }),
+};

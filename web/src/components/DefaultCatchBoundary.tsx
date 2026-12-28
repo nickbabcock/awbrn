@@ -1,11 +1,11 @@
 import { rootRouteId, useMatch, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { HStack } from "@astryxdesign/core/Stack";
 import { SectionNotFound } from "#/components/NotFound.tsx";
 import { notFoundMessage } from "#/not_found.ts";
 import { Button } from "#/ui/Button.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { RouterButton } from "#/ui/links.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { Page } from "#/ui/Page.tsx";
+import { HStack } from "#styled/jsx";
 
 /**
  * A thing that does not exist ("match not found", "Map not found.") leads to
@@ -42,9 +42,9 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 
   return (
     <Page width="narrow">
-      <ProblemBanner
+      <Banner
         action={
-          <HStack gap={2} wrap="wrap">
+          <HStack gap="2" wrap="wrap">
             <Button clickAction={() => router.invalidate()} label="Try again" size="sm" />
             {isRoot ? (
               <RouterButton label="Home" size="sm" to="/" variant="ghost" />

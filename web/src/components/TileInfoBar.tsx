@@ -1,10 +1,4 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { type ReactNode, type SVGProps } from "react";
+import { type ReactNode } from "react";
 import { LabLine, type LabReadout } from "#/matches/components/UnitRules.tsx";
 import type {
   HoveredCargoUnit,
@@ -18,10 +12,10 @@ import {
   unitSpriteStyle,
 } from "#/components/game_sprites.ts";
 import { useGameStore } from "#/engine/store.ts";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import { HStack, Stack, VisuallyHidden } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 const TERRAIN_STAR = uiAtlasSpriteStyle("TerrainStar.png");
 const HP = uiAtlasSpriteStyle("HP.png");
@@ -40,23 +34,20 @@ const CARGO_SPRITE_LIMIT = 4;
 /** The terrain's shelter, counted in the game's own stars. */
 function DefenseStars({ count }: { count: number }) {
   return (
-    <HStack
-      align="center"
+    <div
       aria-label={`${count} defense ${count === 1 ? "star" : "stars"}`}
-      gap={0}
       role="img"
-      xstyle={styles.stars}
+      className={css(styles.stars)}
     >
       {Array.from({ length: count }, (_, index) => (
-        <Icon
+        <span
           aria-hidden="true"
-          icon={SpriteImage}
           key={index}
           style={TERRAIN_STAR ?? undefined}
-          xstyle={styles.sprite}
+          className={css(styles.sprite)}
         />
       ))}
-    </HStack>
+    </div>
   );
 }
 
@@ -76,21 +67,23 @@ function Cargo({ units }: { units: HoveredCargoUnit[] }) {
   const remainder = units.length - shown.length;
 
   return (
-    <HStack align="center" as="span" gap={0}>
+    <HStack align="center" gap="0" as="span">
       <VisuallyHidden>Carrying {units.map((unit) => unit.name).join(", ")}</VisuallyHidden>
       {shown.map((cargo, index) => (
-        <Icon
+        <span
           aria-hidden="true"
-          icon={SpriteImage}
           key={`${cargo.unit}-${index}`}
           style={unitSpriteStyle(cargo.unit, cargo.factionCode) ?? undefined}
-          xstyle={styles.sprite}
+          className={css(styles.sprite)}
         />
       ))}
       {remainder === 0 ? null : (
-        <Text aria-hidden="true" hasTabularNumbers type="label" xstyle={styles.readout}>
+        <span
+          aria-hidden="true"
+          className={css(styles.readout, { fontVariantNumeric: "tabular-nums" })}
+        >
           +{remainder}
-        </Text>
+        </span>
       )}
     </HStack>
   );
@@ -102,23 +95,11 @@ function terrainLabel(tile: HoveredTile): string {
     : `${tile.terrainOwner} ${tile.terrainName}`;
 }
 
-function SpriteImage(props: SVGProps<SVGSVGElement>) {
-  return <svg {...props} />;
-}
-
-const styles = stylex.create({
-  readout: {
-    lineHeight: 1.2,
-    whiteSpace: "nowrap",
-  },
-  stars: {
-    flex: "0 0 auto",
-  },
-  sprite: {
-    display: "block",
-    flex: "0 0 auto",
-  },
-});
+const styles = {
+  readout: css.raw({ textStyle: "label", color: "text", lineHeight: "1.2", whiteSpace: "nowrap" }),
+  stars: css.raw({ display: "flex", alignItems: "center", gap: "0", flex: "0 0 auto" }),
+  sprite: css.raw({ display: "block", flex: "0 0 auto" }),
+};
 
 /* Docked readouts: the tile window beside the board, the one-line tile row,
    and the tile sheet a phone opens from it. */
@@ -146,12 +127,8 @@ function reachFigures(reach: InspectedUnitReadout) {
 function ReachFigure({ label, value }: { label: string; value: string }) {
   return (
     <>
-      <Text color="inherit" type="inherit" xstyle={docked.reachLabel}>
-        {label}
-      </Text>
-      <Text color="inherit" type="inherit" xstyle={docked.reachValue}>
-        {value}
-      </Text>
+      <span className={css(docked.reachLabel)}>{label}</span>
+      <span className={css(docked.reachValue)}>{value}</span>
     </>
   );
 }
@@ -175,28 +152,27 @@ export function ReachBlock({
         <ArtBlock
           art={<UnitArt factionCode={reach.factionCode} unit={reach.unit} />}
           name={reach.name}
-          xstyle={docked.sheetLine}
+          css={docked.sheetLine}
         />
       )}
-      <Stack as="span" xstyle={docked.reach}>
+      <span className={css(docked.reach)}>
         {reachFigures(reach).map((figure) => (
-          <Stack as="span" key={figure.label} xstyle={docked.reachCell}>
+          <span key={figure.label} className={css(docked.reachCell)}>
             <ReachFigure {...figure} />
-          </Stack>
+          </span>
         ))}
-      </Stack>
+      </span>
     </>
   );
 }
 
-// Raw spans: an inline atlas crop, which no Astryx component takes.
 function TerrainArt({ tile }: { tile: HoveredTile }) {
   return (
     <span
       aria-label={terrainLabel(tile)}
       role="img"
       style={terrainTileStyle(tile.terrainSpriteIndex, 2)}
-      {...stylex.props(docked.art)}
+      className={css(docked.art)}
     />
   );
 }
@@ -206,7 +182,7 @@ function UnitArt({ unit, factionCode }: { unit: HoveredUnit["unit"]; factionCode
     <span
       aria-hidden="true"
       style={unitSpriteStyle(unit, factionCode, 2) ?? undefined}
-      {...stylex.props(docked.art)}
+      className={css(docked.art)}
     />
   );
 }
@@ -226,22 +202,16 @@ function Figure({
   isLow?: boolean;
 }) {
   return (
-    <HStack
-      as="span"
+    <span
       aria-label={`${label} ${value}${isLow ? ", low" : ""}`}
       role="img"
-      xstyle={docked.figure}
+      className={css(docked.figure)}
     >
-      <span aria-hidden="true" style={icon ?? undefined} {...stylex.props(docked.figureIcon)} />
-      <Text
-        color="inherit"
-        type="inherit"
-        aria-hidden="true"
-        xstyle={[isCritical && docked.critical, isLow && docked.low]}
-      >
+      <span aria-hidden="true" style={icon ?? undefined} className={css(docked.figureIcon)} />
+      <span aria-hidden="true" className={css(isCritical && docked.critical, isLow && docked.low)}>
         {value}
-      </Text>
-    </HStack>
+      </span>
+    </span>
   );
 }
 
@@ -289,31 +259,29 @@ function ArtBlock({
   art,
   children,
   name,
-  xstyle,
+  css: cssProp,
 }: {
   art: ReactNode;
   children?: ReactNode;
   name: string;
-  xstyle: stylex.StyleXStyles;
+  css: SystemStyleObject;
 }) {
   return (
-    <HStack as="span" xstyle={xstyle}>
+    <span className={css({ display: "flex" }, cssProp)}>
       {art}
-      <Stack as="span" xstyle={docked.stack}>
-        <Text color="inherit" type="inherit" xstyle={docked.name}>
-          {name}
-        </Text>
+      <span className={css(docked.stack)}>
+        <span className={css(docked.name)}>{name}</span>
         {children}
-      </Stack>
-    </HStack>
+      </span>
+    </span>
   );
 }
 
 function Coordinates({ tile }: { tile: HoveredTile }) {
   return (
-    <Text color="inherit" type="inherit" xstyle={docked.coordinate}>
+    <span className={css(docked.coordinate)}>
       {tile.x + 1},{tile.y + 1}
-    </Text>
+    </span>
   );
 }
 
@@ -327,18 +295,18 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const unit = tile.unit;
   const stock = unit === undefined ? null : stockWords(unit);
   return (
-    <section aria-label="Tile under the cursor" {...stylex.props(docked.window)}>
-      <HStack align="center" as="span" gap={2}>
-        <b {...stylex.props(docked.windowName)}>{tile.terrainName}</b>
+    <section aria-label="Tile under the cursor" className={css(docked.window)}>
+      <HStack align="center" gap="2" as="span">
+        <b className={css(docked.windowName)}>{tile.terrainName}</b>
         <DefenseStars count={tile.defenseStars} />
       </HStack>
       {tile.captureRemaining === undefined ? null : <span>{tile.captureRemaining} to capture</span>}
       {stock === null || unit === undefined ? null : (
         <>
-          <HStack align="center" as="span" gap={2} xstyle={docked.windowUnit}>
-            <b {...stylex.props(docked.windowName)}>{unit.name}</b>
+          <span className={css(docked.windowUnit)}>
+            <b className={css(docked.windowName)}>{unit.name}</b>
             <Cargo units={unit.loadedUnits} />
-          </HStack>
+          </span>
           <span>{stock}</span>
         </>
       )}
@@ -379,25 +347,27 @@ export function TileLine({ onOpen }: { onOpen: () => void }) {
       aria-label={tileLineLabel(tile)}
       onClick={onOpen}
       type="button"
-      {...stylex.props(docked.line, docked.lands)}
+      className={css(docked.line, docked.lands)}
     >
-      <HStack align="center" as="span" xstyle={docked.lineGroup}>
-        <Text color="inherit" type="inherit" xstyle={docked.name}>
-          {tile.terrainName}
-        </Text>
+      <span className={css({ display: "flex", alignItems: "center" }, docked.lineGroup)}>
+        <span className={css(docked.name)}>{tile.terrainName}</span>
         <DefenseStars count={tile.defenseStars} />
         {tile.captureRemaining === undefined ? null : (
           <span>{tile.captureRemaining} to capture</span>
         )}
-      </HStack>
+      </span>
       {tile.unit === undefined ? null : (
-        <HStack align="center" as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
-          <Text color="inherit" type="inherit" xstyle={docked.name}>
-            {tile.unit.name}
-          </Text>
+        <span
+          className={css(
+            { display: "flex", alignItems: "center" },
+            docked.lineGroup,
+            docked.lineUnit,
+          )}
+        >
+          <span className={css(docked.name)}>{tile.unit.name}</span>
           <Cargo units={tile.unit.loadedUnits} />
           {low === null ? null : <span>{low}</span>}
-        </HStack>
+        </span>
       )}
     </button>
   );
@@ -437,7 +407,7 @@ export function TileDetails() {
   const reach = useGameStore((state) => state.inspectedUnit);
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       {tile === null ? null : (
         <ArtBlock
           art={<TerrainArt tile={tile} />}
@@ -446,196 +416,162 @@ export function TileDetails() {
               ? tile.terrainName
               : `${tile.terrainName} · ${tile.terrainOwner}`
           }
-          xstyle={docked.sheetLine}
+          css={docked.sheetLine}
         >
-          <HStack as="span" xstyle={docked.figures}>
+          <span className={css({ display: "flex" }, docked.figures)}>
             {terrainFigures(tile).map((figure) => (
               <Figure key={figure.label} {...figure} />
             ))}
             <Coordinates tile={tile} />
-          </HStack>
+          </span>
         </ArtBlock>
       )}
       {tile?.unit === undefined ? null : (
         <ArtBlock
           art={<UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />}
           name={tile.unit.name}
-          xstyle={docked.sheetLine}
+          css={docked.sheetLine}
         >
-          <HStack as="span" xstyle={docked.figures}>
+          <span className={css({ display: "flex" }, docked.figures)}>
             {unitFigures(tile.unit).map((figure) => (
               <Figure key={figure.label} {...figure} />
             ))}
-          </HStack>
+          </span>
           {tile.unit.loadedUnits.length === 0 ? null : (
-            <HStack as="span" xstyle={docked.figures}>
+            <span className={css({ display: "flex" }, docked.figures)}>
               <Cargo units={tile.unit.loadedUnits} />
-            </HStack>
+            </span>
           )}
         </ArtBlock>
       )}
       {reach === null ? null : <ReachBlock reach={reach} tile={tile} />}
-    </VStack>
+    </Stack>
   );
 }
 
 /** Two visible frames: halfway, then there. */
-const land = stylex.keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
 
-const docked = stylex.create({
-  lands: {
-    animationName: {
-      default: land,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
+const docked = {
+  lands: css.raw({
+    animationName: { base: "appear", _reducedMotion: "none" },
     animationDuration: "90ms",
-    animationTimingFunction: awbrnVars.easeStep,
-  },
-  window: {
-    display: { default: "flex", [flankSize.side]: "none" },
+    animationTimingFunction: "step",
+  }),
+  window: css.raw({
+    display: { base: "flex", _flankSide: "none" },
     flexDirection: "column",
-    flexShrink: 0,
-    minBlockSize: { default: "53px", [flankSize.wide]: "61px" },
-    fontSize: { default: "13px", [flankSize.wide]: "15px" },
-    fontWeight: 550,
-    lineHeight: 1.35,
+    flexShrink: "0",
+    minBlockSize: { base: "53px", _flankWide: "61px" },
+    fontSize: { base: "13", _flankWide: "15" },
+    fontWeight: "550",
+    lineHeight: "1.35",
     userSelect: "none",
-  },
+  }),
   // Cargo stands a little over a line of the window, which keeps its height.
-  windowUnit: {
-    marginBlock: "-1px",
-  },
-  windowName: {
-    fontWeight: 800,
-  },
-  art: {
-    display: "block",
-    flexShrink: 0,
-  },
-  stack: {
-    display: "grid",
-    gap: spacingVars["--spacing-1"],
-    minInlineSize: 0,
-  },
-  name: {
-    minInlineSize: 0,
+  windowUnit: css.raw({ display: "flex", alignItems: "center", gap: "2", marginBlock: "[-1px]" }),
+  windowName: css.raw({ fontWeight: "800" }),
+  art: css.raw({ display: "block", flexShrink: "0" }),
+  stack: css.raw({ display: "grid", gap: "1", minInlineSize: "0" }),
+  name: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-    fontSize: awbrnVars.text14,
-    fontWeight: 750,
-    lineHeight: 1.15,
-  },
-  figures: {
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: `${spacingVars["--spacing-1"]} ${awbrnVars.spacing2_5}`,
-  },
-  figure: {
+    fontSize: "14",
+    fontWeight: "750",
+    lineHeight: "1.15",
+  }),
+  figures: css.raw({ flexWrap: "wrap", alignItems: "center", gap: "[{spacing.1} {spacing.2.5}]" }),
+  figure: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-1"],
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text12_5,
+    gap: "1",
+    fontSize: "12.5",
     fontStretch: "87.5%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 600,
-    lineHeight: 1,
+    fontWeight: "600",
+    lineHeight: "1",
     whiteSpace: "nowrap",
-  },
-  figureIcon: {
-    display: "block",
-    flexShrink: 0,
-  },
-  critical: {
-    color: awbrnVars.danger,
-  },
-  low: {
-    color: awbrnVars.warn,
-  },
-  coordinate: {
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text11_5,
+  }),
+  figureIcon: css.raw({ display: "block", flexShrink: "0" }),
+  critical: css.raw({ color: "danger" }),
+  low: css.raw({ color: "warn" }),
+  coordinate: css.raw({
+    fontSize: "11.5",
     fontStretch: "87.5%",
-    fontWeight: 500,
-    lineHeight: 1,
-  },
-  reach: {
+    fontWeight: "500",
+    lineHeight: "1",
+  }),
+  reach: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridAutoFlow: "column",
     gridAutoColumns: "minmax(0, 1fr)",
-  },
-  reachCell: {
+  }),
+  reachCell: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: spacingVars["--spacing-1"],
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: awbrnVars.spacing2_5,
-    borderInlineStartColor: awbrnVars.rule,
+    gap: "1",
+    paddingBlock: "2",
+    paddingInline: "2.5",
+    borderInlineStartColor: "rule",
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: {
-      default: borderVars["--border-width"],
-      ":first-child": 0,
-    },
-  },
-  reachLabel: {
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 650,
+    borderInlineStartWidth: { base: "1px", _firstChild: "0" },
+  }),
+  reachLabel: css.raw({
+    fontSize: "11",
+    fontWeight: "650",
     fontStretch: "85%",
     letterSpacing: "0.06em",
-    lineHeight: 1,
+    lineHeight: "1",
     textTransform: "uppercase",
-  },
-  reachValue: {
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text15,
+  }),
+  reachValue: css.raw({
+    fontSize: "15",
     fontStretch: "87.5%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 600,
-    lineHeight: 1,
-  },
-  line: {
+    fontWeight: "600",
+    lineHeight: "1",
+  }),
+  line: css.raw({
     pointerEvents: "auto",
     display: "flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-3"],
-    minInlineSize: 0,
+    gap: "3",
+    minInlineSize: "0",
     blockSize: "44px",
-    paddingInlineStart: spacingVars["--spacing-1"],
-    paddingInlineEnd: spacingVars["--spacing-3"],
+    paddingInlineStart: "1",
+    paddingInlineEnd: "3",
     overflow: "hidden",
-    borderColor: awbrnVars.mark,
+    borderColor: "mark",
     borderStyle: "solid",
     borderWidth: "2px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: "ink.900",
+    color: "text",
     whiteSpace: "nowrap",
-    fontFamily: "inherit",
     textAlign: "start",
     cursor: "pointer",
-  },
-  lineGroup: {
+  }),
+  lineGroup: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    minInlineSize: 0,
-  },
-  lineUnit: {
-    paddingInlineStart: spacingVars["--spacing-3"],
-    borderInlineStartColor: awbrnVars.rule,
+    gap: "2",
+    minInlineSize: "0",
+  }),
+  lineUnit: css.raw({
+    paddingInlineStart: "3",
+    borderInlineStartColor: "rule",
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: borderVars["--border-width"],
-  },
-  sheetLine: {
+    borderInlineStartWidth: "1px",
+  }),
+  sheetLine: css.raw({
     alignItems: "center",
-    gap: spacingVars["--spacing-3"],
+    gap: "3",
     minBlockSize: "64px",
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.rule,
+    paddingBlock: "2.5",
+    paddingInline: "4",
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
-  },
-});
+    borderBlockEndWidth: "1px",
+  }),
+};

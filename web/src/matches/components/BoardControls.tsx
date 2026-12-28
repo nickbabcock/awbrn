@@ -1,14 +1,8 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
-import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { matchLayout } from "#/matches/components/matchLayout.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
@@ -26,6 +20,8 @@ import {
 } from "#/matches/components/table_layout.ts";
 import { OPENING_SCALE } from "#/matches/components/tile_anchor.ts";
 import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /** The scale the board shows, or null before the engine reports a view. */
 export function useBoardScale(): number | null {
@@ -137,56 +133,56 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
   };
 
   return (
-    <HStack as="span" aria-label="Board view" role="group" xstyle={styles.keys}>
-      <HStack as="span" xstyle={[styles.frame, styles.zoomGroup]}>
+    <span aria-label="Board view" role="group" className={css(styles.keys)}>
+      <span className={css({ display: "flex" }, styles.frame, styles.zoomGroup)}>
         <Button
-          icon={<Icon icon={IconMinus} />}
+          icon={<IconMinus />}
           isDisabled={!canZoomOut}
           isIconOnly
           label="Zoom out"
           onClick={() => zoom(-1)}
           tooltip="Zoom out (-)"
           variant="ghost"
-          xstyle={styles.key}
+          css={styles.key}
         />
-        <HStack as="span" aria-hidden="true" xstyle={[figureStyles.figure, styles.readout]}>
+        <span aria-hidden="true" className={css(styles.readout)}>
           {formatScale(scale)}
-        </HStack>
+        </span>
         <Button
-          icon={<Icon icon={IconPlus} />}
+          icon={<IconPlus />}
           isDisabled={!canZoomIn}
           isIconOnly
           label="Zoom in"
           onClick={() => zoom(1)}
           tooltip="Zoom in (=)"
           variant="ghost"
-          xstyle={styles.key}
+          css={styles.key}
         />
-      </HStack>
+      </span>
       {whole.isAvailable ? (
         <Button
           aria-pressed={whole.isWhole}
-          icon={<Icon icon={IconWholeMap} />}
+          icon={<IconWholeMap />}
           isIconOnly
           label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
           onClick={() => whole.toggle()}
           tooltip={whole.isWhole ? "Back to the outlined view" : "Whole map"}
           variant="ghost"
-          xstyle={[styles.key, styles.frame, whole.isWhole && styles.wholeOn]}
+          css={css.raw(styles.key, styles.frame, whole.isWhole && styles.wholeOn)}
         />
       ) : null}
       <Button
         aria-haspopup="dialog"
-        icon={<Icon icon={IconKeyboard} />}
+        icon={<IconKeyboard />}
         isIconOnly
         aria-keyshortcuts="?"
         label="Keys"
         onClick={openKeysHelp}
         tooltip="Keys (?)"
         variant="ghost"
-        xstyle={[styles.key, styles.frame]}
+        css={css.raw(styles.key, styles.frame)}
       />
-    </HStack>
+    </span>
   );
 }
 
@@ -197,28 +193,28 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
 export function WholeMapKey({
   isWide = false,
   runner,
-  xstyle,
+  css: cssProp,
 }: {
   isWide?: boolean;
   runner: GameRunner;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const whole = useWholeMap(runner);
   if (!whole.isAvailable) return null;
   return (
     <Button
       aria-pressed={whole.isWhole}
-      icon={<Icon icon={IconWholeMap} />}
+      icon={<IconWholeMap />}
       isIconOnly={!isWide}
       label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
       onClick={() => whole.toggle()}
       variant="secondary"
-      xstyle={[
+      css={css.raw(
         quietKey.outline,
         isWide ? styles.wideKey : matchKeyStyles.square,
-        xstyle,
+        cssProp,
         whole.isWhole && matchKeyStyles.pressed,
-      ]}
+      )}
     >
       {isWide ? "Whole map" : undefined}
     </Button>
@@ -353,53 +349,49 @@ export function useOpeningView(runner: GameRunner, layout: TableLayout, board: u
   }, [board, hasView, runner, scale]);
 }
 
-const styles = stylex.create({
+const styles = {
   // A column beside the board can be narrower than the keys' one line: they
   // wrap inside it rather than running under the rail.
-  keys: {
+  keys: css.raw({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    flexShrink: 0,
-    gap: spacingVars["--spacing-1-5"],
-  },
-  frame: {
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  zoomGroup: {
-    display: "inline-flex",
-    alignItems: "center",
-  },
-  key: {
+    flexShrink: "0",
+    gap: "1.5",
+  }),
+  frame: css.raw({
+    backgroundColor: { base: "ink.900", _hover: "ink.900", _active: "ink.900" },
+    boxShadow: {
+      base: "inset 0 0 0 1px {colors.ink.700}",
+      _active: "inset 0 0 0 1px {colors.ink.700}",
+    },
+  }),
+  zoomGroup: css.raw({ display: "inline-flex", alignItems: "center" }),
+  key: css.raw({
     inlineSize: matchLayout.target,
-    blockSize: matchLayout.target,
+    blockSize: { base: matchLayout.target, _coarse: matchLayout.target },
     minInlineSize: matchLayout.target,
-    paddingInline: 0,
-    color: awbrnVars.textOnInkStrong,
-  },
-  readout: {
+    paddingInline: "0",
+    color: "text",
+  }),
+  readout: css.raw({
+    textStyle: "figure",
     display: "inline-grid",
     placeItems: "center",
     minInlineSize: matchLayout.scaleReadout,
-    paddingInline: spacingVars["--spacing-1"],
+    paddingInline: "1",
     blockSize: matchLayout.target,
-    borderInlineColor: awbrnVars.ink700,
+    borderInlineColor: "{colors.ink.700}",
     borderInlineStyle: "solid",
-    borderInlineWidth: borderVars["--border-width"],
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 600,
+    borderInlineWidth: "1px",
+    color: "text",
+    fontSize: "12.5",
+    fontWeight: "600",
     letterSpacing: "-0.02em",
-  },
-  wholeOn: {
-    backgroundColor: awbrnVars.ink100,
-    color: awbrnVars.ink950,
-  },
-  wideKey: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    paddingInline: "4px",
-  },
-});
+  }),
+  wholeOn: css.raw({
+    backgroundColor: { base: "ink.100", _hover: "ink.100", _active: "ink.100" },
+    color: "ink.950",
+  }),
+  wideKey: css.raw({ flexGrow: "1", minInlineSize: "0", paddingInline: "1" }),
+};

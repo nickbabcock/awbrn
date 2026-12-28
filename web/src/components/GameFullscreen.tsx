@@ -1,9 +1,8 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
+import { useMediaQuery } from "#/ui/useMediaQuery.ts";
 import { useEffect, useState } from "react";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /** Coarse pointers have no Esc, so the shortcut is only named where it exists. */
 const KEYBOARD_MEDIA = "(pointer: fine)";
@@ -34,18 +33,21 @@ export function useImmersiveNotice(mode: GameFullscreenMode): boolean {
 }
 
 /** The immersive notice as a line of text, for a screen's message slot. */
-export function ImmersiveNoticeLine({ xstyle }: { xstyle?: stylex.StyleXStyles }) {
+export function ImmersiveNoticeLine({ css: cssProp }: { css?: SystemStyleObject }) {
   const hasKeyboard = useMediaQuery(KEYBOARD_MEDIA);
   return (
-    <HStack align="center" as="output" gap={0} xstyle={[styles.line, xstyle]}>
+    <output className={css(styles.line, cssProp)}>
       {hasKeyboard ? "Press Esc to leave full screen" : "Tap the full screen key to leave"}
-    </HStack>
+    </output>
   );
 }
 
-const styles = stylex.create({
-  line: {
-    color: awbrnVars.textOnInkStrong,
-    fontWeight: 650,
-  },
-});
+const styles = {
+  line: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "0",
+    color: "text",
+    fontWeight: "650",
+  }),
+};

@@ -1,17 +1,11 @@
-import { Text } from "@astryxdesign/core/Text";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Link } from "@tanstack/react-router";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconFlag } from "#/ui/icons.tsx";
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Terms } from "#/ui/Terms.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 /**
  * What a player can do to the match itself rather than to a unit on it: the
@@ -74,32 +68,28 @@ export function MatchMenu({
       onOpenChange={onOpenChange}
       title={mapName ?? "Match"}
       titleContent={
-        <Link params={{ mapId }} to="/maps/$mapId" {...stylex.props(styles.mapLink)}>
+        <Link params={{ mapId }} to="/maps/$mapId" className={css(styles.mapLink)}>
           {mapName ?? "The map"}
         </Link>
       }
       width={360}
     >
-      <HStack as="span" xstyle={styles.terms}>
+      <span className={css(styles.terms)}>
         <Terms clock={clockTerms} funds={funds} hasFog={hasFog} />
-      </HStack>
+      </span>
       {/* The switch names itself, and draws nothing where alerts cannot
           work, so its row goes with it. */}
-      <Stack as="span" xstyle={styles.alerts}>
+      <span className={css(styles.alerts)}>
         <PushToggle isSignedIn />
-      </Stack>
+      </span>
       {children}
       {!canResign ? null : isConfirming ? (
-        <Stack as="span" xstyle={styles.confirm}>
-          <Text color="inherit" type="inherit" xstyle={styles.confirmText}>
+        <span className={css(styles.confirm)}>
+          <span className={css(styles.confirmText)}>
             <b>Resign?</b> Your army leaves the board. This cannot be undone.
-          </Text>
-          {disabledReason ? (
-            <Text color="inherit" type="inherit" xstyle={styles.reason}>
-              {disabledReason}
-            </Text>
-          ) : null}
-          <HStack as="span" xstyle={styles.confirmKeys}>
+          </span>
+          {disabledReason ? <span className={css(styles.reason)}>{disabledReason}</span> : null}
+          <span className={css(styles.confirmKeys)}>
             <Button
               label="Keep playing"
               onClick={() => {
@@ -119,12 +109,12 @@ export function MatchMenu({
               }}
               variant="destructive"
             />
-          </HStack>
-        </Stack>
+          </span>
+        </span>
       ) : (
-        <Stack as="span" ref={resignRowRef} xstyle={styles.resign}>
+        <span ref={resignRowRef} className={css(styles.resign)}>
           <MenuRow
-            icon={<Icon icon={IconFlag} size="sm" />}
+            icon={<IconFlag size={16} />}
             isDisabled={isResigning}
             label="Resign"
             onClick={() => {
@@ -132,60 +122,42 @@ export function MatchMenu({
               setIsConfirming(true);
             }}
           />
-        </Stack>
+        </span>
       )}
     </ModalSheet>
   );
 }
 
-const styles = stylex.create({
-  terms: {
+const styles = {
+  terms: css.raw({
     display: "flex",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: `${spacingVars["--spacing-1-5"]} ${spacingVars["--spacing-3"]}`,
-    paddingBlock: spacingVars["--spacing-3"],
-    paddingInline: awbrnVars.spacing4_5,
-    color: awbrnVars.textOnInkSecondary,
-  },
-  mapLink: {
+    gap: "[{spacing.1.5} {spacing.3}]",
+    paddingBlock: "3",
+    paddingInline: "4.5",
+    color: "text.secondary",
+  }),
+  mapLink: css.raw({
     color: "inherit",
     textDecorationThickness: "2px",
     textUnderlineOffset: "4px",
-  },
-  alerts: {
-    display: {
-      default: "block",
-      ":empty": "none",
-    },
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: awbrnVars.spacing4_5,
-    fontSize: awbrnVars.text15_5,
-  },
+  }),
+  alerts: css.raw({
+    flexDirection: "column",
+    display: { base: "block", _empty: "none" },
+    paddingBlock: "1",
+    paddingInline: "4.5",
+    fontSize: "15.5",
+  }),
   // Under the pointer the row's ground is too light for the red.
-  resign: {
+  resign: css.raw({
+    flexDirection: "column",
     display: "block",
-    color: {
-      default: awbrnVars.danger,
-      ":hover": { default: null, [pageLayout.hoverMedia]: "inherit" },
-    },
-  },
-  confirm: {
-    display: "grid",
-    gap: awbrnVars.spacing2_5,
-    padding: awbrnVars.spacing4_5,
-  },
-  confirmText: {
-    fontSize: awbrnVars.text14,
-    color: colorVars["--color-text-secondary"],
-  },
-  reason: {
-    fontSize: awbrnVars.text13,
-    color: awbrnVars.danger,
-  },
-  confirmKeys: {
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: spacingVars["--spacing-2"],
-  },
-});
+    color: { base: "danger", _hover: "inherit" },
+  }),
+  confirm: css.raw({ display: "grid", gap: "2.5", padding: "4.5" }),
+  confirmText: css.raw({ fontSize: "14", color: "text.secondary" }),
+  reason: css.raw({ fontSize: "13", color: "danger" }),
+  confirmKeys: css.raw({ display: "flex", justifyContent: "flex-end", gap: "2" }),
+};

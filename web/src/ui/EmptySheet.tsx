@@ -1,12 +1,7 @@
-import { Banner } from "@astryxdesign/core/Banner";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { Icon } from "@astryxdesign/core/Icon";
-import * as stylex from "@stylexjs/stylex";
-import type { StyleXStyles } from "@stylexjs/stylex";
 import type { ReactNode } from "react";
-import { Button } from "#/ui/Button.tsx";
-import { IconRefresh } from "#/ui/icons.tsx";
+import { css } from "#styled/css";
 
+/** Stands where a list would, when there is nothing to list. */
 export function EmptySheet({
   action,
   art,
@@ -20,66 +15,46 @@ export function EmptySheet({
   headingLevel?: 1 | 2 | 3 | 4;
   title: string;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
-    <EmptyState
-      actions={action}
-      description={description}
-      headingLevel={headingLevel}
-      icon={art}
-      title={title}
-      xstyle={styles.empty}
-    />
+    <div className={css(styles.empty)}>
+      {art}
+      <div>
+        <Heading className={css(styles.title)}>{title}</Heading>
+        {description ? (
+          <p className={css({ textStyle: "body", color: "text.secondary" })}>{description}</p>
+        ) : null}
+      </div>
+      {action ? <div className={css(styles.actions)}>{action}</div> : null}
+    </div>
   );
 }
 
-export function ProblemBanner({
-  action,
-  description,
-  icon,
-  onRetry,
-  status = "error",
-  title,
-  xstyle,
-}: {
-  description?: ReactNode;
-  icon?: ReactNode;
-  status?: "error" | "warning" | "success" | "info";
-  title: ReactNode;
-  xstyle?: StyleXStyles;
-} & (
-  | { action?: ReactNode; onRetry?: never }
-  /** Draws the Retry key, busy until what it returns settles. */
-  | { action?: never; onRetry: () => unknown }
-)) {
-  return (
-    <Banner
-      description={description}
-      endContent={
-        onRetry ? (
-          <Button
-            clickAction={async () => {
-              await onRetry();
-            }}
-            label="Retry"
-            size="sm"
-          />
-        ) : (
-          action
-        )
-      }
-      icon={icon ?? (status === "error" ? <Icon icon={IconRefresh} /> : undefined)}
-      role={status === "error" ? "alert" : undefined}
-      status={status}
-      title={title}
-      xstyle={xstyle}
-    />
-  );
-}
-
-const styles = stylex.create({
-  empty: {
+const styles = {
+  empty: css.raw({
+    display: "flex",
+    flexDirection: "column",
     alignItems: "flex-start",
-    textAlign: "start",
-    padding: "28px",
-  },
-});
+    justifyContent: "center",
+    gap: "4",
+    padding: "7",
+    borderColor: "rule.strong",
+    borderStyle: "dashed",
+    borderWidth: "1px",
+    backgroundColor: "sheet",
+  }),
+  title: css.raw({
+    fontSize: "18",
+    fontStretch: "100%",
+    fontWeight: "700",
+    letterSpacing: "0",
+    lineHeight: "1.45",
+  }),
+  actions: css.raw({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "2",
+    marginBlockStart: "1",
+  }),
+};

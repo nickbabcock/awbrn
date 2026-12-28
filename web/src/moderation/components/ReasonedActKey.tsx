@@ -6,10 +6,7 @@
  * in the moderation log and never shown to the player.
  */
 
-import { Icon } from "@astryxdesign/core/Icon";
-import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import { VStack } from "@astryxdesign/core/Stack";
+import { TextArea } from "#/ui/TextArea.tsx";
 import { useRef, useState, type ReactNode } from "react";
 import {
   MODERATION_REASON_MAX_LENGTH,
@@ -17,9 +14,10 @@ import {
 } from "#/moderation/schemas.ts";
 import { actRefusal, type ActRefusal, type ActSubject } from "#/moderation/moderation_failure.ts";
 import { Button } from "#/ui/Button.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { IconWarn } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
+import { css } from "#styled/css";
 
 export function ReasonedActKey({
   act,
@@ -141,14 +139,10 @@ export function ReasonedActKey({
         purpose="form"
         title={title}
       >
-        <VStack gap={3} padding={5}>
-          <Text as="p" display="block" type="supporting">
-            {description}
-          </Text>
+        <div className={css({ display: "flex", flexDirection: "column", gap: "3", padding: "5" })}>
+          <p className={css({ textStyle: "supporting", color: "text.secondary" })}>{description}</p>
           {children}
-          {warning ? (
-            <ProblemBanner icon={<Icon icon={IconWarn} />} status="warning" title={warning} />
-          ) : null}
+          {warning ? <Banner icon={<IconWarn />} status="warning" title={warning} /> : null}
           <TextArea
             description="For the moderation log. Only staff see it."
             label="Your reason"
@@ -160,7 +154,7 @@ export function ReasonedActKey({
             value={reason}
           />
           {error ? (
-            <ProblemBanner
+            <Banner
               action={
                 error.needsReload && onReload ? (
                   <Button
@@ -175,12 +169,16 @@ export function ReasonedActKey({
                 ) : undefined
               }
               description={error.description === "" ? undefined : error.description}
-              icon={<Icon icon={IconWarn} />}
+              icon={<IconWarn />}
               title={error.title}
             />
           ) : null}
-          {note ? <Text type="supporting">{note}</Text> : null}
-        </VStack>
+          {note ? (
+            <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+              {note}
+            </span>
+          ) : null}
+        </div>
       </ModalSheet>
     </>
   );

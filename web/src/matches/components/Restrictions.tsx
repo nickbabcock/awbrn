@@ -1,15 +1,12 @@
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import type { CoTierList } from "#/co_tiers.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { seatBans, seatsAlike, type SeatBanLists } from "../co_bans.ts";
 import { isDraftAlike } from "../ban_lists.ts";
 import { slotsOn, teamLetter } from "../teams.ts";
 import { unitLines, unitList, type UnitRules } from "../unit_rules.ts";
 import { BanLines } from "./SeatBans.tsx";
 import { CoRow, RuleWell, SeatsLabel, UnitRow } from "./UnitRules.tsx";
+import { css } from "#styled/css";
 
 /**
  * What a match allows: a row for its commanders and one for its units, said
@@ -55,7 +52,7 @@ export function Restrictions({
   const isAlike = seatsAlike(lists, factionCodes.length);
   const shared = [...seatBans(lists, 0)];
   return (
-    <VStack xstyle={styles.rows}>
+    <div className={css(styles.rows)}>
       <Restriction editKey={commanderKey} label="Commanders">
         {!isAlike ? (
           <BanLines
@@ -118,7 +115,7 @@ export function Restrictions({
           ) : null}
         </Restriction>
       ) : null}
-    </VStack>
+    </div>
   );
 }
 
@@ -137,51 +134,27 @@ function Restriction({
   label: string;
 }) {
   return (
-    <VStack aria-label={label} role="group" xstyle={styles.row}>
-      <HStack xstyle={styles.head}>
-        <Text color="inherit" type="inherit" xstyle={styles.label}>
-          {label}
-        </Text>
-        {children === null ? (
-          <Text color="secondary" xstyle={styles.allowed}>
-            {empty}
-          </Text>
-        ) : null}
-        {editKey ? (
-          <HStack as="span" xstyle={styles.key}>
-            {editKey}
-          </HStack>
-        ) : null}
-      </HStack>
+    <div aria-label={label} role="group" className={css(styles.row)}>
+      <div className={css(styles.head)}>
+        <span className={css(styles.label)}>{label}</span>
+        {children === null ? <span className={css(styles.allowed)}>{empty}</span> : null}
+        {editKey ? <span className={css(styles.key)}>{editKey}</span> : null}
+      </div>
       {children}
-    </VStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  rows: {
-    display: "grid",
-    gap: "8px",
-  },
-  row: {
-    display: "grid",
-    gap: "6px",
-  },
-  head: {
-    alignItems: "center",
-    gap: "12px",
-    minBlockSize: "36px",
-  },
-  label: {
+const styles = {
+  rows: css.raw({ display: "grid", gap: "2" }),
+  row: css.raw({ display: "grid", gap: "1.5" }),
+  head: css.raw({ display: "flex", alignItems: "center", gap: "3", minBlockSize: "36px" }),
+  label: css.raw({
     // The two rows' words line up.
     minInlineSize: "96px",
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
-  },
-  allowed: {
-    fontSize: awbrnVars.text14,
-  },
-  key: {
-    marginInlineStart: "auto",
-  },
-});
+    fontSize: "14",
+    fontWeight: "650",
+  }),
+  allowed: css.raw({ textStyle: "body", color: "text.secondary", fontSize: "14" }),
+  key: css.raw({ display: "flex", marginInlineStart: "auto" }),
+};

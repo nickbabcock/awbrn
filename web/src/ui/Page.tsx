@@ -1,13 +1,9 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { sectionForPath, type SiteSection } from "#/ui/site_sections.ts";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 /** One page: a centered measure with gutters that respect the safe-area insets. */
 export function Page({
@@ -18,9 +14,9 @@ export function Page({
   width?: "standard" | "narrow";
 }) {
   return (
-    <VStack gap={6} xstyle={[styles.frame, width === "standard" ? styles.standard : styles.narrow]}>
+    <div className={css(styles.frame, width === "standard" ? styles.standard : styles.narrow)}>
       {children}
-    </VStack>
+    </div>
   );
 }
 
@@ -31,22 +27,22 @@ export function PageHeader({ actions, title }: { actions?: ReactNode; title: Rea
   const section = sectionForPath(pathname, isSignedIn);
 
   return (
-    <VStack gap={0} as="header">
-      <HStack align="end" gap={6} justify="between" wrap="wrap" xstyle={styles.head}>
-        <VStack gap={2} xstyle={styles.titleBlock}>
+    <Stack gap="0" as="header">
+      <div className={css(styles.head)}>
+        <div className={css(styles.titleBlock)}>
           {/* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */}
-          <Heading level={1} tabIndex={-1} xstyle={styles.title}>
+          <h1 tabIndex={-1} className={css(styles.title)}>
             {title}
-          </Heading>
-        </VStack>
+          </h1>
+        </div>
         {actions ? (
-          <HStack align="center" gap={2} wrap="wrap">
+          <HStack align="center" gap="2" wrap="wrap">
             {actions}
           </HStack>
         ) : null}
-      </HStack>
+      </div>
       {section ? <SectionTabs pathname={pathname} section={section} /> : null}
-    </VStack>
+    </Stack>
   );
 }
 
@@ -56,14 +52,14 @@ function SectionTabs({ pathname, section }: { pathname: string; section: SiteSec
   const selected = pages.find((page) => page.matches(pathname))?.to ?? "";
 
   return (
-    <nav aria-label={section.label} {...stylex.props(styles.tabs)}>
+    <nav aria-label={section.label} className={css(tabStyles.tabs)}>
       {pages.map((page) => (
         <Link
           activeOptions={{ exact: true }}
           aria-current={page.to === selected ? "page" : undefined}
           key={page.to}
           to={page.to}
-          {...stylex.props(styles.tab, page.to === selected && styles.tabSelected)}
+          className={css(tabStyles.tab, page.to === selected && tabStyles.tabSelected)}
         >
           {page.label}
         </Link>
@@ -72,97 +68,86 @@ function SectionTabs({ pathname, section }: { pathname: string; section: SiteSec
   );
 }
 
-const styles = stylex.create({
-  frame: {
+const styles = {
+  frame: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "6",
     boxSizing: "border-box",
     inlineSize: "100%",
     marginInline: "auto",
     paddingInlineStart: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetLeft})`,
+      base: "[max(32px, env(safe-area-inset-left, 0px))]",
+      _phone: "[max(16px, env(safe-area-inset-left, 0px))]",
     },
     paddingInlineEnd: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetRight})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetRight})`,
+      base: "[max(32px, env(safe-area-inset-right, 0px))]",
+      _phone: "[max(16px, env(safe-area-inset-right, 0px))]",
     },
-    paddingBlockStart: {
-      default: "36px",
-      [pageLayout.phoneMedia]: "20px",
-    },
-    paddingBlockEnd: {
-      default: "72px",
-      [pageLayout.phoneMedia]: pageLayout.pageFootPhone,
-    },
-  },
+    paddingBlockStart: { base: "[36px]", _phone: "5" },
+    paddingBlockEnd: { base: "[72px]", _phone: "10" },
+  }),
   // The standard measure holds its gutters; the narrow one sets them outside.
-  standard: {
-    maxInlineSize: pageLayout.standardWidth,
-  },
-  narrow: {
-    maxInlineSize: `calc(${pageLayout.narrowWidth} + 2 * ${pageLayout.gutterDesktop})`,
-  },
-  head: {
-    marginBlockEnd: "16px",
-  },
+  standard: css.raw({ maxInlineSize: "{sizes.page}" }),
+  narrow: css.raw({ maxInlineSize: "calc({sizes.pageNarrow} + 2 * 32px)" }),
+  head: css.raw({
+    display: "flex",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: "6",
+    flexWrap: "wrap",
+    marginBlockEnd: "4",
+  }),
   // As wide as its words, so the focus ring on arrival hugs the title.
-  title: {
-    alignSelf: "flex-start",
-    maxInlineSize: "100%",
-  },
+  title: css.raw({ alignSelf: "flex-start", maxInlineSize: "100%" }),
   // On a phone the title takes its own width, so a short title and its key
   // share one row and a long one still wraps the key under it.
-  titleBlock: {
-    minInlineSize: 0,
-    flexBasis: {
-      default: "32rem",
-      [pageLayout.phoneMedia]: "auto",
-    },
-    flexGrow: 1,
-  },
+  titleBlock: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "2",
+    minInlineSize: "0",
+    flexBasis: { base: "32rem", _phone: "auto" },
+    flexGrow: "1",
+  }),
+};
+
+/** The tabs of a section, or of a page. */
+export const tabStyles = {
   // On a phone the strip bleeds to the screen edges and scrolls sideways
   // rather than wrapping.
-  tabs: {
+  tabs: css.raw({
     display: "flex",
-    gap: "4px",
-    marginInline: {
-      default: 0,
-      [pageLayout.phoneMedia]: `calc(${pageLayout.gutterPhone} * -1)`,
-    },
-    paddingInline: {
-      default: 0,
-      [pageLayout.phoneMedia]: `calc(${pageLayout.gutterPhone} - 6px)`,
-    },
+    gap: "1",
+    marginInline: { base: "0", _phone: "[calc(16px * -1)]" },
+    paddingInline: { base: "0", _phone: "[calc(16px - 6px)]" },
     overflowX: "auto",
     scrollbarWidth: "none",
-    borderBlockEndColor: awbrnVars.rule,
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
-  },
-  tab: {
+  }),
+  tab: css.raw({
     position: "relative",
     display: "inline-flex",
     alignItems: "center",
     minBlockSize: "44px",
-    paddingBlock: "10px 12px",
-    paddingInline: "14px",
-    color: {
-      default: colorVars["--color-text-secondary"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-text-primary"] },
-      ":active": colorVars["--color-text-primary"],
-    },
+    paddingBlock: "[10px 12px]",
+    paddingInline: "3.5",
+    color: { base: "text.secondary", _hover: "text", _active: "text" },
     textDecoration: "none",
-    fontWeight: 600,
+    fontWeight: "600",
     whiteSpace: "nowrap",
-  },
-  tabSelected: {
-    color: colorVars["--color-text-primary"],
-    "::after": {
+  }),
+  tabSelected: css.raw({
+    color: { base: "text", _hover: "text", _active: "text" },
+    _after: {
       content: '""',
       position: "absolute",
       insetInline: "10px",
       insetBlockEnd: "-1px",
-      blockSize: awbrnVars.currentMark,
-      backgroundColor: awbrnVars.mark,
+      blockSize: "3px",
+      backgroundColor: "mark",
     },
-  },
-});
+  }),
+};

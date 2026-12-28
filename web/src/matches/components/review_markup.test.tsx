@@ -4,7 +4,7 @@ import { uiAtlasSpriteStyle } from "#/components/game_sprites.ts";
 import { PhoneTargets } from "#/matches/components/AttackForecast.tsx";
 import { END_TURN_KEY } from "#/matches/components/dock_settle.ts";
 import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
-import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { KeysList } from "#/matches/components/KeysHelp.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
 import { tapGuard } from "#/matches/components/tap_guard.ts";
 import type { LogLine } from "#/matches/log_line.ts";
@@ -188,8 +188,7 @@ describe("the targets in reach on a phone", () => {
 
 describe("keys help in a review", () => {
   it("writes the way back as Esc or End, in one casing", () => {
-    openKeysHelp();
-    const html = renderToStaticMarkup(<KeysHelp board="review" />);
+    const html = renderToStaticMarkup(<KeysList board="review" />);
     const line = /<li\b[^>]*>(?:(?!<\/li>)[\s\S])*Back to live(?:(?!<\/li>)[\s\S])*<\/li>/.exec(
       html,
     );

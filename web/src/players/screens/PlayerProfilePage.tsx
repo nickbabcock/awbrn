@@ -1,19 +1,13 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { Stack, VStack } from "@astryxdesign/core/Stack";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { OPEN_RANKED_POOLS } from "#/matchmaking/ranked_display.ts";
 import { fitHeadline } from "#/play/front_shape.ts";
 import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { EmptySheet } from "#/ui/EmptySheet.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { LocalDay } from "#/ui/LocalDay.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
 import { layoutBunting } from "../bunting.ts";
 import { Bunting } from "../components/Bunting.tsx";
@@ -24,6 +18,8 @@ import { ProfileHistory } from "../components/ProfileHistory.tsx";
 import { ProfileOngoing } from "../components/ProfileOngoing.tsx";
 import { playerHistoryQueryOptions, playerProfileQueryOptions } from "../players.queries.ts";
 import type { PlayerProfile } from "../schemas.ts";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
 
 /**
  * A player's profile: how good and how active in one look (the bunting), then
@@ -52,14 +48,14 @@ export function PlayerProfilePage({ userId }: { userId: string }) {
   );
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       <ProfileHead key={userId} profile={profile} />
       {profile.ongoing.length > 0 ? <ProfileOngoing matches={profile.ongoing} /> : null}
       <Page>
         {ranked}
         {historySlot}
       </Page>
-    </VStack>
+    </Stack>
   );
 }
 
@@ -80,38 +76,33 @@ function ProfileHead({ profile }: { profile: PlayerProfile }) {
 
   return (
     <header
-      {...stylex.props(
-        styles.head,
-        styles.ground(
-          code ? factionColorVar(code, "accent") : awbrnVars.ink200,
-          code ? factionColorVar(code, "on") : awbrnVars.ink900,
-        ),
-      )}
+      data-army={code ?? undefined}
+      className={css(styles.head, {
+        backgroundColor: { base: "army.accent", _noArmy: "ink.200" },
+        color: { base: "army.on", _noArmy: "ink.900" },
+      })}
     >
-      <Stack aria-hidden="true" as="span" xstyle={styles.art}>
+      <span aria-hidden="true" className={css(styles.art)}>
         <CoArt coKey={army.coKey} facing="left" x="0px" y={36} />
-      </Stack>
-      <VStack gap={2} xstyle={styles.words}>
+      </span>
+      <div className={css(styles.words)}>
         {isRenaming ? (
           <ProfileRename name={profile.name} onDone={() => setIsRenaming(false)} />
         ) : (
           /* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */
-          <Heading
-            level={1}
+          <h1
             ref={headingRef}
             tabIndex={-1}
-            xstyle={[
-              styles.name,
-              styles.nameSize(
-                fitHeadline(profile.name, 760, 88),
-                fitHeadline(profile.name, 350, 50),
-              ),
-            ]}
+            className={css(styles.name, styles.nameSize)}
+            style={{
+              "--desk": fitHeadline(profile.name, 760, 88),
+              "--small": fitHeadline(profile.name, 350, 50),
+            }}
           >
             {profile.name}
-          </Heading>
+          </h1>
         )}
-        <span {...stylex.props(styles.joined)}>
+        <span className={css(styles.joined)}>
           Joined <LocalDay at={profile.joinedAt} />
         </span>
         {profile.isViewer && !isRenaming ? (
@@ -120,11 +111,11 @@ function ProfileHead({ profile }: { profile: PlayerProfile }) {
             onClick={() => setIsRenaming(true)}
             size="sm"
             variant="secondary"
-            xstyle={styles.rename}
+            css={styles.rename}
           />
         ) : null}
         {profile.cos.length > 0 ? <ProfileCos cos={profile.cos} /> : null}
-      </VStack>
+      </div>
     </header>
   );
 }
@@ -147,62 +138,57 @@ function RankedSheet({ profile }: { profile: PlayerProfile }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading accessibilityLevel={2} id={headingId} level={3}>
+        <h2 className={css({ textStyle: "h3" })} id={headingId}>
           Ranked
-        </Heading>
+        </h2>
       </SheetHead>
       <Bunting layout={layout} />
     </Sheet>
   );
 }
 
-const styles = stylex.create({
-  head: {
+const styles = {
+  head: css.raw({
     position: "relative",
     overflow: "hidden",
     minBlockSize: "264px",
-    paddingBlock: { default: "24px 28px", [pageLayout.phoneMedia]: "16px 20px" },
+    paddingBlock: { base: "[24px 28px]", _phone: "[16px 20px]" },
     paddingInlineStart: {
-      default: `max(${pageLayout.gutterDesktop}, calc((100% - ${pageLayout.standardWidth}) / 2 + ${pageLayout.gutterDesktop}))`,
-      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
+      base: "[max(32px, calc((100% - {sizes.page}) / 2 + 32px))]",
+      _phone: "4",
     },
-    paddingInlineEnd: { default: "340px", [pageLayout.phoneMedia]: pageLayout.gutterPhone },
-  },
-  ground: (backgroundColor: string, color: string) => ({ backgroundColor, color }),
-  art: {
+    paddingInlineEnd: { base: "[340px]", _phone: "4" },
+  }),
+  art: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetBlockStart: { default: 0, [pageLayout.phoneMedia]: "64px" },
-    insetInlineEnd: {
-      default: `max(160px, calc((100% - ${pageLayout.standardWidth}) / 2 + 160px))`,
-      [pageLayout.phoneMedia]: "76px",
-    },
-    inlineSize: 0,
-    blockSize: 0,
-  },
-  words: {
+    insetBlockStart: { base: "0", _phone: "64px" },
+    insetInlineEnd: { base: "max(160px, calc((100% - {sizes.page}) / 2 + 160px))", _phone: "76px" },
+    inlineSize: "0",
+    blockSize: "0",
+  }),
+  words: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "2",
     position: "relative",
     alignItems: "flex-start",
-  },
-  name: {
+  }),
+  name: css.raw({
     maxInlineSize: "100%",
     overflow: "hidden",
     color: "inherit",
     letterSpacing: "-0.035em",
-    lineHeight: 1.15,
+    lineHeight: "1.15",
     outlineColor: "currentColor",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  nameSize: (desk: number, small: number) => ({
-    fontSize: {
-      default: `${desk}px`,
-      [pageLayout.belowRailMedia]: `${small}px`,
-    },
+  }),
+  nameSize: css.raw({
+    fontSize: { base: "[calc(var(--desk) * 1px)]", _belowRail: "[calc(var(--small) * 1px)]" },
   }),
   // On the army's color, so it takes the ink of the name.
-  rename: { borderColor: "currentColor", color: "inherit" },
-  joined: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
-  },
-});
+  rename: css.raw({ borderColor: "currentColor", color: "inherit" }),
+  joined: css.raw({ fontSize: "15", fontWeight: "700" }),
+};

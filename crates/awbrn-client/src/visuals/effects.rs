@@ -711,7 +711,7 @@ pub(crate) fn settle_nudges(world: &mut World) {
 }
 
 /// The color an army's ground is taken in: its accent on the page
-/// (`awbrnTheme.ts`), so the board and the page around it are one front.
+/// (`web/src/theme/armies.ts`), so the board and the page around it are one front.
 fn ground_color(army: PlayerFaction) -> Color {
     let [red, green, blue] = match army {
         PlayerFaction::OrangeStar => [0xff, 0x4f, 0x4e],
@@ -840,11 +840,11 @@ mod tests {
     /// flanks beside it take ground in the same ones.
     #[test]
     fn every_army_takes_ground_in_its_accent_on_the_page() {
-        let theme = include_str!("../../../../web/src/themes/awbrnTheme.ts");
+        let theme = include_str!("../../../../web/src/theme/armies.ts");
         for army in (0..=u8::MAX).filter_map(PlayerFaction::from_id) {
             let [red, green, blue, _] = ground_color(army).to_srgba().to_u8_array();
             let accent = format!(
-                "{}: factionColors(\"#{red:02x}{green:02x}{blue:02x}\"",
+                "{}: {{ accent: \"#{red:02x}{green:02x}{blue:02x}\"",
                 army.country_code()
             );
             assert!(theme.contains(&accent), "{accent}");

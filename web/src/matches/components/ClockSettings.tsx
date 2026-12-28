@@ -1,9 +1,4 @@
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { Selector } from "@astryxdesign/core/Selector";
-import { VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { NumberInput } from "#/ui/NumberInput.tsx";
 import { useState } from "react";
 import {
   CLOCK_PRESETS,
@@ -13,10 +8,9 @@ import {
   findClockPreset,
   formatClockTerms,
 } from "#/matches/match_clock.ts";
+import { Select } from "#/ui/Select.tsx";
 import { MAX_CLOCK_MS, type MatchClock } from "#/matches/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 type ClockUnit = "minutes" | "hours" | "days";
 
@@ -112,8 +106,8 @@ export function ClockSettings({
   };
 
   return (
-    <VStack xstyle={styles.root}>
-      <VStack aria-label="Clock" role="radiogroup" xstyle={styles.options}>
+    <div className={css(styles.root)}>
+      <div aria-label="Clock" role="radiogroup" className={css(styles.options)}>
         {CLOCK_PRESETS.map((option) => (
           <OptionCard
             isChosen={isPresetChosen(option.id)}
@@ -135,10 +129,10 @@ export function ClockSettings({
           }}
           terms={isCustom ? formatClockTerms(clock) : null}
         />
-      </VStack>
+      </div>
 
       {isCustom ? (
-        <VStack xstyle={styles.fields}>
+        <div className={css(styles.fields)}>
           <DurationField
             label="Starting bank"
             onChange={(initial) => editDraft({ ...draft, initial })}
@@ -155,9 +149,9 @@ export function ClockSettings({
             onChange={(max) => editDraft({ ...draft, max })}
             value={draft.max}
           />
-        </VStack>
+        </div>
       ) : null}
-    </VStack>
+    </div>
   );
 }
 
@@ -179,12 +173,10 @@ function OptionCard({
       onClick={onChoose}
       role="radio"
       type="button"
-      {...stylex.props(styles.card, isChosen && styles.cardChosen)}
+      className={css(styles.card, isChosen && styles.cardChosen)}
     >
-      <b {...stylex.props(styles.cardName)}>{name}</b>
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.cardTerms]}>
-        {terms}
-      </Text>
+      <b className={css(styles.cardName)}>{name}</b>
+      <span className={css(styles.cardTerms)}>{terms}</span>
     </button>
   );
 }
@@ -207,88 +199,67 @@ function DurationField({
   value: DurationDraft;
 }) {
   return (
-    <VStack xstyle={styles.field}>
+    <div className={css(styles.field)}>
       <NumberInput
-        isIntegerOnly
         label={label}
         max={Math.floor(MAX_CLOCK_MS / UNIT_MS[value.unit])}
         min={minCount}
         onChange={(count) => onChange({ ...value, count })}
         value={value.count}
       />
-      <Selector
+      <Select
         isLabelHidden
         label={`${label} unit`}
         onChange={(unit) => onChange({ ...value, unit: unit as ClockUnit })}
         options={UNIT_OPTIONS}
-        presentation="adaptive"
         value={value.unit}
         width="100%"
       />
-    </VStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  root: {
-    display: "grid",
-    gap: "16px",
-  },
-  options: {
+const styles = {
+  root: css.raw({ display: "grid", gap: "4" }),
+  options: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    gap: "8px",
-  },
-  card: {
+    gap: "2",
+  }),
+  card: css.raw({
     display: "flex",
     flexDirection: "column",
     alignItems: "flex-start",
-    gap: "2px",
-    minInlineSize: 0,
+    gap: "0.5",
+    minInlineSize: "0",
     minBlockSize: "44px",
-    paddingBlock: {
-      default: "12px",
-      [pageLayout.phoneMedia]: "10px",
-    },
-    paddingInline: {
-      default: "14px",
-      [pageLayout.phoneMedia]: "10px",
-    },
-    borderColor: awbrnVars.ruleStrong,
+    paddingBlock: { base: "3", _phone: "2.5" },
+    paddingInline: { base: "3.5", _phone: "2.5" },
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: colorVars["--color-background-card"],
-    color: colorVars["--color-text-primary"],
+    backgroundColor: "ink.850",
+    color: "text",
     textAlign: "start",
     cursor: "pointer",
     transitionProperty: "border-color, background-color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-  },
-  cardChosen: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.markWash,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.mark}`,
-  },
-  cardName: {
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 700,
-  },
-  cardTerms: {
-    fontSize: awbrnVars.text12_5,
-    color: colorVars["--color-text-primary"],
-  },
-  fields: {
-    display: "grid",
-    gap: "12px",
-  },
-  field: {
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "step",
+  }),
+  cardChosen: css.raw({
+    borderColor: "mark",
+    backgroundColor: "mark.wash",
+    boxShadow: "inset 0 0 0 1px {colors.mark}",
+  }),
+  cardName: css.raw({ fontSize: "15", fontWeight: "700" }),
+  cardTerms: css.raw({ textStyle: "figure", fontSize: "12.5", color: "text" }),
+  fields: css.raw({ display: "grid", gap: "3" }),
+  field: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) 128px",
     alignItems: "end",
-    gap: "8px",
-  },
-});
+    gap: "2",
+  }),
+};

@@ -6,15 +6,8 @@
  * seeking and no estimated wait. Elapsed wait is a fact about this player.
  */
 
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { SegmentedControl } from "#/ui/SegmentedControl.tsx";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useId, useMemo, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useDuelMaps } from "#/home/ranked_maps.ts";
@@ -45,18 +38,18 @@ import { useRankedMatches } from "#/play/useRankedMatches.ts";
 import { useRecentArmy } from "#/play/useRecentArmy.ts";
 import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { Figure, figureStyles } from "#/ui/Figure.tsx";
+import { Banner } from "#/ui/Banner.tsx";
+import { Figure } from "#/ui/Figure.tsx";
 import { IconMinus, IconPlus } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
-import { rowLinkStyles } from "#/ui/rowLink.ts";
+import { linkedRow } from "#/ui/rowLink.ts";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 import { useListNow, usePageNow } from "#/utils/usePageNow.ts";
+import { css } from "#styled/css";
+import { Stack, VisuallyHidden } from "#styled/jsx";
 
 /** How long a stepper press rests before the new capacity is saved. */
 const CAPACITY_SAVE_DELAY_MS = 700;
@@ -78,7 +71,7 @@ export function RankedHubPage({
   const snapshot = overview.pools.find((entry) => entry.pool === pool) ?? overview.pools[0]!;
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       <PoolFront
         isEmailVerified={overview.isEmailVerified}
         season={overview.season}
@@ -90,17 +83,17 @@ export function RankedHubPage({
         {OPEN_RANKED_POOLS.length > 1 ? (
           <SegmentedControl
             label="Ranked pool"
-            onChange={(value) => onSelectPool(value as RankedPool)}
+            onChange={onSelectPool}
+            options={OPEN_RANKED_POOLS.map((entry) => ({
+              value: entry,
+              label: rankedPoolCopy(entry).name,
+            }))}
             value={snapshot.pool}
-          >
-            {OPEN_RANKED_POOLS.map((entry) => (
-              <SegmentedControlItem key={entry} label={rankedPoolCopy(entry).name} value={entry} />
-            ))}
-          </SegmentedControl>
+          />
         ) : null}
         <Standings pool={snapshot.pool} />
       </Page>
-    </VStack>
+    </Stack>
   );
 }
 
@@ -174,45 +167,48 @@ function PoolFront({
   return (
     <FrontLine
       call={
-        <VStack gap={3}>
+        <Stack gap="3">
           {isEmailVerified ? (
-            <HStack xstyle={styles.call}>
-              <HStack as="span" aria-label="Games at a time" role="group" xstyle={styles.stepper}>
+            <div className={css(styles.call)}>
+              <span aria-label="Games at a time" role="group" className={css(styles.stepper)}>
                 <Button
-                  icon={<Icon icon={IconMinus} />}
+                  icon={<IconMinus />}
                   isDisabled={isBusy || capacity <= 1}
                   isIconOnly
                   label="Fewer games at a time"
                   onClick={() => setCapacity((value) => clamp(value - 1))}
-                  xstyle={quietKey.outline}
+                  css={quietKey.outline}
                 />
-                <Figure size="lg" xstyle={styles.capacity}>
+                <Figure
+                  css={{ minInlineSize: "1ch", fontSize: "[42px]", textAlign: "center" }}
+                  size="lg"
+                >
                   <output aria-live="polite">{capacity}</output>
                 </Figure>
                 <Button
-                  icon={<Icon icon={IconPlus} />}
+                  icon={<IconPlus />}
                   isDisabled={isBusy || capacity >= HARD_MAX_ACTIVE_MATCHES}
                   isIconOnly
                   label="More games at a time"
                   onClick={() => setCapacity((value) => clamp(value + 1))}
-                  xstyle={quietKey.outline}
+                  css={quietKey.outline}
                 />
-                <span {...stylex.props(styles.stepWord)}>
+                <span className={css(styles.stepWord)}>
                   {capacity === 1 ? "game" : "games"} at a time
                 </span>
-              </HStack>
+              </span>
               {isSeeking ? (
                 <>
                   {seeking > 0 ? (
-                    <b {...stylex.props(styles.seeking)}>
-                      Seeking <span {...stylex.props(figureStyles.figure)}>{seeking}</span>
+                    <b className={css(styles.seeking)}>
+                      Seeking <span className={css({ textStyle: "figure" })}>{seeking}</span>
                     </b>
                   ) : null}
                   <Button
                     clickAction={() => stopMutation.mutate()}
                     isLoading={stopMutation.isPending}
                     label="Stop seeking"
-                    xstyle={[quietKey.outline, styles.go]}
+                    css={css.raw(quietKey.outline, styles.go)}
                   />
                 </>
               ) : (
@@ -222,26 +218,26 @@ function PoolFront({
                   isLoading={seekMutation.isPending}
                   label="Start seeking"
                   variant={isPrimary ? "primary" : "secondary"}
-                  xstyle={styles.go}
+                  css={styles.go}
                 />
               )}
-            </HStack>
+            </div>
           ) : (
-            <ProblemBanner
+            <Banner
               description="One verified address each, so nobody holds two places in the pool."
               status="info"
               title="Verify your email to play ranked"
             />
           )}
-          {error ? <ProblemBanner title={error} /> : null}
-        </VStack>
+          {error ? <Banner title={error} /> : null}
+        </Stack>
       }
       far={HIDDEN_ARMY}
       isShort
       map={map}
       near={army}
       over={
-        <span {...stylex.props(styles.season)}>
+        <span className={css(styles.season)}>
           {season
             ? `Season ${season.number}, ${formatClockDuration(Date.parse(season.endsAt) - now)} left`
             : "No season running"}
@@ -279,7 +275,7 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
 
   if (rows.length === 0) return null;
   return (
-    <section aria-label="Your ranked games" {...stylex.props(boutGrid.grid)}>
+    <section aria-label="Your ranked games" className={css(boutGrid.grid)}>
       {rows.map((row) => (
         <MatchBout
           isAboveFold
@@ -307,26 +303,24 @@ function Standings({ pool }: { pool: RankedPool }) {
   return (
     <Sheet aria-labelledby={headingId}>
       <SheetHead>
-        <Heading accessibilityLevel={2} id={headingId} level={3}>
+        <h2 className={css({ textStyle: "h3" })} id={headingId}>
           Standings
-        </Heading>
+        </h2>
       </SheetHead>
-      <table {...stylex.props(styles.table)}>
+      <table className={css(styles.table)}>
         <thead>
           <tr>
-            <th {...stylex.props(styles.th, styles.placeCell)} scope="col">
-              <Text aria-hidden="true" color="inherit" type="inherit">
-                #
-              </Text>
+            <th className={css(styles.th, styles.placeCell)} scope="col">
+              <span aria-hidden="true">#</span>
               <VisuallyHidden>Place</VisuallyHidden>
             </th>
-            <th {...stylex.props(styles.th)} scope="col">
+            <th className={css(styles.th)} scope="col">
               Player
             </th>
-            <th {...stylex.props(styles.th, styles.ratingCell)} scope="col">
+            <th className={css(styles.th, styles.ratingCell)} scope="col">
               Rating
             </th>
-            <th {...stylex.props(styles.th, styles.gamesCell, styles.notPhoneCell)} scope="col">
+            <th className={css(styles.th, styles.gamesCell, styles.notPhoneCell)} scope="col">
               Games
             </th>
           </tr>
@@ -353,9 +347,7 @@ function Standings({ pool }: { pool: RankedPool }) {
               place={
                 viewer.rank ?? (
                   <>
-                    <Text aria-hidden="true" color="inherit" type="inherit">
-                      –
-                    </Text>
+                    <span aria-hidden="true">–</span>
                     <VisuallyHidden>Not placed yet</VisuallyHidden>
                   </>
                 )
@@ -390,24 +382,24 @@ function StandingRow({
   userId: string;
 }) {
   return (
-    <tr {...stylex.props(rowLinkStyles.row, isViewer && styles.youRow)}>
-      <td {...stylex.props(styles.td, styles.placeCell, figureStyles.figure)}>{place}</td>
-      <td {...stylex.props(styles.td)}>
-        <HStack as="span" xstyle={styles.player}>
-          <PlayerLink reach="row" userId={userId} xstyle={styles.playerName}>
+    <tr className={css(linkedRow, isViewer && styles.youRow)}>
+      <td className={css(styles.td, styles.placeCell, { textStyle: "figure" })}>{place}</td>
+      <td className={css(styles.td)}>
+        <span className={css(styles.player)}>
+          <PlayerLink reach="row" userId={userId} css={styles.playerName}>
             {name}
           </PlayerLink>
           {isViewer ? <YouChip /> : null}
-        </HStack>
+        </span>
       </td>
-      <td {...stylex.props(styles.td, styles.ratingCell, figureStyles.figure, styles.rating)}>
+      <td className={css(styles.td, styles.ratingCell, { textStyle: "figure" }, styles.rating)}>
         {formatRating(rating, isProvisional)}
       </td>
       <td
-        {...stylex.props(
+        className={css(
           styles.td,
           styles.gamesCell,
-          figureStyles.figure,
+          { textStyle: "figure" },
           styles.games,
           styles.notPhoneCell,
         )}
@@ -418,109 +410,67 @@ function StandingRow({
   );
 }
 
-const styles = stylex.create({
-  call: {
+const styles = {
+  call: css.raw({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "16px",
-  },
-  go: {
+    gap: "4",
+  }),
+  go: css.raw({
     minBlockSize: "56px",
-    paddingInline: "26px",
-    fontSize: "20px",
-    flexGrow: { default: 0, [pageLayout.phoneMedia]: 1 },
-  },
-  season: {
-    marginBlockStart: "8px",
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
-  },
-  stepper: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "12px",
-  },
-  capacity: {
-    minInlineSize: "1ch",
-    fontSize: "42px",
-    textAlign: "center",
-  },
-  seeking: {
-    marginInlineStart: "auto",
-    fontSize: "20px",
-  },
-  stepWord: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
-  },
-  table: {
+    paddingInline: "[26px]",
+    fontSize: "20",
+    flexGrow: { base: "0", _phone: "1" },
+  }),
+  season: css.raw({ marginBlockStart: "2", fontSize: "15", fontWeight: "700" }),
+  stepper: css.raw({ display: "inline-flex", alignItems: "center", gap: "3" }),
+  capacity: css.raw({ minInlineSize: "1ch", fontSize: "[42px]", textAlign: "center" }),
+  seeking: css.raw({ marginInlineStart: "auto", fontSize: "20" }),
+  stepWord: css.raw({ fontSize: "15", fontWeight: "650" }),
+  table: css.raw({
     inlineSize: "100%",
     tableLayout: "fixed",
     borderCollapse: "collapse",
-    fontSize: awbrnVars.text14_5,
-  },
-  th: {
-    paddingBlock: "10px",
-    paddingInline: "20px",
-    borderBlockEndColor: awbrnVars.rule,
+    fontSize: "14.5",
+  }),
+  th: css.raw({
+    paddingBlock: "2.5",
+    paddingInline: "5",
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text12,
-    fontWeight: 650,
+    color: "text.secondary",
+    fontSize: "12",
+    fontWeight: "650",
     letterSpacing: "0.1em",
     textAlign: "start",
     textTransform: "uppercase",
     fontStretch: "85%",
-  },
-  td: {
-    paddingBlock: "12px",
-    paddingInline: "20px",
-    borderBlockEndColor: awbrnVars.rule,
+  }),
+  td: css.raw({
+    paddingBlock: "3",
+    paddingInline: "5",
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
-  },
-  placeCell: {
-    inlineSize: "48px",
-  },
-  ratingCell: {
-    inlineSize: "84px",
-    textAlign: "end",
-  },
-  gamesCell: {
-    inlineSize: "88px",
-    textAlign: "end",
-  },
-  notPhoneCell: {
-    display: {
-      default: "table-cell",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  rating: {
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 600,
-  },
-  games: {
-    fontSize: textSizeVars["--font-size-sm"],
-    color: colorVars["--color-text-secondary"],
-  },
-  youRow: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  player: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "8px",
-    minInlineSize: 0,
-  },
-  playerName: {
-    minInlineSize: 0,
+  }),
+  placeCell: css.raw({ inlineSize: "48px" }),
+  ratingCell: css.raw({ inlineSize: "84px", textAlign: "end" }),
+  gamesCell: css.raw({ inlineSize: "88px", textAlign: "end" }),
+  notPhoneCell: css.raw({ display: { base: "table-cell", _phone: "none" } }),
+  rating: css.raw({ fontSize: "15", fontWeight: "600" }),
+  games: css.raw({ fontSize: "13", color: "text.secondary" }),
+  youRow: css.raw({
+    backgroundColor: { base: "mark.wash", _hover: "mark.wash", _active: "mark.wash" },
+  }),
+  player: css.raw({ display: "inline-flex", alignItems: "center", gap: "2", minInlineSize: "0" }),
+  playerName: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-    fontWeight: 700,
-  },
-});
+    fontWeight: "700",
+  }),
+};

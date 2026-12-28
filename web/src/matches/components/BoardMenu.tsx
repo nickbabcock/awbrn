@@ -1,18 +1,6 @@
-import { spacingDefaults } from "@astryxdesign/core";
 import { Button } from "#/ui/Button.tsx";
-import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
-import { Icon } from "@astryxdesign/core/Icon";
-import { VStack } from "@astryxdesign/core/Stack";
-import {
-  borderVars,
-  colorVars,
-  radiusVars,
-  shadowVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { SheetArmy } from "#/ui/army.ts";
+import { BottomSheet } from "#/ui/BottomSheet.tsx";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   use,
@@ -26,14 +14,11 @@ import {
   type ReactNode,
 } from "react";
 import { inputModality, scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconClose } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { boardMenuLayout, menuRowMarker } from "./boardMenuLayout.stylex.ts";
+import { boardMenuLayout } from "./boardMenuLayout.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { OPENING_SCALE, TILE_PX, tileCenterOnCanvas } from "#/matches/components/tile_anchor.ts";
-
-export { menuRowMarker };
+import { css } from "#styled/css";
 
 /**
  * How a menu the board opened is drawn, which follows the input that opened it
@@ -46,7 +31,7 @@ export { menuRowMarker };
 export type BoardMenuPresentation = "board" | "sheet";
 
 /** The gap between the menu and the board's frame. */
-const BOARD_MENU_INSET = Number.parseFloat(spacingDefaults["--spacing-2"]);
+const BOARD_MENU_INSET = 8;
 
 export interface BoardMenuShellProps {
   /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
@@ -96,7 +81,7 @@ export interface BoardMenuShellProps {
   /**
    * The menu's contents. `spriteScale` is the only thing that differs between a
    * menu read at arm's length with a mouse and one pressed with a thumb.
-   * `isSheet` says whether Astryx owns the scroll area.
+   * `isSheet` says whether the sheet owns the scroll area.
    */
   children: (context: { isSheet: boolean; spriteScale: 1 | 2 }) => ReactNode;
 }
@@ -138,7 +123,7 @@ function BoardAnchoredMenu({
   onRestoreFocus,
   opensWithCaret = true,
 }: BoardMenuShellProps) {
-  const menuRef = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [isPlaced, setPlaced] = useState(false);
   const isPlacedRef = useRef(false);
   // While the anchor holds, so does the top edge: rows that change under the
@@ -212,20 +197,14 @@ function BoardAnchoredMenu({
   }, [anchor, anchorClearance, tileX, tileY]);
 
   return (
-    <VStack
+    <div
       aria-label={label}
-      gap={0}
       role="dialog"
       // The menu is measured at its natural size on the first pass, so it is
       // held out of view until the frame it must fit inside is known.
       ref={menuRef}
-      xstyle={[
-        styles.boardMenu,
-        inlineSize ? styles.panelInlineSize(inlineSize) : null,
-        minInlineSize ? styles.panelMinInlineSize(minInlineSize) : null,
-        maxInlineSize ? styles.panelMaxInlineSize(maxInlineSize) : null,
-        isPlaced ? null : styles.panelUnplaced,
-      ]}
+      className={css(styles.boardMenu, isPlaced ? null : styles.panelUnplaced)}
+      style={{ inlineSize, minInlineSize, maxInlineSize }}
     >
       <MenuKeyboardScope
         onDismiss={onDismiss}
@@ -235,7 +214,7 @@ function BoardAnchoredMenu({
       >
         {children({ isSheet: false, spriteScale: 1 })}
       </MenuKeyboardScope>
-    </VStack>
+    </div>
   );
 }
 
@@ -259,33 +238,24 @@ function MenuSheet({
     },
     [onDismiss],
   );
-  // The grip stands on the head's color.
   const army = use(SheetArmy);
 
   return (
     <BottomSheet
-      height="capped"
+      css={{ maxBlockSize: "62dvh" }}
       isOpen={isOpen}
       label={label}
       onOpenChange={handleOpenChange}
-      purpose="info"
-      xstyle={[
-        styles.sheet,
-        army !== null && armyGround.panel(army),
-        overlayMotion.sheet,
-        !isOpen && overlayMotion.sheetLeaving,
-      ]}
-      padding={0}
     >
       <MenuKeyboardScope
         close={
           <Button
-            icon={<Icon icon={IconClose} />}
+            icon={<IconClose />}
             isIconOnly
             label="Close"
             onClick={onDismiss}
             variant="ghost"
-            xstyle={[styles.sheetClose, army !== null && styles.sheetCloseOnArmy]}
+            css={css.raw(styles.sheetClose, army !== null && { color: "ink.900" })}
           />
         }
         onDismiss={onDismiss}
@@ -323,14 +293,14 @@ function MenuKeyboardScope({
   opensWithCaret?: boolean;
   takesCursor: boolean;
 }) {
-  const listRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   // A sheet the keyboard opened gives the keyboard its first order, as the
   // board's menu does; one a finger opened lights none.
   const [isKeyed] = useState(() => !takesCursor && inputModality() === "keyboard");
 
   const restoreFocus = useEffectEvent(onRestoreFocus);
   useEffect(() => {
-    if ((takesCursor && opensWithCaret) || isKeyed) {
+    if (takesCursor && opensWithCaret) {
       focusPreferredOrder(listRef.current);
     }
 
@@ -345,7 +315,8 @@ function MenuKeyboardScope({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key === "Escape") {
+      // A sheet answers Escape itself.
+      if (event.key === "Escape" && takesCursor) {
         event.preventDefault();
         onDismiss();
         return;
@@ -353,37 +324,46 @@ function MenuKeyboardScope({
 
       walkOrders(event, listRef.current);
     },
-    [onDismiss],
+    [onDismiss, takesCursor],
   );
 
   if (!takesCursor) {
     return (
-      <VStack
-        data-autofocus={isKeyed ? undefined : true}
-        gap={0}
+      <div
+        data-autofocus
+        // The sheet opens on its body; a keyed one passes that to its first order.
+        onFocus={(event) => {
+          if (isKeyed && event.target === event.currentTarget) focusPreferredOrder(listRef.current);
+        }}
         onKeyDown={handleKeyDown}
         onKeyDownCapture={ignoreHeldCommit}
         tabIndex={-1}
-        xstyle={styles.sheetBody}
+        className={css(styles.sheetBody)}
       >
         {close}
-        <VStack gap={0} ref={listRef} xstyle={styles.scope}>
+        <div
+          ref={listRef}
+          className={css(
+            { display: "flex", flexDirection: "column", gap: "0" },
+            styles.scope,
+            styles.sheetScroller,
+          )}
+        >
           {children}
-        </VStack>
-      </VStack>
+        </div>
+      </div>
     );
   }
 
   return (
-    <VStack
-      gap={0}
+    <div
       onKeyDown={handleKeyDown}
       onKeyDownCapture={ignoreHeldCommit}
       ref={listRef}
-      xstyle={styles.scope}
+      className={css({ display: "flex", flexDirection: "column", gap: "0" }, styles.scope)}
     >
       {children}
-    </VStack>
+    </div>
   );
 }
 
@@ -511,108 +491,85 @@ export function followPointerCursor(event: ReactPointerEvent<HTMLButtonElement>)
   event.currentTarget.focus({ preventScroll: true, focusVisible: false });
 }
 
-export const boardMenuStyles = stylex.create({
-  body: {
-    minBlockSize: 0,
-  },
-  header: {
+export const boardMenuStyles = {
+  body: css.raw({ minBlockSize: "0" }),
+  header: css.raw({
     minBlockSize: "44px",
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInlineStart: awbrnVars.spacing3_5,
-    paddingInlineEnd: awbrnVars.spacing3_5,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-    "--color-text-primary": awbrnVars.textOnInkStrong,
-    "--color-text-secondary": awbrnVars.textOnInkSecondary,
-  },
-  list: {
-    minBlockSize: 0,
-    overflowY: "auto",
-    overscrollBehavior: "contain",
-  },
-  row: {
+    paddingBlock: "2.5",
+    paddingInlineStart: "3.5",
+    paddingInlineEnd: "3.5",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  list: css.raw({ minBlockSize: "0", overflowY: "auto", overscrollBehavior: "contain" }),
+  row: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     inlineSize: "100%",
     minBlockSize: "48px",
-    paddingBlock: spacingVars["--spacing-1-5"],
-    paddingInlineStart: awbrnVars.spacing2_5,
-    paddingInlineEnd: awbrnVars.spacing3_5,
-    margin: 0,
-    borderWidth: 0,
+    paddingBlock: "1.5",
+    paddingInlineStart: "2.5",
+    paddingInlineEnd: "3.5",
+    margin: "0",
+    borderWidth: "0",
     borderBlockStartStyle: "solid",
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartWidth: { default: "1px", ":first-child": 0 },
+    borderBlockStartColor: "rule",
+    borderBlockStartWidth: { base: "1px", _firstChild: "0" },
     backgroundColor: {
-      default: awbrnVars.sheet,
+      base: "sheet",
       // Under a pointer that hovers only: a tap in the sheet never leaves a
       // row lit as the cursor, which the sheet opens without.
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.markWash },
-      ":focus": awbrnVars.markWash,
-      ":active": awbrnVars.markWash,
+      _hover: "mark.wash",
+      _focus: "mark.wash",
+      _active: "mark.wash",
     },
-    color: colorVars["--color-text-primary"],
-    fontFamily: "inherit",
-    fontSize: awbrnVars.text15_5,
-    fontWeight: 650,
+    color: "text",
+    fontSize: "15.5",
+    fontWeight: "650",
     cursor: "pointer",
     outline: "none",
     textAlign: "start",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
     transitionProperty: "background-color",
-    transitionTimingFunction: awbrnVars.easeStep,
-  },
-  rowSpacious: {
-    minBlockSize: "56px",
-    fontSize: awbrnVars.text16,
-  },
+    transitionTimingFunction: "step",
+  }),
+  rowSpacious: css.raw({ minBlockSize: "56px", fontSize: "16" }),
   // A command that cannot be sent stays legible and stays a key on the menu; it
   // simply refuses the cursor.
-  rowInert: {
-    backgroundColor: awbrnVars.sheet,
+  rowInert: css.raw({
+    backgroundColor: { base: "sheet", _hover: "sheet", _focus: "sheet", _active: "sheet" },
     cursor: "not-allowed",
-    color: awbrnVars.textTertiary,
-  },
+    color: { base: "text.tertiary", _focus: "text.tertiary" },
+  }),
   // The caret on the row under the cursor.
-  caret: {
-    flexShrink: 0,
+  caret: css.raw({
+    flexShrink: "0",
     inlineSize: "16px",
     blockSize: "16px",
-    color: awbrnVars.mark,
+    color: "mark",
     opacity: {
-      default: 0,
-      [stylex.when.ancestor(":focus", menuRowMarker)]: 1,
-      [pageLayout.hoverMedia]: {
-        default: 0,
-        [stylex.when.ancestor(":hover", menuRowMarker)]: 1,
-      },
+      base: "0",
+      _menuRowFocus: "1",
+      _menuRowHover: "1",
     },
-  },
-  caretShown: {
-    opacity: 1,
-  },
-  sprite: {
-    display: "block",
-    flex: "0 0 auto",
-  },
-  rowName: {
+  }),
+  caretShown: css.raw({ opacity: { base: "1", _menuRowFocus: "1", _menuRowHover: "1" } }),
+  sprite: css.raw({ display: "block", flex: "0 0 auto" }),
+  rowName: css.raw({
     flex: "1 1 auto",
-    minInlineSize: 0,
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  notice: {
-    borderBlockStartWidth: borderVars["--border-width"],
+  }),
+  notice: css.raw({
+    borderBlockStartWidth: "1px",
     borderBlockStartStyle: "solid",
-    borderBlockStartColor: awbrnVars.rule,
-    backgroundColor: awbrnVars.paper,
-  },
-});
+    borderBlockStartColor: "rule",
+    backgroundColor: "paper",
+  }),
+};
 
 /**
  * The caret a chosen order wears. `isShown` holds it on a row the board
@@ -624,84 +581,58 @@ export function MenuCaret({ isShown = false }: { isShown?: boolean }) {
       aria-hidden="true"
       fill="currentColor"
       viewBox="0 0 16 16"
-      {...stylex.props(boardMenuStyles.caret, isShown && boardMenuStyles.caretShown)}
+      className={css(boardMenuStyles.caret, isShown && boardMenuStyles.caretShown)}
     >
       <path d="M5 3l6 5-6 5z" />
     </svg>
   );
 }
 
-/** Two visible frames: halfway, then there. */
-const land = stylex.keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
+const styles = {
+  scope: css.raw({ minBlockSize: "0" }),
+  sheetScroller: css.raw({ overflowY: "auto", overscrollBehavior: "contain" }),
 
-const styles = stylex.create({
-  scope: {
-    minBlockSize: 0,
-  },
-  panelInlineSize: (inlineSize: string) => ({ inlineSize }),
-  panelMinInlineSize: (minInlineSize: string) => ({ minInlineSize }),
-  panelMaxInlineSize: (maxInlineSize: string) => ({ maxInlineSize }),
-  panelUnplaced: {
-    opacity: 0,
-  },
+  panelUnplaced: css.raw({ opacity: "0" }),
   // The menu is a window the board opened, lifted to the level reserved for
   // content that overlays other content.
-  boardMenu: {
-    animationName: {
-      default: land,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
+  boardMenu: css.raw({
+    flexDirection: "column",
+    gap: "0",
+    animationName: { base: "appear", _reducedMotion: "none" },
     animationDuration: "90ms",
-    animationTimingFunction: awbrnVars.easeStep,
+    animationTimingFunction: "step",
     position: "absolute",
     display: "flex",
-    margin: 0,
-    padding: 0,
+    margin: "0",
+    padding: "0",
     inlineSize: boardMenuLayout.anchoredInlineSize,
     maxInlineSize: boardMenuLayout.buildMaxInlineSize,
     borderStyle: "none",
-    borderRadius: radiusVars["--radius-container"],
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: shadowVars["--shadow-high"],
-    color: colorVars["--color-text-primary"],
-    zIndex: 2,
+    backgroundColor: "sheet",
+    boxShadow: "{shadows.float}",
+    color: "text",
+    zIndex: "2",
     overflow: "hidden",
-  },
+  }),
   // Inside the body, below the handle's reserve, and centered on the sheet
   // header's 56px row (`BuildMenu`).
-  sheetClose: {
+  sheetClose: css.raw({
     position: "absolute",
-    insetBlockStart: `calc(${spacingVars["--spacing-6"]} + ${spacingVars["--spacing-1-5"]})`,
+    insetBlockStart: "6px",
     insetInlineEnd: "6px",
-    zIndex: 2,
+    zIndex: "2",
     inlineSize: "44px",
     minInlineSize: "44px",
-    blockSize: "44px",
-    paddingInline: 0,
-    color: awbrnVars.textOnInkStrong,
-  },
-  sheetCloseOnArmy: {
-    color: awbrnVars.ink900,
-  },
-  sheet: {
-    // A sheet takes the whole bottom edge; the stock dialog width cap would
-    // leave it floating in the middle of the screen instead.
-    maxWidth: "100%",
-    backgroundColor: awbrnVars.ink900,
-    borderRadius: boardMenuLayout.sheetBorderRadius,
-    borderBlockEndWidth: 0,
-  },
-  sheetBody: {
+    blockSize: { base: "44px", _coarse: "44px" },
+    paddingInline: "0",
+    color: "text",
+  }),
+  sheetBody: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
-    minBlockSize: 0,
+    minBlockSize: "0",
     outline: "none",
-    // The BottomSheet handle is out of flow. Reserve its space above the menu.
-    paddingBlockStart: spacingVars["--spacing-6"],
-    // The sheet ends at the bottom edge of the device, clear of the home
-    // indicator.
-    paddingBlockEnd: "env(safe-area-inset-bottom, 0px)",
-  },
-});
+  }),
+};

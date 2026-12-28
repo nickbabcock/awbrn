@@ -1,6 +1,7 @@
-import * as stylex from "@stylexjs/stylex";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /**
  * A map's full picture at a whole scale, about the middle of the nearest positioned box, which
@@ -10,12 +11,12 @@ export function MapCrop({
   isEager = false,
   map,
   scale = 1,
-  xstyle,
+  css: cssProp,
 }: {
   isEager?: boolean;
   map: MapCatalogEntry;
   scale?: number;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const picture = mapScreenshotSize("full", map.width, map.height);
   const width = picture.width * scale;
@@ -28,19 +29,15 @@ export function MapCrop({
       loading={isEager ? "eager" : "lazy"}
       src={map.screenshot.full}
       width={width}
-      {...stylex.props(styles.picture, styles.at(width / 2, height / 2), xstyle)}
+      className={css(styles.picture, cssProp)}
+      style={{
+        left: `calc(round(50%, 1px) - ${width / 2}px)`,
+        top: `calc(round(50%, 1px) - ${height / 2}px)`,
+      }}
     />
   );
 }
 
-const styles = stylex.create({
-  picture: {
-    position: "absolute",
-    maxInlineSize: "none",
-    imageRendering: "pixelated",
-  },
-  at: (halfWidth: number, halfHeight: number) => ({
-    left: `calc(round(50%, 1px) - ${halfWidth}px)`,
-    top: `calc(round(50%, 1px) - ${halfHeight}px)`,
-  }),
-});
+const styles = {
+  picture: css.raw({ position: "absolute", maxInlineSize: "none", imageRendering: "pixelated" }),
+};

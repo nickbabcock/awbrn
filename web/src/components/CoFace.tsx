@@ -1,9 +1,7 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { type CoPortraitEntry, getCoPortrait } from "#/components/co_portraits.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /**
  * A commander's face on their army's color, at 32px or 64px so it is never resampled.
@@ -15,45 +13,45 @@ export function CoFace({
   isDecorative = false,
   isOpenSeat = false,
   size = "sm",
-  xstyle,
+  css: cssProp,
 }: {
   coKey?: string | null;
   factionCode?: string | null;
   isDecorative?: boolean;
   isOpenSeat?: boolean;
   size?: "sm" | "md";
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const scale = size === "sm" ? 1 : 2;
   const portrait = getCoPortrait(coKey);
   const name = isOpenSeat ? "Open seat" : (portrait?.displayName ?? "No commander");
   return (
-    // A bare box: Astryx's Stack takes no title.
     <span
+      data-army={factionCode}
       aria-hidden={isDecorative ? true : undefined}
       aria-label={isDecorative ? undefined : name}
       role={isDecorative ? undefined : "img"}
       title={isDecorative ? undefined : name}
-      {...stylex.props(
+      className={css(
         styles.face,
-        styles.size(32 * scale),
         isOpenSeat && styles.openSeat,
-        factionCode && !isOpenSeat ? styles.ground(factionColorVar(factionCode, "accent")) : null,
-        xstyle,
+        factionCode && !isOpenSeat ? { backgroundColor: "army.accent" } : null,
+        cssProp,
       )}
+      style={{ inlineSize: `${32 * scale}px`, blockSize: `${32 * scale}px` }}
     >
       {isOpenSeat ? (
         factionCode ? (
-          <Stack as="span" xstyle={styles.empty}>
+          <span className={css(styles.empty)}>
             <FactionLogo factionCode={factionCode} isLabelHidden size={14 * scale} />
-          </Stack>
+          </span>
         ) : null
       ) : portrait ? (
         <PortraitSprite portrait={portrait} scale={scale} />
       ) : (
-        <Stack as="span" xstyle={styles.unknown(20 * scale)}>
+        <span className={css(styles.unknown)} style={{ fontSize: `${20 * scale}px` }}>
           ?
-        </Stack>
+        </span>
       )}
     </span>
   );
@@ -63,82 +61,51 @@ export function CoFace({
 export function PortraitSprite({
   portrait,
   scale,
-  xstyle,
+  css: cssProp,
 }: {
   portrait: CoPortraitEntry;
   scale: number;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   return (
-    // A pixel-sprite crop of the portrait sheet: a bare box no component draws.
     <span
-      {...stylex.props(
-        styles.sprite,
-        styles.spriteAt(
-          portrait.sheetUrl,
-          Math.round(portrait.sheetWidth * scale),
-          Math.round(portrait.sheetHeight * scale),
-          Math.round(portrait.x * scale),
-          Math.round(portrait.y * scale),
-          Math.round(portrait.width * scale),
-          Math.round(portrait.height * scale),
-        ),
-        xstyle,
-      )}
+      className={css(styles.sprite, cssProp)}
+      style={{
+        inlineSize: `${Math.round(portrait.width * scale)}px`,
+        blockSize: `${Math.round(portrait.height * scale)}px`,
+        backgroundImage: `url(${portrait.sheetUrl})`,
+        backgroundSize: `${Math.round(portrait.sheetWidth * scale)}px ${Math.round(portrait.sheetHeight * scale)}px`,
+        backgroundPosition: `-${Math.round(portrait.x * scale)}px -${Math.round(portrait.y * scale)}px`,
+      }}
     />
   );
 }
 
-const styles = stylex.create({
-  face: {
+const styles = {
+  face: css.raw({
     position: "relative",
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink700,
-  },
-  size: (size: number) => ({
-    inlineSize: `${size}px`,
-    blockSize: `${size}px`,
+    backgroundColor: "ink.700",
   }),
-  ground: (color: string) => ({
-    backgroundColor: color,
-  }),
-  unknown: (size: number) => ({
-    fontSize: `${size}px`,
-    fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1,
-    color: awbrnVars.textOnInkStrong,
-  }),
-  sprite: {
+
+  unknown: css.raw({ fontStretch: "125%", fontWeight: "900", lineHeight: "1", color: "text" }),
+  sprite: css.raw({
     display: "block",
-    flexShrink: 0,
+    flexShrink: "0",
     backgroundRepeat: "no-repeat",
     imageRendering: "pixelated",
-  },
-  spriteAt: (
-    url: string,
-    sheetWidth: number,
-    sheetHeight: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-  ) => ({
-    inlineSize: `${width}px`,
-    blockSize: `${height}px`,
-    backgroundImage: `url(${url})`,
-    backgroundSize: `${sheetWidth}px ${sheetHeight}px`,
-    backgroundPosition: `-${x}px -${y}px`,
   }),
-  openSeat: {
+
+  openSeat: css.raw({
     backgroundColor: "transparent",
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.ruleStrong}`,
-  },
-  empty: {
+    boxShadow: "inset 0 0 0 2px {colors.rule.strong}",
+  }),
+  empty: css.raw({
+    flexDirection: "column",
     display: "inline-grid",
     filter: "grayscale(1) opacity(0.6)",
-  },
-});
+  }),
+};

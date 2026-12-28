@@ -1,17 +1,5 @@
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
-import { Divider } from "@astryxdesign/core/Divider";
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Popover } from "@astryxdesign/core/Popover";
-import { VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { BottomSheet } from "#/ui/BottomSheet.tsx";
+import { Popover } from "#/ui/Popover.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
@@ -23,12 +11,10 @@ import type { ClientSession } from "#/auth/session.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
 import { pushKeys } from "#/players/players.keys.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconChevronDown, IconFlag, IconPerson } from "#/ui/icons.tsx";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
+import { css } from "#styled/css";
 
 export function AccountMenu({ session }: { session: ClientSession }) {
   const navigate = useNavigate();
@@ -73,32 +59,30 @@ export function AccountMenu({ session }: { session: ClientSession }) {
   }
 
   const menu = (
-    <VStack gap={3} xstyle={styles.menu}>
-      <Heading level={4} xstyle={styles.oneLine}>
-        {name}
-      </Heading>
+    <div className={css(styles.menu)}>
+      <h4 className={css(styles.oneLine)}>{name}</h4>
       <Link
         onClick={() => setIsOpen(false)}
         params={{ playerId: session.user.id }}
         to="/players/$playerId"
-        {...stylex.props(styles.item)}
+        className={css(styles.item)}
       >
-        <Icon icon={IconPerson} size="sm" xstyle={styles.itemIcon} />
+        <IconPerson size={16} className={css(styles.itemIcon)} />
         Profile
       </Link>
       {/* Staff only. The console checks the role again, on the server. */}
       {mayOpenModerationConsole(viewerActor(session)) ? (
-        <Link onClick={() => setIsOpen(false)} to="/moderation" {...stylex.props(styles.item)}>
-          <Icon icon={IconFlag} size="sm" xstyle={styles.itemIcon} />
+        <Link onClick={() => setIsOpen(false)} to="/moderation" className={css(styles.item)}>
+          <IconFlag size={16} className={css(styles.itemIcon)} />
           Moderation
         </Link>
       ) : null}
       <PushToggle isSignedIn />
-      <Divider />
+      <hr />
       {signOutError ? (
-        <Text color="danger" role="alert" type="supporting">
+        <span className={css({ textStyle: "supporting", color: "danger" })} role="alert">
           {signOutError}
-        </Text>
+        </span>
       ) : null}
       <Button
         clickAction={handleSignOut}
@@ -107,7 +91,7 @@ export function AccountMenu({ session }: { session: ClientSession }) {
         variant="secondary"
         width="100%"
       />
-    </VStack>
+    </div>
   );
 
   const trigger = (
@@ -117,19 +101,15 @@ export function AccountMenu({ session }: { session: ClientSession }) {
       aria-label={`Account: ${name}`}
       onClick={isCompactTouch ? () => setIsOpen(true) : undefined}
       type="button"
-      {...stylex.props(styles.key)}
+      className={css(styles.key)}
     >
-      <Text aria-hidden="true" type="inherit" xstyle={styles.avatar}>
+      <span aria-hidden="true" className={css(styles.avatar)}>
         {initialOf(name)}
-      </Text>
-      <Text
-        aria-hidden="true"
-        type="inherit"
-        xstyle={[styles.oneLine, styles.keyName, styles.wideOnly]}
-      >
+      </span>
+      <span aria-hidden="true" className={css(styles.oneLine, styles.keyName, styles.wideOnly)}>
         {name}
-      </Text>
-      <Icon icon={IconChevronDown} size="sm" xstyle={[styles.chevron, styles.wideOnly]} />
+      </span>
+      <IconChevronDown size={16} className={css(styles.chevron, styles.wideOnly)} />
     </button>
   );
 
@@ -137,14 +117,8 @@ export function AccountMenu({ session }: { session: ClientSession }) {
     return (
       <>
         {trigger}
-        <BottomSheet
-          height="hug"
-          isOpen={isOpen}
-          label="Account"
-          onOpenChange={setIsOpen}
-          xstyle={[overlayMotion.sheet, !isOpen && overlayMotion.sheetLeaving]}
-        >
-          {menu}
+        <BottomSheet isOpen={isOpen} label="Account" onOpenChange={setIsOpen}>
+          <div className={css({ minBlockSize: "0", padding: "4", overflowY: "auto" })}>{menu}</div>
         </BottomSheet>
       </>
     );
@@ -152,12 +126,12 @@ export function AccountMenu({ session }: { session: ClientSession }) {
 
   return (
     <Popover
-      alignment="end"
+      align="end"
       content={menu}
+      css={{ padding: "4" }}
       isOpen={isOpen}
       label="Account"
       onOpenChange={setIsOpen}
-      padding={4}
       width={260}
     >
       {trigger}
@@ -182,92 +156,61 @@ async function releasePushForSignOut(): Promise<void> {
   }
 }
 
-const styles = stylex.create({
-  key: {
+const styles = {
+  key: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "8px",
+    gap: "2",
     minBlockSize: "44px",
     minInlineSize: "44px",
-    paddingInline: "4px",
+    paddingInline: "1",
     borderStyle: "none",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink850 },
-      ":active": awbrnVars.ink850,
-    },
-    color: awbrnVars.textOnInk,
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text14,
-    fontWeight: 600,
+    backgroundColor: { base: "transparent", _hover: "ink.850", _active: "ink.850" },
+    color: "text.body",
+    fontSize: "14",
+    fontWeight: "600",
     cursor: "pointer",
     transitionProperty: "background-color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-  },
-  avatar: {
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "step",
+  }),
+  avatar: css.raw({
     display: "inline-grid",
     placeItems: "center",
     inlineSize: "32px",
     blockSize: "32px",
     borderRadius: "50%",
-    borderColor: awbrnVars.ink600,
+    borderColor: "ink.600",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.ink700,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text13,
-    fontWeight: 700,
-  },
-  chevron: {
-    color: awbrnVars.textOnInkSecondary,
-  },
+    backgroundColor: "ink.700",
+    color: "text",
+    fontSize: "13",
+    fontWeight: "700",
+  }),
+  chevron: css.raw({ color: "text.secondary" }),
   // Below the rail width the key is the 44px initial alone, so the top bar
   // fits a tablet.
-  wideOnly: {
-    display: {
-      default: null,
-      [pageLayout.belowRailMedia]: "none",
-    },
-  },
-  menu: {
-    minInlineSize: 0,
-  },
+  wideOnly: css.raw({ display: { _belowRail: "none" } }),
+  menu: css.raw({ display: "flex", flexDirection: "column", gap: "3", minInlineSize: "0" }),
   // Laid out like the Turn alerts row beneath it.
-  item: {
+  item: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     minBlockSize: "44px",
-    marginInline: `calc(-1 * ${spacingVars["--spacing-2"]})`,
-    paddingInline: spacingVars["--spacing-2"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
-    },
-    color: colorVars["--color-text-primary"],
-    fontWeight: 650,
+    marginInline: "[calc(-1 * {spacing.2})]",
+    paddingInline: "2",
+    backgroundColor: { base: "transparent", _hover: "paper", _active: "paper" },
+    color: "text",
+    fontWeight: "650",
     textDecoration: "none",
-    outlineColor: awbrnVars.mark,
-    outlineOffset: `calc(-1 * ${focusVars["--focus-outline-offset"]})`,
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
-    outlineWidth: focusVars["--focus-outline-width"],
-  },
-  itemIcon: {
-    color: colorVars["--color-text-secondary"],
-  },
-  oneLine: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  keyName: {
-    maxInlineSize: "160px",
-  },
-});
+    outlineColor: "mark",
+    outlineOffset: "calc(-1 * 2px)",
+    outlineStyle: { base: "none", _focusVisible: "solid" },
+    outlineWidth: "2px",
+  }),
+  itemIcon: css.raw({ color: "text.secondary" }),
+  oneLine: css.raw({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
+  keyName: css.raw({ maxInlineSize: "160px" }),
+};

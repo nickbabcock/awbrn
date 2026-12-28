@@ -1,14 +1,9 @@
-import { useAnnounce } from "@astryxdesign/core/hooks";
-import { Icon } from "@astryxdesign/core/Icon";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Switch } from "@astryxdesign/core/Switch";
-import { Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { useAnnounce } from "#/ui/announce.ts";
+import { NumberInput } from "#/ui/NumberInput.tsx";
+import { Switch } from "#/ui/Switch.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
@@ -67,20 +62,20 @@ import { FrontLine } from "#/play/FrontLine.tsx";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
+import { armyGround } from "#/ui/army.ts";
 import { Button } from "#/ui/Button.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { useOpeningCo } from "#/play/opening_co.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
+import { RouterButton } from "#/ui/links.tsx";
+import { Banner } from "#/ui/Banner.tsx";
+import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { IconBack, IconCheck, IconFog, IconLock, IconNext, IconOpenSeat } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import { Sheet, SheetBody, SheetFoot } from "#/ui/Sheet.tsx";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
 
 /** How long the board waits after a keystroke before it searches. */
 const SEARCH_DEBOUNCE_MS = 250;
@@ -355,10 +350,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
     />
   ) : null;
   const catalogError = catalogQuery.isError ? (
-    <ProblemBanner
-      onRetry={() => catalogQuery.refetch()}
-      title="The map catalog could not be read"
-    />
+    <Banner onRetry={() => catalogQuery.refetch()} title="The map catalog could not be read" />
   ) : null;
   const moreMaps = catalogQuery.hasNextPage ? (
     <Button
@@ -382,7 +374,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         label="Create lobby"
         size="lg"
         variant="primary"
-        xstyle={isDock ? setupStyles.dockKey : undefined}
+        css={css.raw(isDock ? setupStyles.dockKey : undefined)}
       />
     ) : (
       <RouterButton
@@ -391,7 +383,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         size="lg"
         to="/auth"
         variant="primary"
-        xstyle={isDock ? setupStyles.dockKey : undefined}
+        css={css.raw(isDock ? setupStyles.dockKey : undefined)}
       />
     );
 
@@ -420,36 +412,36 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const farProfile = farSlot === null ? undefined : aiSeats.get(farSlot);
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       <FrontLine
         call={
-          <HStack align="center" xstyle={styles.stageMap}>
+          <div className={css(styles.stageMap)}>
             <Button
-              icon={<Icon icon={IconBack} />}
+              icon={<IconBack />}
               isDisabled={catalogMaps.length < 2}
               isIconOnly
               label="Previous map"
               onClick={() => turnMap(-1)}
-              xstyle={quietKey.outline}
+              css={quietKey.outline}
             />
             <button
               aria-haspopup="dialog"
               aria-label={selectedMap ? `Map: ${selectedMap.name}. Change map` : "Choose a map"}
               onClick={() => setIsPickerOpen(true)}
               type="button"
-              {...stylex.props(styles.stageMapName)}
+              className={css(styles.stageMapName)}
             >
               {selectedMap?.name ?? "Choose a map"}
             </button>
             <Button
-              icon={<Icon icon={IconNext} />}
+              icon={<IconNext />}
               isDisabled={catalogMaps.length < 2}
               isIconOnly
               label="Next map"
               onClick={() => turnMap(1)}
-              xstyle={quietKey.outline}
+              css={quietKey.outline}
             />
-          </HStack>
+          </div>
         }
         far={
           selectedMap && farSlot !== null
@@ -470,16 +462,16 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         title="New match"
       />
       <Page>
-        <VStack xstyle={styles.grid}>
-          <section aria-label="Map" {...stylex.props(styles.maps)}>
+        <div className={css(styles.grid)}>
+          <section aria-label="Map" className={css(styles.maps)}>
             {filterBar}
             {catalogError}
             {emptyBoard ?? (
-              <VStack gap={0} xstyle={styles.mapScroll}>
+              <div className={css(styles.mapScroll)}>
                 <MapCardGrid>
                   {catalogQuery.isPending
                     ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
-                        <MapLoadingPlate index={index} key={index} />
+                        <MapLoadingPlate key={index} />
                       ))
                     : catalogMaps.map((map) => (
                         <MapSelectPlate
@@ -490,15 +482,19 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                         />
                       ))}
                 </MapCardGrid>
-                {moreMaps ? <HStack xstyle={styles.more}>{moreMaps}</HStack> : null}
-              </VStack>
+                {moreMaps ? <div className={css(styles.more)}>{moreMaps}</div> : null}
+              </div>
             )}
           </section>
 
-          <VStack xstyle={styles.side}>
-            <Sheet aria-label="Rules" xstyle={[styles.rules, armyGround.ground(hostFactionCode)]}>
-              <SheetBody xstyle={[styles.form, styles.rulesBody]}>
-                <VStack xstyle={styles.field}>
+          <div className={css(styles.side)}>
+            <Sheet
+              aria-label="Rules"
+              army={hostFactionCode}
+              css={css.raw(styles.rules, armyGround)}
+            >
+              <SheetBody css={css.raw(styles.form, styles.rulesBody)}>
+                <div className={css({ display: "flex", flexDirection: "column" }, styles.field)}>
                   <FieldName control={nameRef}>Name</FieldName>
                   <TextInput
                     isLabelHidden
@@ -506,36 +502,41 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                     onChange={setOwnName}
                     placeholder="Riverside Duel"
                     ref={nameRef}
-                    status={nameProblem ? { type: "error", message: nameProblem } : undefined}
+                    error={nameProblem ?? undefined}
                     value={matchName}
                   />
-                </VStack>
+                </div>
                 <ClockSettings clock={clock} onChange={setClock} />
-                <VStack xstyle={[styles.field, styles.funds]}>
+                <div
+                  className={css(
+                    { display: "flex", flexDirection: "column" },
+                    styles.field,
+                    styles.funds,
+                  )}
+                >
                   <FieldName control={fundsRef}>Funds</FieldName>
                   <NumberInput
                     formatValue={(value) => value.toLocaleString("en-US")}
-                    isIntegerOnly
+                    icon={<UiSprite name="Coin.png" />}
                     isLabelHidden
                     label="Funds"
                     max={MAX_STARTING_FUNDS}
                     min={0}
                     onChange={setStartingFunds}
                     ref={fundsRef}
-                    startIcon={CoinIcon}
                     step={1000}
                     value={startingFunds}
                   />
-                </VStack>
+                </div>
                 {selectedMap ? (
-                  <VStack xstyle={styles.seats}>
+                  <div className={css(styles.seats)}>
                     {seatCount > 2 ? (
-                      <HStack xstyle={styles.mode}>
-                        <HStack
+                      <div className={css(styles.mode)}>
+                        <div
                           aria-label="Sides"
                           onKeyDown={onRadioGroupKeyDown}
                           role="radiogroup"
-                          xstyle={styles.segments}
+                          className={css(styles.segments)}
                         >
                           {[false, true].map((isTeams) => (
                             <button
@@ -549,7 +550,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                               role="radio"
                               tabIndex={(teams !== null) === isTeams ? 0 : -1}
                               type="button"
-                              {...stylex.props(
+                              className={css(
                                 styles.segment,
                                 (teams !== null) === isTeams && styles.segmentOn,
                               )}
@@ -557,9 +558,9 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                               {isTeams ? "Teams" : "Free-for-all"}
                             </button>
                           ))}
-                        </HStack>
+                        </div>
                         {teams ? <TeamShape teams={teams} /> : null}
-                      </HStack>
+                      </div>
                     ) : null}
                     <SeatRoster
                       aiSeats={aiSeats}
@@ -578,7 +579,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                       teams={teams}
                       viewerName={session?.user.name ?? null}
                     />
-                  </VStack>
+                  </div>
                 ) : null}
                 <Restrictions
                   commanderKey={
@@ -615,7 +616,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                   viewerSlots={[hostSlot]}
                   viewerTeam={teams?.[hostSlot] ?? null}
                 />
-                <VStack xstyle={styles.switches}>
+                <div className={css(styles.switches)}>
                   <SwitchRow
                     icon={IconFog}
                     label="Fog"
@@ -637,22 +638,28 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                     onChange={setHotseatEnabled}
                     value={hotseatEnabled}
                   />
-                </VStack>
+                </div>
                 {createError ? (
-                  <VStack aria-live="assertive">
-                    <ProblemBanner title={createError} />
-                  </VStack>
+                  <Stack aria-live="assertive">
+                    <Banner title={createError} />
+                  </Stack>
                 ) : null}
               </SheetBody>
-              <VStack xstyle={[setupStyles.phoneHidden, styles.rulesFoot]}>
+              <div
+                className={css(
+                  { display: "flex", flexDirection: "column" },
+                  setupStyles.phoneHidden,
+                  styles.rulesFoot,
+                )}
+              >
                 <SheetFoot>
-                  <VStack as="span" />
+                  <Stack as="span" />
                   {createKey(false)}
                 </SheetFoot>
-              </VStack>
+              </div>
             </Sheet>
-          </VStack>
-        </VStack>
+          </div>
+        </div>
 
         {/* The dock stays while no map is on the form, so Create lobby never
           leaves the phone. */}
@@ -666,7 +673,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                   }}
                   label="Retry"
                   size="lg"
-                  xstyle={setupStyles.dockKey}
+                  css={setupStyles.dockKey}
                 />
                 {createKey(true)}
               </>
@@ -678,12 +685,12 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           line={
             selectedMap ? null : (
               <>
-                <VStack as="span" aria-hidden="true" xstyle={styles.dockWell} />
-                <VStack as="span" xstyle={styles.dockText}>
-                  <b {...stylex.props(styles.dockName)}>
+                <span aria-hidden="true" className={css(styles.dockWell)} />
+                <span className={css(styles.dockText)}>
+                  <b className={css(styles.dockName)}>
                     {catalogQuery.isError ? "Maps could not be read" : "Choose a map"}
                   </b>
-                </VStack>
+                </span>
               </>
             )
           }
@@ -699,14 +706,18 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         >
           {isPickerOpen ? (
             <>
-              <VStack xstyle={styles.pickerBody}>
+              <div className={css({ display: "flex", flexDirection: "column" }, styles.pickerBody)}>
                 {filterBar}
                 {catalogError}
-              </VStack>
+              </div>
               {emptyBoard ? (
-                <VStack xstyle={styles.pickerBody}>{emptyBoard}</VStack>
+                <div
+                  className={css({ display: "flex", flexDirection: "column" }, styles.pickerBody)}
+                >
+                  {emptyBoard}
+                </div>
               ) : (
-                <ul {...stylex.props(styles.pickerRows)}>
+                <ul className={css(styles.pickerRows)}>
                   {catalogMaps.map((map) => (
                     <li key={map.mapId}>
                       <MapRowKey
@@ -721,7 +732,13 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                   ))}
                 </ul>
               )}
-              {moreMaps ? <VStack xstyle={styles.pickerBody}>{moreMaps}</VStack> : null}
+              {moreMaps ? (
+                <div
+                  className={css({ display: "flex", flexDirection: "column" }, styles.pickerBody)}
+                >
+                  {moreMaps}
+                </div>
+              ) : null}
             </>
           ) : null}
         </ModalSheet>
@@ -780,12 +797,8 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           ) : null}
         </ModalSheet>
       </Page>
-    </VStack>
+    </Stack>
   );
-}
-
-function CoinIcon() {
-  return <UiSprite name="Coin.png" />;
 }
 
 function MapRowKey({
@@ -802,13 +815,13 @@ function MapRowKey({
       aria-pressed={isChosen}
       onClick={onChoose}
       type="button"
-      {...stylex.props(styles.mapRow, isChosen && styles.mapRowChosen)}
+      className={css(styles.mapRow, isChosen && styles.mapRowChosen)}
     >
       <MapKeyBody map={map} />
       {isChosen ? (
-        <VStack as="span" aria-hidden="true" xstyle={styles.picked}>
-          <Icon icon={IconCheck} size="sm" />
-        </VStack>
+        <span aria-hidden="true" className={css(styles.picked)}>
+          <IconCheck size={16} />
+        </span>
       ) : null}
     </button>
   );
@@ -818,12 +831,10 @@ function MapKeyBody({ map }: { map: MapCatalogEntry }) {
   return (
     <>
       <MatchThumb map={map} size={64} />
-      <VStack as="span" xstyle={styles.mapKeyText}>
-        <b {...stylex.props(styles.mapKeyName)}>{map.name}</b>
-        <Text color="secondary" type="inherit" xstyle={[figureStyles.figure, styles.mapKeyFacts]}>
-          {mapFacts(map)}
-        </Text>
-      </VStack>
+      <span className={css(styles.mapKeyText)}>
+        <b className={css(styles.mapKeyName)}>{map.name}</b>
+        <span className={css(styles.mapKeyFacts)}>{mapFacts(map)}</span>
+      </span>
       {map.rank ? <MapRankMedal rank={map.rank} size="sm" /> : null}
     </>
   );
@@ -831,7 +842,7 @@ function MapKeyBody({ map }: { map: MapCatalogEntry }) {
 
 /**
  * A field's name in the form's label style, drawn here because the input's
- * own label is the lighter Astryx default. The input's hidden label stays its
+ * own label is lighter. The input's hidden label stays its
  * accessible name, so this one is hidden from assistive tech.
  */
 function FieldName({
@@ -845,7 +856,7 @@ function FieldName({
     <label
       aria-hidden="true"
       onClick={() => control.current?.focus()}
-      {...stylex.props(styles.fieldLabel)}
+      className={css(styles.fieldLabel)}
     >
       {children}
     </label>
@@ -853,7 +864,7 @@ function FieldName({
 }
 
 function SwitchRow({
-  icon,
+  icon: Icon,
   label,
   name,
   onChange,
@@ -867,13 +878,13 @@ function SwitchRow({
   value: boolean;
 }) {
   return (
-    <HStack xstyle={styles.switchRow}>
-      <HStack as="span" aria-hidden="true" xstyle={styles.switchLabel}>
-        <Icon icon={icon} size="sm" xstyle={styles.switchIcon} />
+    <div className={css(styles.switchRow)}>
+      <span aria-hidden="true" className={css(styles.switchLabel)}>
+        <Icon className={css(styles.switchIcon)} size={16} />
         {label}
-      </HStack>
+      </span>
       <Switch isLabelHidden label={name} onChange={onChange} value={value} />
-    </HStack>
+    </div>
   );
 }
 
@@ -892,7 +903,7 @@ function EmptyBoard({
   onImported: (map: MapCatalogEntry) => void | Promise<void>;
 }) {
   return (
-    <VStack xstyle={styles.emptyBoard}>
+    <div className={css(styles.emptyBoard)}>
       <EmptySheet
         action={
           filterCount > 0 ? (
@@ -908,7 +919,7 @@ function EmptyBoard({
         }
       />
       <AwbwImport isSignedIn={isSignedIn} onImported={onImported} />
-    </VStack>
+    </div>
   );
 }
 
@@ -921,7 +932,7 @@ function AwbwImport({
 }) {
   const [sourceMapId, setSourceMapId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const announce = useAnnounce();
+  const announce = useAnnounce("assertive");
   const mutation = useMutation({
     mutationFn: importAwbwMapFn,
     onSuccess: async (map) => {
@@ -932,7 +943,7 @@ function AwbwImport({
 
   function fail(message: string): void {
     setError(message);
-    announce(message, "assertive");
+    announce(message);
   }
 
   async function run(): Promise<void> {
@@ -949,16 +960,15 @@ function AwbwImport({
   }
 
   return (
-    <HStack xstyle={styles.import}>
+    <div className={css(styles.import)}>
       <NumberInput
-        disabledMessage="Sign in to import a map"
-        isDisabled={!isSignedIn}
-        isIntegerOnly
+        description={isSignedIn ? undefined : "Sign in to import a map"}
+        disabled={!isSignedIn}
         label="AWBW map ID"
         min={1}
         onChange={setSourceMapId}
         placeholder="162795"
-        status={error ? { type: "error", message: error } : undefined}
+        error={error ?? undefined}
         value={sourceMapId}
       />
       <Button
@@ -967,266 +977,183 @@ function AwbwImport({
         isLoading={mutation.isPending}
         label="Import"
       />
-    </HStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  grid: {
+const styles = {
+  grid: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr) 420px",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
+    gridTemplateColumns: { base: "minmax(0, 1fr) 420px", _belowRail: "minmax(0, 1fr)" },
     alignItems: "start",
-    gap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-  },
-  maps: {
-    display: {
-      default: "grid",
-      [pageLayout.phoneMedia]: "none",
-    },
-    gap: "16px",
-    minInlineSize: 0,
-  },
+    gap: { base: "6", _phone: "4" },
+  }),
+  maps: css.raw({ display: { base: "grid", _phone: "none" }, gap: "4", minInlineSize: "0" }),
   // The catalog scrolls beside the rules, which stay.
-  mapScroll: {
-    maxBlockSize: {
-      default: null,
-      [pageLayout.desktopMedia]: `calc(100dvh - ${pageLayout.topBarHeight} - 2 * ${pageLayout.gutterDesktop} - 60px)`,
-    },
+  mapScroll: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    maxBlockSize: { _desktop: "calc(100dvh - {sizes.topBar} - 2 * 32px - 60px)" },
     // The ring of a tile chosen or in focus stands outside it.
-    padding: "5px",
-    margin: "-5px",
-    overflowY: { default: null, [pageLayout.desktopMedia]: "auto" },
+    padding: "[5px]",
+    margin: "[-5px]",
+    overflowY: { _desktop: "auto" },
     scrollbarWidth: "thin",
-  },
-  stageMap: {
+  }),
+  stageMap: css.raw({
+    display: "flex",
+    alignItems: "center",
     justifyContent: "space-between",
-    gap: "12px",
-  },
-  stageMapName: {
+    gap: "3",
+  }),
+  stageMapName: css.raw({
     minBlockSize: "44px",
-    minInlineSize: 0,
-    padding: 0,
+    minInlineSize: "0",
+    padding: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
     color: "inherit",
     overflow: "hidden",
-    fontFamily: "inherit",
-    fontSize: "18px",
+    fontSize: "18",
     fontStretch: "105%",
-    fontWeight: 900,
+    fontWeight: "900",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
     cursor: "pointer",
     outlineColor: "currentColor",
-  },
-  more: {
-    justifyContent: "center",
-    paddingBlockStart: "16px",
-  },
+  }),
+  more: css.raw({ display: "flex", justifyContent: "center", paddingBlockStart: "4" }),
   // Beside a long catalog the choice so far and Create lobby stay in reach:
   // the rules hold a gutter under the top bar while the maps scroll past.
-  side: {
+  side: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: "16px",
-    minInlineSize: 0,
-    position: {
-      default: null,
-      [pageLayout.desktopMedia]: "sticky",
-    },
-    insetBlockStart: {
-      default: null,
-      [pageLayout.desktopMedia]: `calc(${pageLayout.topBarHeight} + ${pageLayout.gutterDesktop})`,
-    },
-  },
+    gap: "4",
+    minInlineSize: "0",
+    position: { _desktop: "sticky" },
+    insetBlockStart: { _desktop: "calc({sizes.topBar} + 32px)" },
+  }),
   // A window shorter than the rules scrolls the form inside the sheet, and
   // Create lobby stays at its foot.
-  rules: {
-    display: {
-      default: null,
-      [pageLayout.desktopMedia]: "flex",
-    },
+  rules: css.raw({
+    display: { _desktop: "flex" },
     flexDirection: "column",
-    maxBlockSize: {
-      default: null,
-      [pageLayout.desktopMedia]: `calc(100dvh - ${pageLayout.topBarHeight} - 2 * ${pageLayout.gutterDesktop})`,
-    },
-  },
-  rulesBody: {
-    minBlockSize: 0,
-    overflowY: {
-      default: null,
-      [pageLayout.desktopMedia]: "auto",
-    },
-  },
-  rulesFoot: {
-    flexShrink: 0,
-  },
-  form: {
-    display: "grid",
-    gap: "24px",
-    paddingBlockStart: "20px",
-  },
-  funds: {
-    maxInlineSize: {
-      default: "220px",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  field: {
-    display: "grid",
-    gap: "6px",
-  },
-  fieldLabel: {
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
-  },
-  switches: {
-    display: "grid",
-  },
-  switchRow: {
+    maxBlockSize: { _desktop: "calc(100dvh - {sizes.topBar} - 2 * 32px)" },
+  }),
+  rulesBody: css.raw({ minBlockSize: "0", overflowY: { _desktop: "auto" } }),
+  rulesFoot: css.raw({ flexShrink: "0" }),
+  form: css.raw({ display: "grid", gap: "6", paddingBlockStart: "5" }),
+  funds: css.raw({ maxInlineSize: { base: "220px", _phone: "none" } }),
+  field: css.raw({ display: "grid", gap: "1.5" }),
+  fieldLabel: css.raw({ fontSize: "14", fontWeight: "650" }),
+  switches: css.raw({ display: "grid" }),
+  switchRow: css.raw({
+    display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "16px",
+    gap: "4",
     minBlockSize: "44px",
-    paddingBlock: "6px",
-  },
-  switchLabel: {
+    paddingBlock: "1.5",
+  }),
+  switchLabel: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "8px",
-    fontWeight: 700,
-  },
-  switchIcon: {
-    color: colorVars["--color-text-secondary"],
-  },
-  mapKeyText: {
+    gap: "2",
+    fontWeight: "700",
+  }),
+  switchIcon: css.raw({ color: "text.secondary" }),
+  mapKeyText: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: "4px",
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  mapKeyName: {
+    gap: "1",
+    flexGrow: "1",
+    minInlineSize: "0",
+  }),
+  mapKeyName: css.raw({
     overflow: "hidden",
-    fontSize: awbrnVars.text16,
-    fontWeight: 700,
+    fontSize: "16",
+    fontWeight: "700",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  mapKeyFacts: {
+  }),
+  mapKeyFacts: css.raw({
+    textStyle: "figure",
+    color: "text.secondary",
     display: "block",
-    fontSize: awbrnVars.text11_5,
-    fontWeight: 500,
-    lineHeight: 1.35,
+    fontSize: "11.5",
+    fontWeight: "500",
+    lineHeight: "1.35",
     letterSpacing: "0.02em",
     whiteSpace: "normal",
     overflowWrap: "anywhere",
-  },
-  pickerBody: {
-    display: "grid",
-    gap: "12px",
-    padding: "16px",
-  },
-  pickerRows: {
-    margin: 0,
-    padding: 0,
-    listStyle: "none",
-  },
-  mapRow: {
+  }),
+  pickerBody: css.raw({ display: "grid", gap: "3", padding: "4" }),
+  pickerRows: css.raw({ margin: "0", padding: "0", listStyle: "none" }),
+  mapRow: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "12px",
+    gap: "3",
     inlineSize: "100%",
     minBlockSize: "80px",
-    paddingBlock: "8px",
-    paddingInline: "16px",
+    paddingBlock: "2",
+    paddingInline: "4",
     borderStyle: "none",
-    borderBlockStartColor: awbrnVars.rule,
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
-    },
-    color: colorVars["--color-text-primary"],
+    backgroundColor: { base: "transparent", _hover: "paper", _active: "paper" },
+    color: "text",
     font: "inherit",
     textAlign: "start",
     cursor: "pointer",
-  },
-  mapRowChosen: {
-    backgroundColor: awbrnVars.paperWell,
-  },
-  picked: {
+  }),
+  mapRowChosen: css.raw({
+    backgroundColor: { base: "paper.well", _hover: "paper.well", _active: "paper.well" },
+  }),
+  picked: css.raw({
+    flexDirection: "column",
     display: "grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     inlineSize: "28px",
     blockSize: "28px",
     borderRadius: "50%",
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
-  },
-  seats: {
-    display: "grid",
-    gap: "12px",
-  },
-  mode: {
-    alignItems: "center",
-    gap: "16px",
-  },
-  segments: {
-    padding: "3px",
-    backgroundColor: awbrnVars.paperWell,
-  },
-  segment: {
-    minBlockSize: {
-      default: "34px",
-      [pageLayout.phoneMedia]: "44px",
-    },
-    paddingInline: "14px",
+    backgroundColor: "mark",
+    color: "mark.on",
+  }),
+  seats: css.raw({ display: "grid", gap: "3" }),
+  mode: css.raw({ display: "flex", alignItems: "center", gap: "4" }),
+  segments: css.raw({ display: "flex", padding: "[3px]", backgroundColor: "paper.well" }),
+  segment: css.raw({
+    minBlockSize: { base: "34px", _phone: "44px" },
+    paddingInline: "3.5",
     borderStyle: "none",
     backgroundColor: "transparent",
-    color: colorVars["--color-text-secondary"],
+    color: "text.secondary",
     font: "inherit",
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
+    fontSize: "14",
+    fontWeight: "650",
     cursor: "pointer",
-  },
-  segmentOn: {
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
-  },
-  dockText: {
-    display: "grid",
-    gap: "3px",
-    minInlineSize: 0,
-  },
-  dockName: {
+  }),
+  segmentOn: css.raw({ backgroundColor: "mark", color: "mark.on" }),
+  dockText: css.raw({ display: "grid", gap: "[3px]", minInlineSize: "0" }),
+  dockName: css.raw({
     overflow: "hidden",
-    fontSize: awbrnVars.text15_5,
-    fontWeight: 700,
+    fontSize: "15.5",
+    fontWeight: "700",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  dockWell: {
-    flexShrink: 0,
+  }),
+  dockWell: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexShrink: "0",
     inlineSize: "48px",
     blockSize: "48px",
-    backgroundColor: awbrnVars.paperWell,
-  },
-  emptyBoard: {
-    display: "grid",
-    gap: "16px",
-  },
-  import: {
-    alignItems: "flex-end",
-    flexWrap: "wrap",
-    gap: "8px",
-  },
-});
+    backgroundColor: "paper.well",
+  }),
+  emptyBoard: css.raw({ display: "grid", gap: "4" }),
+  import: css.raw({ display: "flex", alignItems: "flex-end", flexWrap: "wrap", gap: "2" }),
+};

@@ -1,5 +1,3 @@
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode, type Ref } from "react";
 import { terrainTileStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import type { GameRunner } from "#/engine/game_runner.ts";
@@ -14,8 +12,6 @@ import {
 import { DefenseStars } from "#/maps/editor/DefenseStars.tsx";
 import { BoardKeys } from "#/matches/components/BoardControls.tsx";
 import { TILE_PX } from "#/matches/components/tile_anchor.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import type {
   Brush,
   EditorStateChanged,
@@ -23,6 +19,7 @@ import type {
   ResizeAnchor,
   Symmetry,
 } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
 
 export function BoardWell({
   canvasContainerRef,
@@ -51,13 +48,13 @@ export function BoardWell({
   onSymmetry: (symmetry: Symmetry) => void;
   runner: GameRunner;
   state: EditorStateChanged | null;
-  surfaceRef: Ref<HTMLElement>;
+  surfaceRef: Ref<HTMLDivElement>;
 }) {
   const [draft, setDraft] = useState<ResizeDraft | null>(null);
 
   return (
-    <section aria-label="Board" {...stylex.props(styles.well)}>
-      <HStack align="center" gap={2} xstyle={styles.bar}>
+    <section aria-label="Board" className={css(styles.well)}>
+      <div className={css(styles.bar)}>
         {state ? (
           <>
             <SymmetryKey
@@ -85,14 +82,14 @@ export function BoardWell({
         ) : null}
         <TileLine state={state} />
         <BoardKeys runner={runner} />
-      </HStack>
-      <Stack xstyle={styles.table}>
+      </div>
+      <div className={css(styles.table)}>
         {notice}
-        <Stack ref={surfaceRef} xstyle={styles.surface}>
-          <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
+        <div ref={surfaceRef} className={css(styles.surface)}>
+          <div ref={canvasContainerRef} className={css(styles.canvasHost)} />
           {state && draft ? <ResizePreview draft={draft} state={state} /> : null}
-        </Stack>
-      </Stack>
+        </div>
+      </div>
     </section>
   );
 }
@@ -129,13 +126,13 @@ function ResizePreview({ draft, state }: { draft: ResizeDraft; state: EditorStat
           aria-hidden="true"
           key={`${part.left}:${part.top}`}
           style={part}
-          {...stylex.props(styles.dropped)}
+          className={css(styles.dropped)}
         />
       ))}
       <span
         aria-hidden="true"
         style={rect(kept.x0, kept.y0, kept.x1, kept.y1)}
-        {...stylex.props(styles.kept)}
+        className={css(styles.kept)}
       />
     </>
   );
@@ -153,109 +150,109 @@ function TileLine({ state }: { state: EditorStateChanged | null }) {
   const others = group?.filter((t) => t.x !== hovered?.x || t.y !== hovered?.y) ?? [];
 
   return (
-    <HStack align="center" gap={2} xstyle={styles.line}>
+    <div className={css(styles.line)}>
       {hovered ? (
         <>
           <span
             aria-hidden="true"
             style={terrainTileStyle(hovered.terrainSpriteIndex)}
-            {...stylex.props(styles.art)}
+            className={css(styles.art)}
           />
           <span>{hovered.terrainName}</span>
           <DefenseStars count={hovered.defenseStars} />
-          <span {...stylex.props(figureStyles.figure, styles.figure)}>
+          <span className={css({ textStyle: "figure" }, styles.figure)}>
             {hovered.x}, {hovered.y}
           </span>
         </>
       ) : null}
       {hovered?.unit ? (
         <>
-          <span aria-hidden="true" {...stylex.props(styles.rule)} />
+          <span aria-hidden="true" className={css(styles.rule)} />
           <span
             aria-hidden="true"
             style={unitSpriteStyle(hovered.unit.unit, hovered.unit.factionCode) ?? undefined}
           />
           <span>{hovered.unit.name}</span>
-          <span {...stylex.props(figureStyles.figure, styles.figure)}>
+          <span className={css({ textStyle: "figure" }, styles.figure)}>
             {hovered.unit.health ?? 10}
           </span>
         </>
       ) : null}
       {others.length > 0 ? (
         <>
-          <span aria-hidden="true" {...stylex.props(styles.rule)} />
-          <HStack as="span" align="center" gap={2} xstyle={styles.uneven}>
+          <span aria-hidden="true" className={css(styles.rule)} />
+          <span className={css(styles.uneven)}>
             Uneven
-            <span {...stylex.props(figureStyles.figure, styles.figure)}>vs {tileList(others)}</span>
-          </HStack>
+            <span className={css({ textStyle: "figure" }, styles.figure)}>
+              vs {tileList(others)}
+            </span>
+          </span>
         </>
       ) : null}
-    </HStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  well: {
+const styles = {
+  well: css.raw({
     display: "grid",
     gridTemplateRows: "56px minmax(0, 1fr)",
-    minInlineSize: 0,
-    minBlockSize: 0,
+    minInlineSize: "0",
+    minBlockSize: "0",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink950,
-  },
-  bar: {
-    paddingInline: "8px",
-    backgroundColor: awbrnVars.ink900,
-  },
-  table: {
-    minBlockSize: 0,
-  },
+    backgroundColor: "ink.950",
+  }),
+  bar: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    paddingInline: "2",
+    backgroundColor: "ink.900",
+  }),
+  table: css.raw({ display: "flex", flexDirection: "column", minBlockSize: "0" }),
   // Clipped to its box: the resize preview's bands and outline are laid on
   // the map, which may run past the canvas.
-  surface: {
+  surface: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
-    flexGrow: 1,
-    minBlockSize: 0,
+    flexGrow: "1",
+    minBlockSize: "0",
     clipPath: "inset(0)",
-  },
-  canvasHost: {
+  }),
+  canvasHost: css.raw({
+    display: "flex",
+    flexDirection: "column",
     inlineSize: "100%",
     blockSize: "100%",
-  },
-  dropped: {
+  }),
+  dropped: css.raw({
     position: "absolute",
-    backgroundColor: `color-mix(in srgb, ${awbrnVars.ink950} 84%, transparent)`,
+    backgroundColor: "[color-mix(in srgb, {colors.ink.950} 84%, transparent)]",
     pointerEvents: "none",
-  },
-  kept: {
+  }),
+  kept: css.raw({
     position: "absolute",
     outline: "2px dashed #ffffff",
     outlineOffset: "-1px",
     pointerEvents: "none",
-  },
-  line: {
-    flexGrow: 1,
-    flexBasis: 0,
-    minInlineSize: 0,
-    paddingInline: "12px",
+  }),
+  line: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    flexGrow: "1",
+    flexBasis: "0",
+    minInlineSize: "0",
+    paddingInline: "3",
     overflow: "hidden",
-    color: awbrnVars.textOnInk,
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
+    color: "text.body",
+    fontSize: "14",
+    fontWeight: "650",
     whiteSpace: "nowrap",
-  },
-  art: {
-    flexShrink: 0,
-  },
-  figure: {
-    color: awbrnVars.textOnInkSecondary,
-  },
-  rule: {
-    inlineSize: "1px",
-    blockSize: "22px",
-    backgroundColor: awbrnVars.ink700,
-  },
-  uneven: {
-    color: awbrnVars.warn,
-  },
-});
+  }),
+  art: css.raw({ flexShrink: "0" }),
+  figure: css.raw({ color: "text.secondary" }),
+  rule: css.raw({ inlineSize: "1px", blockSize: "22px", backgroundColor: "ink.700" }),
+  uneven: css.raw({ display: "flex", alignItems: "center", gap: "2", color: "warn" }),
+};

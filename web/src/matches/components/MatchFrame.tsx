@@ -1,28 +1,20 @@
-import { Text } from "@astryxdesign/core/Text";
-import { Icon } from "@astryxdesign/core/Icon";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { arrivalFocusProps } from "#/ui/arrivalFocus.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { IconEye, IconFullScreen, IconRefresh } from "#/ui/icons.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
-import { shellVars } from "#/ui/shell.stylex.ts";
 import { SIDEWAYS_QUERY, UPRIGHT_PHONE_QUERY } from "#/ui/layout.ts";
 import { useDockSettle, type DockSettle } from "#/matches/components/dock_settle.ts";
-import { useQuietTip } from "#/components/tip_quiet.ts";
-
-const INSET_TOP = "env(safe-area-inset-top, 0px)";
-const INSET_BOTTOM = "env(safe-area-inset-bottom, 0px)";
+import { useTipQuiet } from "#/components/tip_quiet.ts";
+import { Tooltip } from "#/ui/Tooltip.tsx";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 /** What the board leaves each army on a desktop, at the least. */
 const FLANK_MIN = 208;
@@ -119,7 +111,7 @@ export function MatchFrame({
       aria-label={label}
       ref={surfaceRef}
       style={{ "--board-w": width } as CSSProperties}
-      {...stylex.props(
+      className={css(
         styles.screen,
         fullscreenMode !== "off" && styles.fullscreen,
         fullscreenMode === "immersive" && styles.immersive,
@@ -129,27 +121,39 @@ export function MatchFrame({
       <VisuallyHidden>
         <h1 {...arrivalFocusProps}>{heading}</h1>
       </VisuallyHidden>
-      {showsFlanks ? <Stack xstyle={[styles.flank, styles.near]}>{near}</Stack> : null}
+      {showsFlanks ? (
+        <div
+          className={css({ display: "flex", flexDirection: "column" }, styles.flank, styles.near)}
+        >
+          {near}
+        </div>
+      ) : null}
       {showsPhone ? (
-        <section aria-label="Armies" {...stylex.props(styles.scoreline)}>
+        <section aria-label="Armies" className={css(styles.scoreline)}>
           {scoreline}
         </section>
       ) : null}
-      <section aria-label="Board" {...stylex.props(styles.table)}>
+      <section aria-label="Board" className={css(styles.table)}>
         {table}
-        {showsTouch ? <Stack xstyle={styles.floating}>{floating}</Stack> : null}
+        {showsTouch ? <div className={css(styles.floating)}>{floating}</div> : null}
       </section>
       {foot !== undefined && showsFlanks ? (
-        <footer {...stylex.props(styles.foot)}>{foot}</footer>
+        <footer className={css(styles.foot)}>{foot}</footer>
       ) : null}
-      {showsFlanks ? <Stack xstyle={[styles.flank, styles.far]}>{far}</Stack> : null}
+      {showsFlanks ? (
+        <div
+          className={css({ display: "flex", flexDirection: "column" }, styles.flank, styles.far)}
+        >
+          {far}
+        </div>
+      ) : null}
       {showsTouch ? (
-        <footer inert={hasOrders} {...stylex.props(styles.dock)}>
+        <footer inert={hasOrders} className={css(styles.dock)}>
           {dock}
         </footer>
       ) : null}
       {showsTouch && hasOrders ? (
-        <section aria-label="Orders" {...stylex.props(styles.ordersArea)}>
+        <section aria-label="Orders" className={css(styles.ordersArea)}>
           {orders}
         </section>
       ) : null}
@@ -180,13 +184,13 @@ export function FullscreenKey({
   return (
     <Button
       aria-pressed={isFullscreen}
-      icon={<Icon icon={IconFullScreen} />}
+      icon={<IconFullScreen />}
       isIconOnly
       label={isFullscreen ? "Exit full screen" : "Full screen"}
       onClick={isFullscreen ? onExit : onEnter}
       tooltip={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
       variant="secondary"
-      xstyle={[quietKey.outline, matchKeyStyles.square, matchKeyStyles.bare]}
+      css={css.raw(quietKey.outline, matchKeyStyles.square, matchKeyStyles.bare)}
     />
   );
 }
@@ -212,7 +216,7 @@ export type MatchConnection =
 export function ConnectionState({ status }: { status: MatchConnection }) {
   if (status === "signedOut") return null;
   return (
-    <HStack as="span" role="status" xstyle={styles.connection}>
+    <span role="status" className={css(styles.connection)}>
       {status === "connected" ? (
         <VisuallyHidden>Connected</VisuallyHidden>
       ) : status === "stopped" ? (
@@ -222,7 +226,7 @@ export function ConnectionState({ status }: { status: MatchConnection }) {
       ) : (
         "Connecting"
       )}
-    </HStack>
+    </span>
   );
 }
 
@@ -238,36 +242,22 @@ export function MatchNotice({
   tone?: "danger" | "info";
 }) {
   return (
-    <HStack
-      align="center"
-      gap={2}
+    <div
       role={tone === "danger" ? "alert" : "status"}
-      wrap="wrap"
-      xstyle={[styles.notice, tone === "info" && styles.noticeInfo]}
+      className={css(styles.notice, tone === "info" && styles.noticeInfo)}
     >
-      <Stack as="span" xstyle={styles.noticeText}>
-        <b {...stylex.props(styles.noticeTitle)}>{title}</b>
-        {description ? (
-          <Text color="inherit" type="inherit">
-            {description}
-          </Text>
-        ) : null}
-      </Stack>
+      <span className={css(styles.noticeText)}>
+        <b className={css(styles.noticeTitle)}>{title}</b>
+        {description ? <span>{description}</span> : null}
+      </span>
       {action}
-    </HStack>
+    </div>
   );
 }
 
 /** The way out of a notice of something that failed: ask for it again. */
 export function TryAgainKey({ onPress }: { onPress: () => void }) {
-  return (
-    <Button
-      icon={<Icon icon={IconRefresh} />}
-      label="Try again"
-      onClick={onPress}
-      variant="secondary"
-    />
-  );
+  return <Button icon={<IconRefresh />} label="Try again" onClick={onPress} variant="secondary" />;
 }
 
 /** The site has a new version, which this page is not: only a reload goes on. */
@@ -276,7 +266,7 @@ export function NewVersionNotice() {
     <MatchNotice
       action={
         <Button
-          icon={<Icon icon={IconRefresh} />}
+          icon={<IconRefresh />}
           label="Reload"
           onClick={() => window.location.reload()}
           variant="secondary"
@@ -288,14 +278,7 @@ export function NewVersionNotice() {
 }
 
 export function ReconnectKey({ onPress }: { onPress: () => void }) {
-  return (
-    <Button
-      icon={<Icon icon={IconRefresh} />}
-      label="Reconnect"
-      onClick={onPress}
-      variant="secondary"
-    />
-  );
+  return <Button icon={<IconRefresh />} label="Reconnect" onClick={onPress} variant="secondary" />;
 }
 
 /**
@@ -311,7 +294,7 @@ export function SignInKey({ size }: { size: "notice" | "dock" }) {
       size="lg"
       to="/auth"
       variant="primary"
-      xstyle={styles.dockFill}
+      css={styles.dockFill}
     />
   ) : (
     <RouterButton label="Sign in" search={search} to="/auth" variant="secondary" />
@@ -320,236 +303,216 @@ export function SignInKey({ size }: { size: "notice" | "dock" }) {
 
 /** An icon key in the color of the ground it stands on. */
 export function InkIconKey({
-  icon,
+  icon: Icon,
   isDisabled,
   label,
   onPress,
-  xstyle,
+  css: cssProp,
 }: {
   icon: typeof IconEye;
   isDisabled?: boolean;
   label: string;
   onPress: () => void;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   // A key a closing sheet hands the focus back to keeps its tooltip shut.
-  const { ref, tip } = useQuietTip(label, label);
+  const isHeldShut = useTipQuiet();
   return (
-    <>
+    <Tooltip content={label} isHeldShut={isHeldShut}>
       <Button
-        icon={<Icon icon={icon} />}
+        icon={<Icon />}
         isDisabled={isDisabled}
         isIconOnly
         label={label}
         onClick={onPress}
-        ref={ref}
         variant="secondary"
-        xstyle={[quietKey.outline, matchKeyStyles.square, xstyle]}
+        css={css.raw(quietKey.outline, matchKeyStyles.square, cssProp)}
       />
-      {tip}
-    </>
+    </Tooltip>
   );
 }
 
 export function DockRow({ children, settle }: { children: ReactNode; settle?: DockSettle }) {
   const { settleMs, onClickCapture } = useDockSettle(settle);
   return (
-    <HStack
-      align="stretch"
+    <div
       onClickCapture={onClickCapture}
-      xstyle={[styles.dockRow, settleMs > 0 && styles.dockSettling(`${Math.round(settleMs)}ms`)]}
+      className={css(styles.dockRow, settleMs > 0 && styles.dockSettling)}
+      style={{ animationDuration: settleMs > 0 ? `${Math.round(settleMs)}ms` : undefined }}
     >
       {children}
-    </HStack>
+    </div>
   );
 }
 
 /** What the dock says where there is nothing to press: who moves, or the connection. */
 export function WaitCell({ children }: { children: ReactNode }) {
-  return (
-    <HStack align="center" as="span" xstyle={styles.waitCell}>
-      {children}
-    </HStack>
-  );
+  return <span className={css(styles.waitCell)}>{children}</span>;
 }
 
-const dockFadeIn = stylex.keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const PHONE = pageLayout.uprightPhoneMedia;
-const SIDE = pageLayout.sidewaysMedia;
-
-const styles = stylex.create({
-  screen: {
+const styles = {
+  screen: css.raw({
     position: "relative",
     display: "grid",
     gridTemplateColumns: {
-      default: `minmax(0, 1fr) min(var(--board-w, calc(100% - 464px)), calc(100% - ${FLANKS_MIN}px)) minmax(0, 1fr)`,
-      [PHONE]: "minmax(0, 1fr)",
-      [SIDE]: "clamp(132px, 26%, 172px) minmax(0, 1fr) clamp(132px, 26%, 172px)",
+      base: `minmax(0, 1fr) min(var(--board-w, calc(100% - 464px)), calc(100% - ${FLANKS_MIN}px)) minmax(0, 1fr)`,
+      _upright: "minmax(0, 1fr)",
+      _sideways: "clamp(132px, 26%, 172px) minmax(0, 1fr) clamp(132px, 26%, 172px)",
     },
     gridTemplateRows: {
-      default: "minmax(0, 1fr) auto",
-      [PHONE]: "auto minmax(0, 1fr) auto",
-      [SIDE]: "minmax(0, 1fr) auto auto",
+      base: "minmax(0, 1fr) auto",
+      _upright: "auto minmax(0, 1fr) auto",
+      _sideways: "minmax(0, 1fr) auto auto",
     },
     gridTemplateAreas: {
-      default: '"near table far" "near foot far"',
-      [PHONE]: '"score" "table" "dock"',
-      [SIDE]: '"near table far" "near table dock" "foot foot foot"',
+      base: '"near table far" "near foot far"',
+      _upright: '"score" "table" "dock"',
+      _sideways: '"near table far" "near table dock" "foot foot foot"',
     },
     // AppShell pads the page by both insets. A phone's dock pads the home
     // indicator itself, in its own color, so the screen hangs into that one.
     blockSize: {
-      default: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP} - ${INSET_BOTTOM})`,
-      [PHONE]: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP})`,
-      [SIDE]: `calc(100dvh - ${shellVars.noticeSpace} - ${INSET_TOP})`,
+      base: "calc(100dvh - var(--notice-space) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))",
+      _upright: "calc(100dvh - var(--notice-space) - env(safe-area-inset-top, 0px))",
+      _sideways: "calc(100dvh - var(--notice-space) - env(safe-area-inset-top, 0px))",
     },
     marginBlockEnd: {
-      default: 0,
-      [PHONE]: `calc(-1 * ${INSET_BOTTOM})`,
-      [SIDE]: `calc(-1 * ${INSET_BOTTOM})`,
+      base: "0",
+      _upright: "[calc(-1 * env(safe-area-inset-bottom, 0px))]",
+      _sideways: "[calc(-1 * env(safe-area-inset-bottom, 0px))]",
     },
     // Upright, a window too short for its rows scrolls. No other layout may
     // outgrow the window: a finger on the board pans it, so End turn past the
     // fold is out of reach.
-    minBlockSize: { default: null, [PHONE]: "420px" },
+    minBlockSize: { _upright: "420px" },
     inlineSize: "100%",
-    paddingInline: "env(safe-area-inset-left) env(safe-area-inset-right)",
+    paddingInline: "[env(safe-area-inset-left) env(safe-area-inset-right)]",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInk,
-  },
+    backgroundColor: "ink.900",
+    color: "text.body",
+  }),
   // Out of the shell, nothing around the screen pads its insets; the screen
   // does. A phone's dock pads the bottom one itself.
-  fullscreen: {
-    blockSize: "100dvh",
+  fullscreen: css.raw({
+    blockSize: { base: "100dvh", _upright: "100dvh", _sideways: "100dvh" },
     // Nothing scrolls round a full screen.
-    minBlockSize: 0,
-    marginBlockEnd: 0,
-    paddingBlockStart: INSET_TOP,
-    paddingBlockEnd: { default: INSET_BOTTOM, [PHONE]: 0, [SIDE]: 0 },
-  },
-  immersive: {
-    position: "fixed",
-    inset: 0,
-    zIndex: 100,
-  },
-  flank: {
-    display: { default: "block", [PHONE]: "none" },
+    minBlockSize: { base: "0", _upright: "0" },
+    marginBlockEnd: { base: "0", _upright: "0", _sideways: "0" },
+    paddingBlockStart: "[env(safe-area-inset-top, 0px)]",
+    paddingBlockEnd: { base: "[env(safe-area-inset-bottom, 0px)]", _upright: "0", _sideways: "0" },
+  }),
+  // Over the page, under what opens from the board.
+  immersive: css.raw({ position: "fixed", inset: "0", zIndex: "45" }),
+  flank: css.raw({
+    display: { base: "block", _upright: "none" },
     containerName: "flank",
     containerType: "size",
-    minBlockSize: 0,
-    minInlineSize: 0,
-  },
-  near: { gridArea: "near" },
-  far: { gridArea: "far" },
-  scoreline: {
+    minBlockSize: "0",
+    minInlineSize: "0",
+  }),
+  near: css.raw({ gridArea: "near" }),
+  far: css.raw({ gridArea: "far" }),
+  scoreline: css.raw({
     gridArea: "score",
-    display: { default: "none", [PHONE]: "block" },
-    minInlineSize: 0,
-  },
-  table: {
+    display: { base: "none", _upright: "block" },
+    minInlineSize: "0",
+  }),
+  table: css.raw({
     gridArea: "table",
     position: "relative",
     display: "grid",
-    minBlockSize: 0,
-    minInlineSize: 0,
-  },
-  floating: {
-    display: { default: "none", [PHONE]: "contents", [SIDE]: "contents" },
-  },
-  foot: {
+    minBlockSize: "0",
+    minInlineSize: "0",
+  }),
+  floating: css.raw({
+    flexDirection: "column",
+    display: { base: "none", _upright: "contents", _sideways: "contents" },
+  }),
+  foot: css.raw({
     gridArea: "foot",
-    display: { default: "grid", [PHONE]: "none" },
-    minInlineSize: 0,
+    display: { base: "grid", _upright: "none" },
+    minInlineSize: "0",
     // A tablet's narrow board leaves the scrubber a second row.
-    minBlockSize: `${FOOT_HEIGHT}px`,
-  },
-  ordersArea: {
-    gridColumn: { default: "1 / -1", [SIDE]: "2 / -1" },
+    minBlockSize: "56px",
+  }),
+  ordersArea: css.raw({
+    gridColumn: { base: "1 / -1", _sideways: "2 / -1" },
     gridRow: "1 / -1",
     alignSelf: "end",
-    display: { default: "none", [PHONE]: "block", [SIDE]: "block" },
-    zIndex: 3,
+    display: { base: "none", _upright: "block", _sideways: "block" },
+    zIndex: "3",
     // A transport's unload rows can outgrow a phone held sideways; they scroll
     // rather than rise off the screen.
     maxBlockSize: "70dvh",
     overflowY: "auto",
     overscrollBehavior: "contain",
-  },
-  dock: {
+  }),
+  dock: css.raw({
     gridArea: "dock",
-    display: { default: "none", [PHONE]: "block", [SIDE]: "block" },
-    minInlineSize: 0,
-  },
-  connection: {
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 700,
+    display: { base: "none", _upright: "block", _sideways: "block" },
+    minInlineSize: "0",
+  }),
+  connection: css.raw({
+    display: "flex",
+    fontSize: "12.5",
+    fontWeight: "700",
     whiteSpace: "nowrap",
-  },
-  notice: {
+  }),
+  notice: css.raw({
     display: "flex",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: awbrnVars.spacing2_5,
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInline: awbrnVars.spacing3_5,
-    backgroundColor: awbrnVars.ink950,
-    boxShadow: `inset 3px 0 0 ${awbrnVars.danger}`,
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text13,
-    lineHeight: 1.35,
-  },
-  noticeInfo: {
-    boxShadow: `inset 3px 0 0 ${awbrnVars.mark}`,
-  },
-  noticeText: {
+    gap: "2.5",
+    paddingBlock: "2.5",
+    paddingInline: "3.5",
+    backgroundColor: "ink.950",
+    boxShadow: "inset 3px 0 0 {colors.danger}",
+    color: "text.secondary",
+    fontSize: "13",
+    lineHeight: "1.35",
+  }),
+  noticeInfo: css.raw({ boxShadow: "inset 3px 0 0 {colors.mark}" }),
+  noticeText: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: spacingVars["--spacing-0-5"],
-    flexGrow: 1,
-    flexBasis: `calc(5 * ${spacingVars["--spacing-8"]})`,
-    minInlineSize: 0,
-  },
-  noticeTitle: {
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text14,
-    fontWeight: 700,
-  },
-  dockRow: {
-    gap: spacingVars["--spacing-2"],
-    paddingBlockStart: spacingVars["--spacing-2"],
-    paddingInline: awbrnVars.spacing2_5,
+    gap: "0.5",
+    flexGrow: "1",
+    flexBasis: "calc(5 * {spacing.8})",
+    minInlineSize: "0",
+  }),
+  noticeTitle: css.raw({ color: "text", fontSize: "14", fontWeight: "700" }),
+  dockRow: css.raw({
+    display: "flex",
+    alignItems: "stretch",
+    gap: "2",
+    paddingBlockStart: "2",
+    paddingInline: "2.5",
     paddingBlockEnd: {
-      default: `calc(${spacingVars["--spacing-3"]} + ${INSET_BOTTOM})`,
-      [SIDE]: `calc(${awbrnVars.spacing2_5} + ${INSET_BOTTOM})`,
+      base: "[calc({spacing.3} + env(safe-area-inset-bottom, 0px))]",
+      _sideways: "[calc({spacing.2.5} + env(safe-area-inset-bottom, 0px))]",
     },
-  },
+  }),
   /** The dock coming back after a review fades in over what is left of its window. */
-  dockSettling: (duration: string) => ({
-    animationName: {
-      default: dockFadeIn,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
-    animationDuration: duration,
-    animationTimingFunction: "ease-out",
+  dockSettling: css.raw({
+    animationName: { base: "appear", _reducedMotion: "none" },
+    animationTimingFunction: "[ease-out]",
     animationFillMode: "both",
   }),
   /** A dock key that takes the room the connection or the mover would. */
-  dockFill: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    blockSize: "56px",
-  },
-  waitCell: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    minBlockSize: { default: "56px", [SIDE]: "44px" },
-    paddingInline: spacingVars["--spacing-1"],
-    fontSize: awbrnVars.text15,
-    fontWeight: 800,
-    lineHeight: 1.2,
-  },
-});
+  dockFill: css.raw({
+    flexGrow: "1",
+    minInlineSize: "0",
+    blockSize: { base: "56px", _coarse: "56px" },
+  }),
+  waitCell: css.raw({
+    display: "flex",
+    alignItems: "center",
+    flexGrow: "1",
+    minInlineSize: "0",
+    minBlockSize: { base: "56px", _sideways: "44px" },
+    paddingInline: "1",
+    fontSize: "15",
+    fontWeight: "800",
+    lineHeight: "1.2",
+  }),
+};

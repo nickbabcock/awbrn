@@ -1,62 +1,56 @@
-import { Card } from "@astryxdesign/core/Card";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /**
  * A panel on paper; never put a sheet inside a sheet. Compose with `SheetHead`, `SheetBody`, `SheetRows` and
  * `SheetFoot`, which carry the sheet's gutters.
  */
 export function Sheet({
+  army,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   children,
   tone = "sheet",
-  xstyle,
+  css: cssProp,
 }: {
+  /** For styles in the army's colors. */
+  army?: string;
   "aria-label"?: string;
   "aria-labelledby"?: string;
   children: ReactNode;
   tone?: "sheet" | "well";
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   return (
-    <section aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} {...stylex.props(styles.host)}>
-      <Card
-        padding={0}
-        variant={tone === "well" ? "muted" : "default"}
-        xstyle={[styles.sheet, xstyle]}
-      >
-        {children}
-      </Card>
+    <section
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      data-army={army}
+      className={css(styles.sheet, tone === "well" && styles.well, cssProp)}
+    >
+      {children}
     </section>
   );
 }
 
 export function SheetHead({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
   return (
-    <HStack align="center" gap={4} justify="between" xstyle={styles.head}>
+    <div className={css(styles.head)}>
       {children}
-      {actions ? (
-        <HStack align="center" gap={2} xstyle={styles.headEnd}>
-          {actions}
-        </HStack>
-      ) : null}
-    </HStack>
+      {actions ? <div className={css(styles.headEnd)}>{actions}</div> : null}
+    </div>
   );
 }
 
 export function SheetBody({
   children,
-  xstyle,
+  css: cssProp,
 }: {
   children: ReactNode;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
-  return <VStack xstyle={[styles.body, xstyle]}>{children}</VStack>;
+  return <div className={css(styles.body, cssProp)}>{children}</div>;
 }
 
 /** `hasTopRule` draws a rule above the first row (under a head). */
@@ -67,83 +61,57 @@ export function SheetRows({
   children: ReactNode;
   hasTopRule?: boolean;
 }) {
-  return <ul {...stylex.props(styles.rows, hasTopRule && styles.rowsTopRule)}>{children}</ul>;
+  return <ul className={css(styles.rows, hasTopRule && rule)}>{children}</ul>;
 }
 
 export function SheetRow({
   children,
-  xstyle,
+  css: cssProp,
 }: {
   children: ReactNode;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
-  return <li {...stylex.props(styles.row, xstyle)}>{children}</li>;
+  return <li className={css(styles.row, cssProp)}>{children}</li>;
 }
 
 export function SheetFoot({ children }: { children: ReactNode }) {
-  return (
-    <HStack align="center" gap={3} justify="between" wrap="wrap" xstyle={styles.foot}>
-      {children}
-    </HStack>
-  );
+  return <div className={css(styles.foot)}>{children}</div>;
 }
 
-const rule = {
-  borderBlockStartColor: awbrnVars.rule,
+const rule = css.raw({
+  borderBlockStartColor: "rule",
   borderBlockStartStyle: "solid",
-  borderBlockStartWidth: borderVars["--border-width"],
-} as const;
-
-const gutter = {
-  default: spacingVars["--spacing-5"],
-  [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
-} as const;
-
-const styles = stylex.create({
-  host: {
-    display: "block",
-    minInlineSize: 0,
-  },
-  sheet: {
-    overflow: "clip",
-  },
-  head: {
-    paddingBlockStart: {
-      default: awbrnVars.spacing4_5,
-      [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
-    },
-    paddingBlockEnd: {
-      default: awbrnVars.spacing3_5,
-      [pageLayout.phoneMedia]: spacingVars["--spacing-3"],
-    },
-    paddingInline: gutter,
-  },
-  headEnd: {
-    flexShrink: 0,
-  },
-  body: {
-    paddingBlockEnd: gutter,
-    paddingInline: gutter,
-  },
-  rows: {
-    margin: 0,
-    padding: 0,
-    listStyle: "none",
-  },
-  rowsTopRule: rule,
-  row: {
-    ...rule,
-    borderBlockStartWidth: {
-      default: borderVars["--border-width"],
-      ":first-child": 0,
-    },
-  },
-  foot: {
-    ...rule,
-    paddingBlock: {
-      default: awbrnVars.spacing3_5,
-      [pageLayout.phoneMedia]: spacingVars["--spacing-3"],
-    },
-    paddingInline: gutter,
-  },
+  borderBlockStartWidth: "1px",
 });
+
+const styles = {
+  sheet: css.raw({ minInlineSize: "0", overflow: "clip", backgroundColor: "sheet" }),
+  well: css.raw({ backgroundColor: "paper.well" }),
+  head: css.raw({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "4",
+    paddingBlockStart: { base: "4.5", _phone: "4" },
+    paddingBlockEnd: { base: "3.5", _phone: "3" },
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  headEnd: css.raw({ display: "flex", alignItems: "center", gap: "2", flexShrink: "0" }),
+  body: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    paddingBlockEnd: { base: "5", _phone: "4" },
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  rows: css.raw({ margin: "0", padding: "0", listStyle: "none" }),
+  row: css.raw(rule, { borderBlockStartWidth: { base: "1px", _firstChild: "0" } }),
+  foot: css.raw(rule, {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "3",
+    flexWrap: "wrap",
+    paddingBlock: { base: "3.5", _phone: "3" },
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+};

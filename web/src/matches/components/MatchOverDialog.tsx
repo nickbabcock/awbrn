@@ -1,9 +1,6 @@
-import { Dialog } from "@astryxdesign/core/Dialog";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { useId, useState } from "react";
+import { Dialog } from "@ark-ui/react/dialog";
+import { useMediaQuery } from "#/ui/useMediaQuery.ts";
+import { useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { standingHeight } from "#/components/co_full_art.ts";
 import { useGameStore } from "#/engine/store.ts";
@@ -23,12 +20,11 @@ import type { MatchResults, SeatResult } from "#/matches/match_protocol.ts";
 import { teamFromId } from "#/matches/teams.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { useRatingChange } from "#/players/rating_changes.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { Layer } from "#/ui/Layer.tsx";
+import { useBackCloses } from "#/ui/useBackCloses.ts";
+import { css } from "#styled/css";
 
 /** How long the winner's ground takes to cover the screen. */
 const TAKING_MS = 700;
@@ -71,7 +67,6 @@ export function MatchOverDialog({
   /** The viewer's own seat, or null when they only watched or hold several. */
   viewerSlotIndex: number | null;
 }) {
-  const titleId = useId();
   const isStill = useMediaQuery("(prefers-reduced-motion: reduce)");
   const ratingChange = useRatingChange(matchId);
   // What it is drawn for is measured as it opens. A resize after that finds
@@ -110,33 +105,34 @@ export function MatchOverDialog({
   );
   const wideLetters = title.length <= 9 ? title.length : letters;
   const content = (
-    <Stack xstyle={styles.stage}>
-      <VStack
-        gap={0}
-        xstyle={[
+    <div className={css(styles.stage)}>
+      <div
+        className={css(
           styles.say,
           winner !== null && side === "far" && styles.sayFar,
           !isDuel && styles.sayAll,
           winner === null && styles.sayAlone,
-        ]}
+        )}
       >
-        <h2
-          data-autofocus
-          id={titleId}
-          tabIndex={-1}
-          {...stylex.props(styles.title, styles.titleSize(wideLetters * 0.74, letters * 0.74))}
-        >
-          {title}
-        </h2>
+        <Dialog.Title asChild>
+          <h2
+            data-autofocus
+            tabIndex={-1}
+            className={css(styles.title, styles.titleSize)}
+            style={{ "--wide": wideLetters * 0.74, "--narrow": letters * 0.74 }}
+          >
+            {title}
+          </h2>
+        </Dialog.Title>
         {isOwnLoss ? (
-          <p {...stylex.props(styles.reason)}>{reasonLabel(viewerSeat)}</p>
+          <p className={css(styles.reason)}>{reasonLabel(viewerSeat)}</p>
         ) : (
-          <ul {...stylex.props(styles.seats)}>
+          <ul className={css(styles.seats)}>
             {told.map((seat) => {
               const army = armyOf(seat.slotIndex);
               const team = teamFromId(seat.teamId);
               return (
-                <li key={seat.slotIndex} {...stylex.props(styles.seat)}>
+                <li key={seat.slotIndex} className={css(styles.seat)}>
                   {army ? <ArmyFace entry={army.entry} /> : null}
                   <b>
                     {army?.userId ? (
@@ -155,32 +151,28 @@ export function MatchOverDialog({
           </ul>
         )}
         {viewerSeat && isRated ? (
-          <HStack
+          <span
             aria-busy={ratingChange ? undefined : true}
             aria-label="Rating"
-            as="span"
             role="group"
-            xstyle={[figureStyles.figure, styles.rating]}
+            className={css(styles.rating)}
           >
             {ratingChange ? (
               <>
                 <b>{Math.round(ratingChange.ratingAfter)}</b>
-                <span {...stylex.props(styles.delta)}>
+                <span className={css(styles.delta)}>
                   {formatDelta(ratingChange.ratingAfter - ratingChange.ratingBefore)}
                 </span>
               </>
             ) : null}
-          </HStack>
+          </span>
         ) : null}
-      </VStack>
+      </div>
       {winner ? (
-        <Stack
+        <div
           aria-hidden="true"
-          xstyle={[
-            styles.stand,
-            styles.standing(HEAD_ROOM + standingHeight(winner.entry.coKey)),
-            side === "far" && styles.standFar,
-          ]}
+          className={css(styles.stand, styles.standing, side === "far" && styles.standFar)}
+          style={{ "--height": HEAD_ROOM + standingHeight(winner.entry.coKey) }}
         >
           <CoArt
             coKey={winner.entry.coKey}
@@ -188,57 +180,59 @@ export function MatchOverDialog({
             x="50%"
             y={HEAD_ROOM}
           />
-        </Stack>
+        </div>
       ) : null}
-      <footer {...stylex.props(styles.keys)}>
-        <RouterButton label="Home" to="/" variant="primary" xstyle={[styles.key, styles.home]} />
-        <Button
-          label="Watch replay"
-          onClick={onWatchReplay}
-          variant="secondary"
-          xstyle={styles.key}
+      <footer className={css(styles.keys)}>
+        <RouterButton
+          label="Home"
+          to="/"
+          variant="primary"
+          css={css.raw(styles.key, styles.home)}
         />
+        <Button label="Watch replay" onClick={onWatchReplay} variant="secondary" css={styles.key} />
         <Button
           label="Final board"
           onClick={() => onOpenChange(false)}
           variant="secondary"
-          xstyle={styles.key}
+          css={styles.key}
         />
       </footer>
-    </Stack>
+    </div>
   );
 
+  useBackCloses(isOpen, () => onOpenChange(false));
   return (
-    <Dialog
-      aria-labelledby={titleId}
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      padding={0}
-      purpose="info"
-      variant="fullscreen"
-      xstyle={[overlayMotion.dialog, styles.dialog]}
+    <Dialog.Root
+      lazyMount
+      onOpenChange={({ open }) => onOpenChange(open)}
+      open={isOpen}
+      unmountOnExit
     >
-      {area === null ? null : (
-        <Ground
-          factionCode={winner?.entry.displayFactionCode ?? null}
-          key={isStill ? "still" : "moving"}
-          motion={{
-            area,
-            lastsMs: TAKING_MS,
-            side,
-            stops: isStill
-              ? []
-              : [
-                  { at: 0, front: 0 },
-                  { at: 1, front: Math.ceil(area.width / area.tile) + FRONT_LAG + 2 },
-                ],
-          }}
-          onMotion={finishOnPress}
-        >
-          {content}
-        </Ground>
-      )}
-    </Dialog>
+      <Layer>
+        <Dialog.Content className={css(styles.dialog)}>
+          {area === null ? null : (
+            <Ground
+              factionCode={winner?.entry.displayFactionCode ?? null}
+              key={isStill ? "still" : "moving"}
+              motion={{
+                area,
+                lastsMs: TAKING_MS,
+                side,
+                stops: isStill
+                  ? []
+                  : [
+                      { at: 0, front: 0 },
+                      { at: 1, front: Math.ceil(area.width / area.tile) + FRONT_LAG + 2 },
+                    ],
+              }}
+              onMotion={finishOnPress}
+            >
+              {content}
+            </Ground>
+          )}
+        </Dialog.Content>
+      </Layer>
+    </Dialog.Root>
   );
 }
 
@@ -267,145 +261,135 @@ function formatDelta(delta: number): string {
   return rounded >= 0 ? `+${rounded}` : String(rounded);
 }
 
-const PHONE = pageLayout.uprightPhoneMedia;
-const SIDE = pageLayout.sidewaysMedia;
-
-const styles = stylex.create({
+const styles = {
   // The screen is the ground's to cover: until it has, the match shows.
-  dialog: {
+  dialog: css.raw({
+    position: "fixed",
+    inset: "0",
+    zIndex: "50",
     overflow: "hidden",
-    backgroundColor: "transparent",
-    "::backdrop": {
-      backgroundColor: "transparent",
-    },
-  },
-  // A phone puts the words over the commander, who gets the room they leave.
-  stage: {
-    position: "absolute",
-    inset: 0,
-    display: { default: "block", [PHONE]: "flex" },
-    flexDirection: "column",
-  },
-  stand: {
-    position: { default: "absolute", [PHONE]: "relative" },
-    left: { default: 0, [PHONE]: "auto" },
-    flex: { default: "none", [PHONE]: "1 1 0" },
-    inlineSize: { default: "40%", [PHONE]: "100%" },
-    minBlockSize: 0,
-    overflow: { default: "visible", [PHONE]: "hidden" },
-  },
-  // On the row of keys, or cut by it where the screen is short.
-  standing: (height: number) => ({
-    top: { default: `max(64px, calc(100% - 80px - ${height}px))`, [PHONE]: "auto" },
+    color: "text",
+    outlineStyle: "none",
+    animationDuration: "90ms",
+    animationName: { _closed: "vanish", _reducedMotion: { _closed: "none" } },
+    animationTimingFunction: "step",
   }),
-  standFar: {
-    left: { default: "60%", [PHONE]: "auto" },
-  },
-  say: {
-    position: { default: "absolute", [PHONE]: "static" },
+  // A phone puts the words over the commander, who gets the room they leave.
+  stage: css.raw({
+    position: "absolute",
+    inset: "0",
+    display: { base: "block", _upright: "flex" },
+    flexDirection: "column",
+  }),
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: { base: "absolute", _upright: "relative" },
+    left: { base: "0", _upright: "auto" },
+    flex: { base: "none", _upright: "1 1 0" },
+    inlineSize: { base: "40%", _upright: "100%" },
+    minBlockSize: "0",
+    overflow: { base: "visible", _upright: "hidden" },
+  }),
+  // On the row of keys, or cut by it where the screen is short.
+  standing: css.raw({
+    top: { base: "[max(64px, calc(100% - 80px - var(--height) * 1px))]", _upright: "auto" },
+  }),
+  standFar: css.raw({ left: { base: "60%", _upright: "auto" } }),
+  say: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    position: { base: "absolute", _upright: "static" },
     left: "38%",
     right: "4%",
-    top: { default: "24%", [SIDE]: "12%" },
-    paddingInline: { default: 0, [PHONE]: "18px" },
-    paddingBlockStart: { default: 0, [PHONE]: "calc(28px + env(safe-area-inset-top, 0px))" },
-    maxBlockSize: { default: "calc(76% - 100px)", [PHONE]: "none", [SIDE]: "calc(88% - 90px)" },
-  },
-  sayFar: {
-    left: "4%",
-    right: "38%",
-  },
+    top: { base: "24%", _sideways: "12%" },
+    paddingInline: { base: "0", _upright: "4.5" },
+    paddingBlockStart: { base: "0", _upright: "[calc(28px + env(safe-area-inset-top, 0px))]" },
+    maxBlockSize: { base: "calc(76% - 100px)", _upright: "none", _sideways: "calc(88% - 90px)" },
+  }),
+  sayFar: css.raw({ left: "4%", right: "38%" }),
   // A row for every army needs the height.
-  sayAll: {
-    top: { default: "7%", [SIDE]: "4%" },
-    maxBlockSize: { default: "calc(93% - 100px)", [PHONE]: "none", [SIDE]: "calc(96% - 90px)" },
-  },
+  sayAll: css.raw({
+    top: { base: "7%", _sideways: "4%" },
+    maxBlockSize: { base: "calc(93% - 100px)", _upright: "none", _sideways: "calc(96% - 90px)" },
+  }),
   // After a draw no commander stands beside the words, or holds a phone's keys
   // at its foot.
-  sayAlone: {
-    left: "4%",
-    flexGrow: 1,
-  },
-  title: {
-    margin: 0,
+  sayAlone: css.raw({ left: "4%", flexGrow: "1" }),
+  title: css.raw({
+    margin: "0",
     color: "inherit",
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.03em",
-    lineHeight: 0.92,
+    lineHeight: "0.92",
     outline: "none",
-  },
-  titleSize: (wide: number, narrow: number) => ({
+  }),
+  titleSize: css.raw({
     fontSize: {
-      default: `min(170px, calc(56vw / ${wide}))`,
-      [PHONE]: `min(104px, calc((100vw - 36px) / ${narrow}))`,
-      [SIDE]: `min(76px, calc(56vw / ${wide}))`,
+      base: "[min(170px, calc(56vw / var(--wide)))]",
+      _upright: "[min(104px, calc((100vw - 36px) / var(--narrow)))]",
+      _sideways: "[min(76px, calc(56vw / var(--wide)))]",
     },
   }),
-  reason: {
-    margin: 0,
+  reason: css.raw({
+    margin: "0",
     color: "inherit",
-    marginBlockStart: { default: "18px", [PHONE]: "10px" },
-    fontSize: { default: "28px", [PHONE]: "20px" },
-    fontWeight: 750,
-    lineHeight: 1.1,
-  },
-  seats: {
+    marginBlockStart: { base: "4.5", _upright: "2.5" },
+    fontSize: { base: "[28px]", _upright: "20" },
+    fontWeight: "750",
+    lineHeight: "1.1",
+  }),
+  seats: css.raw({
     display: "grid",
     justifyContent: "start",
-    gap: { default: "4px", [PHONE]: 0 },
-    minBlockSize: 0,
+    gap: { base: "1", _upright: "0" },
+    minBlockSize: "0",
     overflowY: "auto",
-    margin: 0,
-    marginBlockStart: { default: "18px", [PHONE]: "8px" },
-    paddingBlock: "4px",
-    paddingInline: 0,
-    fontSize: { default: "19px", [PHONE]: "16px" },
+    margin: "0",
+    marginBlockStart: { base: "4.5", _upright: "2" },
+    paddingBlock: "1",
+    paddingInline: "0",
+    fontSize: { base: "[19px]", _upright: "16" },
     listStyle: "none",
-  },
-  seat: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-3"],
-    minBlockSize: "44px",
-  },
+  }),
+  seat: css.raw({ display: "flex", alignItems: "center", gap: "3", minBlockSize: "44px" }),
   // One height whether the figures are in or still on their way.
-  rating: {
+  rating: css.raw({
+    textStyle: "figure",
     display: "flex",
     alignItems: "baseline",
-    gap: "12px",
-    minBlockSize: { default: "64px", [PHONE]: "48px" },
-    marginBlockStart: { default: "20px", [PHONE]: "8px" },
-    fontSize: { default: "64px", [PHONE]: "48px" },
+    gap: "3",
+    minBlockSize: { base: "64px", _upright: "48px" },
+    marginBlockStart: { base: "5", _upright: "2" },
+    fontSize: { base: "[64px]", _upright: "[48px]" },
     fontStretch: "62%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  delta: {
-    fontSize: "0.6em",
-  },
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  delta: css.raw({ fontSize: "[0.6em]" }),
   // What to do next stands on ink, as it does at the foot of every front.
-  keys: {
-    position: { default: "absolute", [PHONE]: "static" },
-    insetInline: 0,
-    insetBlockEnd: 0,
+  keys: css.raw({
+    position: { base: "absolute", _upright: "static" },
+    insetInline: "0",
+    insetBlockEnd: "0",
     display: "flex",
-    flexWrap: { default: "nowrap", [PHONE]: "wrap" },
+    flexWrap: { base: "nowrap", _upright: "wrap" },
     justifyContent: "center",
-    gap: "12px",
-    paddingBlockStart: "14px",
-    paddingBlockEnd: "calc(14px + env(safe-area-inset-bottom, 0px))",
-    paddingInline: "16px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  key: {
-    flexGrow: { default: 0, [PHONE]: 1 },
-    flexBasis: { default: "auto", [PHONE]: 0 },
-    minInlineSize: { default: "220px", [PHONE]: 0 },
+    gap: "3",
+    paddingBlockStart: "3.5",
+    paddingBlockEnd: "[calc(14px + env(safe-area-inset-bottom, 0px))]",
+    paddingInline: "4",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  key: css.raw({
+    flexGrow: { base: "0", _upright: "1" },
+    flexBasis: { base: "auto", _upright: "0" },
+    minInlineSize: { base: "220px", _upright: "0" },
     minBlockSize: "52px",
-  },
+  }),
   // On a phone, a row of its own over the other two.
-  home: {
-    flexBasis: { default: "auto", [PHONE]: "100%" },
-  },
-});
+  home: css.raw({ flexBasis: { base: "auto", _upright: "100%" } }),
+};

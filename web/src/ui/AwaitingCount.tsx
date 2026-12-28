@@ -1,17 +1,13 @@
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 /** The nav count of matches waiting on the player, with its words for assistive tech. */
-export function AwaitingCount({ count, xstyle }: { count: number; xstyle?: stylex.StyleXStyles }) {
+export function AwaitingCount({ count, css: cssProp }: { count: number; css?: SystemStyleObject }) {
   if (count <= 0) return null;
   return (
     <>
-      <Text type="inherit" xstyle={[styles.count, xstyle]}>
-        {count}
-      </Text>
+      <span className={css(styles.count, cssProp)}>{count}</span>
       <VisuallyHidden>
         {count === 1 ? "1 match waits on you" : `${count} matches wait on you`}
       </VisuallyHidden>
@@ -19,20 +15,19 @@ export function AwaitingCount({ count, xstyle }: { count: number; xstyle?: style
   );
 }
 
-const styles = stylex.create({
-  count: {
+const styles = {
+  count: css.raw({
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     fontVariantNumeric: "tabular-nums",
-    lineHeight: 1,
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
+    lineHeight: "1",
+    backgroundColor: "mark",
+    color: "mark.on",
     minInlineSize: "20px",
     blockSize: "20px",
-    paddingInline: spacingVars["--spacing-1-5"],
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.textNav,
-    fontWeight: 700,
-  },
-});
+    paddingInline: "1.5",
+    fontSize: "11.5",
+    fontWeight: "700",
+  }),
+};

@@ -1,6 +1,3 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { PowerStars, powerName } from "#/matches/components/Armies.tsx";
 import { uiAtlasSpriteStyle, unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
@@ -18,8 +15,6 @@ import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { useCoverReport } from "#/matches/components/useBoardCover.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { powerReach, type PowerReach } from "#/replay/power_meter.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type {
   AttackAim,
   AttackForecast,
@@ -28,6 +23,9 @@ import type {
   Tile,
   UnitBadge,
 } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 /** What the targets in reach need besides the forecasts. */
 interface TargetsProps {
@@ -47,7 +45,7 @@ export function PhoneTargets({
   ...targets
 }: TargetsProps & { onCover: ((top: number | null) => void) | undefined }) {
   const { entry, onAim, ownerOf, preview } = targets;
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useCoverReport(ref, onCover);
   const aimed = aimedAttack(preview);
   const rowRef = useRef<HTMLUListElement>(null);
@@ -68,12 +66,12 @@ export function PhoneTargets({
   const reach = aimed ? reachOf(entry, aimed) : null;
   const lines = aimed ? forecastLines(aimed.forecast, preview.attacker, entry, reach) : [];
   return (
-    <VStack aria-label="In reach" gap={0} ref={ref} role="group" xstyle={styles.rise}>
-      <ul ref={rowRef} {...stylex.props(styles.cards)}>
+    <div aria-label="In reach" ref={ref} role="group" className={css(styles.rise)}>
+      <ul ref={rowRef} className={css(styles.cards)}>
         {preview.targets.map((aim, index) => (
           <li
             key={`${aim.target.x},${aim.target.y}`}
-            {...stylex.props(styles.cardItem, preview.targets.length > 3 && styles.cardItemMany)}
+            className={css(styles.cardItem, preview.targets.length > 3 && styles.cardItemMany)}
           >
             <TargetKey
               aim={aim}
@@ -86,23 +84,23 @@ export function PhoneTargets({
         ))}
       </ul>
       {aimed === null ? null : (
-        <VStack gap={0} xstyle={styles.strip}>
+        <div className={css(styles.strip)}>
           {healthBoxes(aimed.forecast) === null && !(entry && reach) ? null : (
-            <HStack align="center" xstyle={styles.stripRow}>
-              <HealthBoxes forecast={aimed.forecast} xstyle={styles.stripBoxes} />
+            <div className={css(styles.stripRow)}>
+              <HealthBoxes forecast={aimed.forecast} css={styles.stripBoxes} />
               {entry && reach ? (
                 <PowerStars entry={entry} gain={aimed.charge?.attacker} size={20} />
               ) : null}
-            </HStack>
+            </div>
           )}
           {lines.map((line) => (
-            <b key={line} {...stylex.props(styles.stripWords)}>
+            <b key={line} className={css(styles.stripWords)}>
               {line}
             </b>
           ))}
-        </VStack>
+        </div>
       )}
-    </VStack>
+    </div>
   );
 }
 
@@ -129,13 +127,13 @@ function TargetKey({
       aria-pressed={isAimed}
       onClick={() => onAim(target)}
       type="button"
-      {...stylex.props(styles.card, isAimed && styles.cardAimed)}
+      className={css(styles.card, isAimed && styles.cardAimed)}
     >
       {what.type === "unit" ? (
         <UnitSprite badge={what} scale={2} />
       ) : (
         // A tile has no art to be told by.
-        <span {...stylex.props(styles.name)}>{what.name}</span>
+        <span className={css(styles.name)}>{what.name}</span>
       )}
       <ExchangeFigures forecast={forecast} isAimed={isAimed} />
     </button>
@@ -151,7 +149,7 @@ export function ExchangeFigures({
   isAimed?: boolean;
 }) {
   return (
-    <span {...stylex.props(styles.figures)}>
+    <span className={css(styles.figures)}>
       <Exchange forecast={forecast} isAimed={isAimed} />
     </span>
   );
@@ -162,14 +160,14 @@ function Exchange({ forecast, isAimed = false }: { forecast: AttackForecast; isA
   const take = takeFigure(forecast);
   return (
     <>
-      <b {...stylex.props(styles.figure)}>
+      <b className={css(styles.figure)}>
         {forecast.fate === "falls" && !isAimed ? "Destroyed" : `${dealFigure(forecast)}%`}
       </b>
       {take === null ? null : (
         <span>
           {/* A commander who answers first is answered for before the strike. */}
           {forecast.reply?.first ? "Take first " : "Take "}
-          <b {...stylex.props(styles.figure, styles.takeSmall)}>{take}</b>
+          <b className={css(styles.figure, styles.takeSmall)}>{take}</b>
         </span>
       )}
     </>
@@ -215,7 +213,7 @@ function BoardLabels({
   entry: PlayerRosterEntry | null;
   preview: AttackPreview;
 }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const isSmall = useGameStore((state) => (state.boardView?.scale ?? 0) * TILE_PX < SMALL_TILE);
   // A tile that never moves is told of only when it is aimed at.
   const shown = useMemo(
@@ -270,18 +268,18 @@ function BoardLabels({
   }, [aimed, isSmall, preview, shown]);
 
   return (
-    <Stack aria-hidden="true" ref={ref} xstyle={styles.labels}>
+    <div aria-hidden="true" ref={ref} className={css(styles.labels)}>
       {shown.map((aim, index) => {
         const key = `${aim.target.x},${aim.target.y}`;
         return index === aimed ? (
           <Plate aim={aim} entry={entry} isSmall={isSmall} key={key} preview={preview} />
         ) : (
-          <span key={key} {...stylex.props(styles.label, aimed !== -1 && styles.labelQuiet)}>
+          <span key={key} className={css(styles.label, aimed !== -1 && styles.labelQuiet)}>
             <Exchange forecast={aim.forecast} />
           </span>
         );
       })}
-    </Stack>
+    </div>
   );
 }
 
@@ -299,19 +297,19 @@ function Plate({
   const { forecast } = aim;
   const take = takeFigure(forecast);
   return (
-    <span {...stylex.props(styles.label, styles.plate, isSmall && styles.plateSmall)}>
-      <span {...stylex.props(styles.plateHead)}>
-        <b {...stylex.props(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
+    <span className={css(styles.label, styles.plate, isSmall && styles.plateSmall)}>
+      <span className={css(styles.plateHead)}>
+        <b className={css(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
         {take === null ? null : (
-          <span {...stylex.props(styles.take)}>
+          <span className={css(styles.take)}>
             {forecast.reply?.first ? "Take first" : "Take"}
-            <b {...stylex.props(styles.takeFigure)}>{take}</b>
+            <b className={css(styles.takeFigure)}>{take}</b>
           </span>
         )}
       </span>
       {isSmall ? null : <HealthBoxes forecast={forecast} />}
       {forecastLines(forecast, preview.attacker, entry, reachOf(entry, aim)).map((line) => (
-        <b key={line} {...stylex.props(styles.words)}>
+        <b key={line} className={css(styles.words)}>
           {line}
         </b>
       ))}
@@ -338,10 +336,10 @@ function forecastLines(
 /** The target's ten HP after the strike: filled is sure to be left, half might be. */
 function HealthBoxes({
   forecast,
-  xstyle,
+  css: cssProp,
 }: {
   forecast: AttackForecast;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const boxes = healthBoxes(forecast);
   if (boxes === null) return null;
@@ -350,12 +348,12 @@ function HealthBoxes({
     <span
       aria-label={`${low === high ? low : `${low} to ${high}`} HP left`}
       role="img"
-      {...stylex.props(styles.boxes, xstyle)}
+      className={css(styles.boxes, cssProp)}
     >
       {boxes.map((box, index) => (
         <i
           key={index}
-          {...stylex.props(
+          className={css(
             styles.box,
             index === 5 && styles.boxHalfway,
             box === "left" && styles.boxLeft,
@@ -384,269 +382,242 @@ export function UnitSprite({ badge, scale }: { badge: UnitBadge; scale: 1 | 2 })
       : badge.health < FULL_HEALTH
         ? uiAtlasSpriteStyle(`Healthv2/${badge.health}.png`, scale)
         : null;
-  const { height, width } = unitSpriteSize(scale);
   return (
-    <Stack as="span" height={height} width={width} xstyle={styles.unitSprite}>
+    <span className={css(styles.unitSprite)} style={unitSpriteSize(scale)}>
       {/* Raw spans: the sprite and its digit are inline atlas crops. */}
-      <span aria-hidden="true" style={sprite} {...stylex.props(styles.sprite)} />
-      {digit ? (
-        <span aria-hidden="true" style={digit} {...stylex.props(styles.healthDigit)} />
-      ) : null}
-    </Stack>
+      <span aria-hidden="true" style={sprite} className={css(styles.sprite)} />
+      {digit ? <span aria-hidden="true" style={digit} className={css(styles.healthDigit)} /> : null}
+    </span>
   );
 }
 
-/** The light outline of a target's row: its own words, held back. */
-const ROW_EDGE = "color-mix(in srgb, currentColor 45%, transparent)";
-const SIDE = pageLayout.sidewaysMedia;
-
-const styles = stylex.create({
-  unitSprite: {
+const styles = {
+  unitSprite: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "block",
     flex: "0 0 auto",
-  },
-  sprite: {
-    display: "block",
-  },
-  healthDigit: {
+  }),
+  sprite: css.raw({ display: "block" }),
+  healthDigit: css.raw({
     position: "absolute",
-    insetInlineEnd: 0,
-    insetBlockEnd: 0,
+    insetInlineEnd: "0",
+    insetBlockEnd: "0",
     display: "block",
-  },
-  name: {
-    minInlineSize: 0,
-    paddingInlineStart: "4px",
+  }),
+  name: css.raw({
+    minInlineSize: "0",
+    paddingInlineStart: "1",
     overflow: "hidden",
-    fontSize: "13px",
+    fontSize: "13",
     fontStretch: "88%",
-    fontWeight: 800,
+    fontWeight: "800",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  figures: {
+  }),
+  figures: css.raw({
     display: "flex",
     flexDirection: "column",
-    flexShrink: 0,
-    gap: "3px",
+    flexShrink: "0",
+    gap: "[3px]",
     marginInlineStart: "auto",
-    fontSize: "12px",
+    fontSize: "12",
     fontStretch: "88%",
-    fontWeight: 600,
-    lineHeight: 1,
+    fontWeight: "600",
+    lineHeight: "1",
     textAlign: "end",
     whiteSpace: "nowrap",
-  },
-  figure: {
-    fontSize: "20px",
+  }),
+  figure: css.raw({
+    fontSize: "20",
     fontStretch: "66%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  takeSmall: {
-    fontSize: "16px",
-  },
-
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  takeSmall: css.raw({ fontSize: "16" }),
   // On a phone, over the board above the dock: the dock's own ground.
-  rise: {
+  rise: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
-    insetInline: 0,
+    insetInline: "0",
     insetBlockEnd: "100%",
-    paddingBlock: "8px",
-    paddingInline: { default: "10px", [SIDE]: "8px" },
+    paddingBlock: "2",
+    paddingInline: { base: "2.5", _sideways: "2" },
     backgroundColor: "inherit",
     color: "inherit",
-  },
-  cards: {
+  }),
+  cards: css.raw({
     display: "flex",
-    flexDirection: { default: "row", [SIDE]: "column" },
-    alignItems: { default: "flex-start", [SIDE]: "stretch" },
-    gap: { default: "6px", [SIDE]: 0 },
-    maxBlockSize: { default: null, [SIDE]: "134px" },
-    margin: 0,
-    padding: 0,
+    flexDirection: { base: "row", _sideways: "column" },
+    alignItems: { base: "flex-start", _sideways: "stretch" },
+    gap: { base: "1.5", _sideways: "0" },
+    maxBlockSize: { _sideways: "134px" },
+    margin: "0",
+    padding: "0",
     // A row's edge laps the one over it, so the first needs the room.
-    paddingBlockStart: { default: 0, [SIDE]: "2px" },
+    paddingBlockStart: { base: "0", _sideways: "0.5" },
     overflow: "auto",
     scrollbarWidth: "none",
     listStyle: "none",
-  },
-  cardItem: {
-    flexGrow: 1,
-    flexShrink: { default: 1, [SIDE]: 0 },
-    flexBasis: { default: "calc((100% - 12px) / 3)", [SIDE]: "auto" },
-    minInlineSize: { default: "max-content", [SIDE]: 0 },
-  },
+  }),
+  cardItem: css.raw({
+    flexGrow: "1",
+    flexShrink: { base: "1", _sideways: "0" },
+    flexBasis: { base: "calc((100% - 12px) / 3)", _sideways: "auto" },
+    minInlineSize: { base: "max-content", _sideways: "0" },
+  }),
   // The fourth shows its edge, so the row reads as one that goes on.
-  cardItemMany: {
-    flexShrink: 0,
-    flexBasis: { default: "calc((100% - 18px) / 3.25)", [SIDE]: "auto" },
-  },
-  card: {
+  cardItemMany: css.raw({
+    flexShrink: { base: "0", _sideways: "0" },
+    flexBasis: { base: "calc((100% - 18px) / 3.25)", _sideways: "auto" },
+  }),
+  card: css.raw({
     position: "relative",
     display: "flex",
     alignItems: "center",
-    gap: "3px",
+    gap: "[3px]",
     inlineSize: "100%",
-    minBlockSize: { default: "52px", [SIDE]: "44px" },
-    marginBlockStart: { default: 0, [SIDE]: "-2px" },
-    paddingBlock: 0,
-    paddingInlineStart: "4px",
-    paddingInlineEnd: "7px",
-    borderColor: ROW_EDGE,
+    minBlockSize: { base: "52px", _sideways: "44px" },
+    marginBlockStart: { base: "0", _sideways: "[-2px]" },
+    paddingBlock: "0",
+    paddingInlineStart: "1",
+    paddingInlineEnd: "[7px]",
+    borderColor: "[color-mix(in srgb, currentColor 45%, transparent)]",
     borderStyle: "solid",
     borderWidth: "2px",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: "rgb(255 255 255 / 0.1)" },
-    },
+    backgroundColor: { base: "transparent", _hover: "[rgb(255 255 255 / 0.1)]" },
     color: "inherit",
-    fontFamily: "inherit",
-    fontSize: "12px",
+    fontSize: "12",
     fontStretch: "88%",
-    fontWeight: 600,
+    fontWeight: "600",
     textAlign: "start",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "-5px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
+  }),
   // Joined to the strip under the row.
-  cardAimed: {
-    minBlockSize: { default: "60px", [SIDE]: "44px" },
-    paddingBlockEnd: { default: "8px", [SIDE]: 0 },
-    borderColor: { default: awbrnVars.ink900, [SIDE]: awbrnVars.mark },
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  strip: {
-    gap: "9px",
-    paddingBlock: "9px 8px",
-    paddingInline: "10px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  stripRow: {
+  cardAimed: css.raw({
+    minBlockSize: { base: "60px", _sideways: "44px" },
+    paddingBlockEnd: { base: "2", _sideways: "0" },
+    borderColor: { base: "ink.900", _sideways: "mark" },
+    backgroundColor: { base: "ink.900", _hover: "ink.900" },
+    color: "text",
+  }),
+  strip: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "[9px]",
+    paddingBlock: "[9px 8px]",
+    paddingInline: "2.5",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  stripRow: css.raw({
+    display: "flex",
+    alignItems: "center",
     justifyContent: "space-between",
-    gap: "16px",
-  },
-  stripBoxes: {
-    flexGrow: 1,
+    gap: "4",
+  }),
+  stripBoxes: css.raw({
+    flexGrow: "1",
     flexBasis: "120px",
-    blockSize: { default: "18px", [SIDE]: "14px" },
-  },
-  stripWords: {
-    fontSize: { default: "13px", [SIDE]: "12.5px" },
-    fontWeight: 750,
-    lineHeight: 1.2,
-  },
-
-  labels: {
+    blockSize: { base: "18px", _sideways: "14px" },
+  }),
+  stripWords: css.raw({
+    fontSize: { base: "13", _sideways: "12.5" },
+    fontWeight: "750",
+    lineHeight: "1.2",
+  }),
+  labels: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
-    zIndex: 1,
+    inset: "0",
+    zIndex: "1",
     overflow: "hidden",
     pointerEvents: "none",
     userSelect: "none",
-  },
-  label: {
+  }),
+  label: css.raw({
     position: "absolute",
-    insetBlockStart: 0,
-    insetInlineStart: 0,
+    insetBlockStart: "0",
+    insetInlineStart: "0",
     display: "flex",
     alignItems: "baseline",
-    gap: "9px",
-    paddingBlock: "3px",
-    paddingInline: "6px",
-    outlineColor: awbrnVars.mark,
+    gap: "[9px]",
+    paddingBlock: "[3px]",
+    paddingInline: "1.5",
+    outlineColor: "mark",
     outlineStyle: "solid",
     outlineWidth: "2px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: "12.5px",
-    fontWeight: 600,
-    lineHeight: 1.35,
+    backgroundColor: "ink.900",
+    color: "text",
+    fontSize: "12.5",
+    fontWeight: "600",
+    lineHeight: "1.35",
     whiteSpace: "nowrap",
-  },
+  }),
   // Another target is aimed at. The ground stays whole, so the figures still read.
-  labelQuiet: {
-    outlineColor: awbrnVars.ink600,
-    color: awbrnVars.ink600,
-  },
+  labelQuiet: css.raw({ outlineColor: "ink.600", color: "ink.600" }),
   // Three tiles wide, on the ground beside the target.
-  plate: {
+  plate: css.raw({
     alignItems: "stretch",
     flexDirection: "column",
     justifyContent: "space-between",
-    gap: "6px",
+    gap: "1.5",
     minInlineSize: "calc(var(--tile) * 3 - 4px)",
-    paddingBlock: "7px 8px",
-    paddingInline: "9px",
-    lineHeight: 1,
-  },
-  plateSmall: {
+    paddingBlock: "[7px 8px]",
+    paddingInline: "[9px]",
+    lineHeight: "1",
+  }),
+  plateSmall: css.raw({
     minInlineSize: "calc(var(--tile) * 4 - 4px)",
-    paddingBlock: "6px 7px",
-    paddingInline: "7px",
-  },
-  plateHead: {
+    paddingBlock: "[6px 7px]",
+    paddingInline: "[7px]",
+  }),
+  plateHead: css.raw({
     display: "flex",
     alignItems: "flex-end",
     justifyContent: "space-between",
-    gap: "12px",
-  },
-  big: {
-    fontSize: "36px",
+    gap: "3",
+  }),
+  big: css.raw({
+    fontSize: "[36px]",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
-    lineHeight: 0.86,
-  },
-  bigSmall: {
-    fontSize: "30px",
-  },
-  take: {
+    fontWeight: "900",
+    lineHeight: "0.86",
+  }),
+  bigSmall: css.raw({ fontSize: "[30px]" }),
+  take: css.raw({
     display: "grid",
-    gap: "3px",
-    fontSize: "12px",
-    fontWeight: 700,
+    gap: "[3px]",
+    fontSize: "12",
+    fontWeight: "700",
     textAlign: "end",
-  },
-  takeFigure: {
-    fontSize: "18px",
+  }),
+  takeFigure: css.raw({
+    fontSize: "18",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
-    lineHeight: 0.9,
-  },
-  words: {
-    fontSize: "12.5px",
-    fontWeight: 700,
-  },
-  boxes: {
-    display: "flex",
-    gap: "2px",
-    blockSize: "14px",
-  },
-  box: {
-    flexGrow: 1,
-    flexBasis: 0,
-    borderColor: awbrnVars.textTertiary,
+    fontWeight: "900",
+    lineHeight: "0.9",
+  }),
+  words: css.raw({ fontSize: "12.5", fontWeight: "700" }),
+  boxes: css.raw({ display: "flex", gap: "0.5", blockSize: "14px" }),
+  box: css.raw({
+    flexGrow: "1",
+    flexBasis: "0",
+    borderColor: "text.tertiary",
     borderStyle: "solid",
     borderWidth: "2px",
-  },
-  boxHalfway: {
-    marginInlineStart: "4px",
-  },
-  boxLeft: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.mark,
-  },
-  boxMight: {
-    borderColor: awbrnVars.textTertiary,
-    backgroundColor: awbrnVars.textTertiary,
-  },
-});
+  }),
+  boxHalfway: css.raw({ marginInlineStart: "1" }),
+  boxLeft: css.raw({ borderColor: "mark", backgroundColor: "mark" }),
+  boxMight: css.raw({ borderColor: "text.tertiary", backgroundColor: "text.tertiary" }),
+};

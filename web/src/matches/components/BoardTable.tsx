@@ -1,6 +1,3 @@
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,13 +6,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { boardCanvasMarker, matchLayout } from "#/matches/components/matchLayout.stylex.ts";
+import { matchLayout } from "#/matches/components/matchLayout.ts";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import { useHasBoardView } from "#/matches/components/BoardControls.tsx";
 import type { TableLayout } from "#/matches/components/table_layout.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /**
  * The ink table the board sits on, and the canvas box on it.
@@ -42,7 +39,7 @@ export function BoardTable({
   tableRef,
   waiting = null,
   isWaitingSaid = true,
-  xstyle,
+  css: cssProp,
   yourSeat,
 }: {
   canvasContainerRef: RefObject<HTMLDivElement | null>;
@@ -55,7 +52,7 @@ export function BoardTable({
   waiting?: string | null;
   isWaitingSaid?: boolean;
   /** Where the table sits, when it is not a match frame's own table. */
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
   /** The viewer's seat, whose units the board reads as "yours". */
   yourSeat?: number | null;
 }) {
@@ -65,35 +62,40 @@ export function BoardTable({
   const hasBoardView = useHasBoardView();
 
   return (
-    <Stack ref={tableRef} xstyle={[styles.table, xstyle]}>
-      <Stack
+    <div ref={tableRef} className={css(styles.table, cssProp)}>
+      <div
         ref={boxRef}
-        xstyle={[
-          styles.boxWrap,
-          box ? styles.boxSize(box.width, box.height) : styles.boxFill,
-          (nudge.x !== 0 || nudge.y !== 0) && styles.nudge(nudge.x, nudge.y),
-        ]}
+        className={css(styles.boxWrap, !box && styles.boxFill)}
+        style={{
+          inlineSize: box?.width,
+          blockSize: box?.height,
+          transform:
+            nudge.x !== 0 || nudge.y !== 0 ? `translate(${nudge.x}px, ${nudge.y}px)` : undefined,
+        }}
       >
-        <Stack xstyle={[boardCanvasMarker, styles.box]}>
+        <div
+          className={css({ display: "flex", flexDirection: "column" }, styles.box)}
+          data-board-canvas=""
+        >
           {/* Until the engine reports its view, the canvas may show a frame
               drawn before the board is (black); the table's ink shows
               instead. Transparent rather than hidden, so it keeps the keys. */}
-          <Stack
+          <div
             aria-busy={hasBoardView ? undefined : true}
             ref={canvasContainerRef}
-            xstyle={[styles.canvasHost, !hasBoardView && styles.canvasHostWaiting]}
+            className={css(styles.canvasHost, !hasBoardView && styles.canvasHostWaiting)}
           />
           {overlay}
-        </Stack>
-        <Stack as="span" aria-hidden="true" xstyle={styles.focusRing} />
-      </Stack>
+        </div>
+        <span aria-hidden="true" className={css(styles.focusRing)} />
+      </div>
       {waiting !== null && !hasBoardView ? (
-        <Waiting isSaid={isWaitingSaid} label={waiting} xstyle={styles.waiting} />
+        <Waiting isSaid={isWaitingSaid} label={waiting} css={styles.waiting} />
       ) : null}
       {floating}
-      {notice === null ? null : <Stack xstyle={styles.notice}>{notice}</Stack>}
+      {notice === null ? null : <div className={css(styles.notice)}>{notice}</div>}
       <BoardAnnouncer yourSeat={yourSeat} />
-    </Stack>
+    </div>
   );
 }
 
@@ -146,34 +148,25 @@ function useDeviceGridNudge(ref: RefObject<HTMLElement | null>) {
 function Waiting({
   isSaid = true,
   label,
-  xstyle,
+  css: cssProp,
 }: {
   isSaid?: boolean;
   label: string;
-  xstyle: stylex.StyleXStyles;
+  css: SystemStyleObject;
 }) {
   return (
-    <HStack as="span" role={isSaid ? "status" : undefined} xstyle={xstyle}>
-      <Stack as="span" aria-hidden="true" xstyle={styles.waitingDot} />
+    <span role={isSaid ? "status" : undefined} className={css({ display: "flex" }, cssProp)}>
+      <span aria-hidden="true" className={css(styles.waitingDot)} />
       {label}
-    </HStack>
+    </span>
   );
 }
 
-/** The width of the focus ring. */
-const RING = spacingVars["--spacing-0-5"];
-
-const waitingPulse = stylex.keyframes({
-  "0%": { opacity: 1 },
-  "50%": { opacity: 0.35 },
-  "100%": { opacity: 1 },
-});
-
-const styles = stylex.create({
+const styles = {
   // While a resize waits for the engine's next frame, the last frame keeps
   // its shape, cropped about the middle, rather than being squashed to the
   // new box. (`none` would draw it a device pixel per CSS pixel.)
-  canvas: {
+  canvas: css.raw({
     display: "block",
     width: "100%",
     height: "100%",
@@ -182,108 +175,99 @@ const styles = stylex.create({
     imageRendering: "pixelated",
     outline: "none",
     touchAction: "none",
-  },
-  table: {
+  }),
+  table: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
     gridTemplateRows: "minmax(0, 1fr)",
     alignItems: "center",
     justifyItems: "center",
-    minBlockSize: 0,
-    minInlineSize: 0,
+    minBlockSize: "0",
+    minInlineSize: "0",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink950,
-  },
-  boxWrap: {
+    backgroundColor: "ink.950",
+  }),
+  boxWrap: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
-    flexShrink: 0,
-  },
-  boxSize: (width: number, height: number) => ({
-    inlineSize: `${width}px`,
-    blockSize: `${height}px`,
+    flexShrink: "0",
   }),
-  boxFill: {
+
+  boxFill: css.raw({ position: "absolute", inset: "0" }),
+  box: css.raw({
     position: "absolute",
-    inset: 0,
-  },
-  box: {
-    position: "absolute",
-    inset: 0,
+    inset: "0",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink950,
-  },
-  canvasHost: {
-    position: "absolute",
-    inset: 0,
-  },
-  canvasHostWaiting: {
-    opacity: 0,
-  },
-  nudge: (x: number, y: number) => ({
-    transform: `translate(${x}px, ${y}px)`,
+    backgroundColor: "ink.950",
   }),
+  canvasHost: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: "absolute",
+    inset: "0",
+  }),
+  canvasHostWaiting: css.raw({ opacity: "0" }),
+
   // The board has the keyboard. The box may fill the table, which clips
   // anything outside it, so the ring is drawn just inside its edge, over the
   // map. It is two lines, light outside and dark in, so one of them stands
   // apart from any terrain under it: snow and roads take the light one in,
   // sea and forest the dark.
-  focusRing: {
+  focusRing: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
-    zIndex: 2,
+    inset: "0",
+    zIndex: "2",
     pointerEvents: "none",
     boxShadow: {
-      default: "none",
-      [stylex.when.siblingBefore(":has(canvas:focus-visible)", boardCanvasMarker)]:
-        `inset 0 0 0 calc(2 * ${RING}) ${awbrnVars.ink900}`,
+      base: "none",
+      _boardFocus: "inset 0 0 0 calc(2 * {spacing.0.5}) {colors.ink.900}",
     },
-    outlineColor: awbrnVars.mark,
-    outlineOffset: `calc(-1 * ${RING})`,
-    outlineStyle: {
-      default: "none",
-      [stylex.when.siblingBefore(":has(canvas:focus-visible)", boardCanvasMarker)]: "solid",
-    },
-    outlineWidth: RING,
-  },
-  notice: {
+    outlineColor: "mark",
+    outlineOffset: "calc(-1 * {spacing.0.5})",
+    outlineStyle: { base: "none", _boardFocus: "solid" },
+    outlineWidth: "{spacing.0.5}",
+  }),
+  notice: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetBlockStart: {
-      default: spacingVars["--spacing-3"],
-      [pageLayout.uprightPhoneMedia]: "66px",
-    },
-    zIndex: 4,
+    insetBlockStart: { base: "{spacing.3}", _upright: "66px" },
+    zIndex: "4",
     justifySelf: "center",
-    inlineSize: `min(26rem, calc(100% - 2 * ${awbrnVars.spacing2_5}))`,
-    boxShadow: `0 0 0 2px ${awbrnVars.mark}`,
-  },
-  waiting: {
+    inlineSize: "min(26rem, calc(100% - 2 * {spacing.2.5}))",
+    boxShadow: "0 0 0 2px {colors.mark}",
+  }),
+  waiting: css.raw({
     position: "absolute",
-    inset: 0,
-    zIndex: 2,
+    inset: "0",
+    zIndex: "2",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    gap: awbrnVars.spacing2_5,
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text14,
-    fontWeight: 600,
+    gap: "2.5",
+    color: "text.secondary",
+    fontSize: "14",
+    fontWeight: "600",
     pointerEvents: "none",
-  },
-  waitingDot: {
+  }),
+  waitingDot: css.raw({
+    display: "flex",
+    flexDirection: "column",
     inlineSize: matchLayout.dot,
     blockSize: matchLayout.dot,
     borderRadius: "50%",
-    backgroundColor: awbrnVars.ink300,
-    animationName: {
-      default: waitingPulse,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
+    backgroundColor: "ink.300",
+    animationName: { base: "waiting", _reducedMotion: "none" },
     animationDuration: "1.2s",
     animationIterationCount: "infinite",
-    animationTimingFunction: awbrnVars.easeStep,
-  },
-});
+    animationTimingFunction: "step",
+  }),
+};
 
 /** The class of a canvas that stands on a {@link BoardTable}. */
-export const boardCanvasClass = stylex.props(styles.canvas).className ?? "";
+export const boardCanvasClass = css(styles.canvas) ?? "";

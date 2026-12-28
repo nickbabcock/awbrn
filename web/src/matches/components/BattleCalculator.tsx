@@ -1,11 +1,5 @@
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
-import { Grid } from "@astryxdesign/core/Grid";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
+import { BottomSheet } from "#/ui/BottomSheet.tsx";
+import { NumberInput } from "#/ui/NumberInput.tsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { CoFace } from "#/components/CoFace.tsx";
@@ -38,12 +32,9 @@ import {
   type CalculatorSide,
 } from "./battle_calculator.ts";
 import { SpritePicker, type SpritePickerOption } from "./SpritePicker.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
+import { armyGround } from "#/ui/army.ts";
 import { Button } from "#/ui/Button.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconClose } from "#/ui/icons.tsx";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
 import type {
   BattleCatalog,
   BattleCalculatorError,
@@ -54,9 +45,8 @@ import type {
   Terrain,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
-
-const PHONE = "@media (max-width: 559px)";
-const SHORT = "@media (max-height: 799px)";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /**
  * The engagement a player is imagining, priced.
@@ -323,51 +313,49 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
 
   return (
     <PanelFrame kit={kit}>
-      <Grid gap={0} xstyle={styles.halves}>
+      <div className={css(styles.halves)}>
         <Half kit={kit} seat={kit.attacker} />
         <Half kit={kit} seat={kit.defender} />
         <button
           aria-label="Swap the two armies"
           onClick={kit.onSwap}
           type="button"
-          {...stylex.props(styles.swap)}
+          className={css(styles.swap)}
         >
           <span aria-hidden="true">⇄</span>
         </button>
-      </Grid>
+      </div>
 
-      <Stack aria-live="polite" xstyle={styles.plate}>
+      <div aria-live="polite" className={css(styles.plate)}>
         {kit.failure ? (
-          <Text color="inherit" role="alert" type="inherit" xstyle={styles.words}>
+          <span role="alert" className={css(styles.words)}>
             {kit.failure}
-          </Text>
+          </span>
         ) : result ? (
           <>
             <VisuallyHidden>
               {engagementLabel(attackerName, targetName, kit.defender.fighter, result)}
             </VisuallyHidden>
-            <span aria-hidden="true" {...stylex.props(styles.figures)}>
-              <b {...stylex.props(styles.deal)}>{span(result.damage)}%</b>
-              <span {...stylex.props(styles.funds)}>
+            <span aria-hidden="true" className={css(styles.figures)}>
+              <b className={css(styles.deal)}>{span(result.damage)}%</b>
+              <span className={css(styles.funds)}>
                 <Coin />
                 {fundsSpan(result.valueDealt)}
               </span>
             </span>
             {result.fate === "survives" ? null : (
-              <b aria-hidden="true" {...stylex.props(styles.words)}>
+              <b aria-hidden="true" className={css(styles.words)}>
                 {result.fate === "falls" ? "Destroyed" : "Might be destroyed"}
               </b>
             )}
             {result.fate === "falls" && !result.reply ? null : (
-              <span aria-hidden="true" {...stylex.props(styles.figures, styles.figuresEnd)}>
-                <span {...stylex.props(styles.takeWord)}>
+              <span aria-hidden="true" className={css(styles.figures, styles.figuresEnd)}>
+                <span className={css(styles.takeWord)}>
                   {result.reply?.first ? "Take first" : "Take"}
                 </span>
-                <b {...stylex.props(styles.take)}>
-                  {result.reply ? span(result.reply.damage) : "0"}
-                </b>
+                <b className={css(styles.take)}>{result.reply ? span(result.reply.damage) : "0"}</b>
                 {result.reply ? (
-                  <span {...stylex.props(styles.funds)}>
+                  <span className={css(styles.funds)}>
                     <Coin />
                     {fundsSpan(result.reply.value)}
                   </span>
@@ -376,22 +364,18 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
             )}
           </>
         ) : missing.length > 0 ? (
-          <Text color="inherit" type="inherit" xstyle={styles.words}>
-            Enter their {missing.join(" and ")}
-          </Text>
+          <span className={css(styles.words)}>Enter their {missing.join(" and ")}</span>
         ) : report?.status === "impossible" ? (
-          <Text color="inherit" type="inherit" xstyle={styles.words}>
-            {impossibleLabel(report.reason)}
-          </Text>
+          <span className={css(styles.words)}>{impossibleLabel(report.reason)}</span>
         ) : null}
-      </Stack>
+      </div>
     </PanelFrame>
   );
 }
 
-/** What a value is in. Raw span: an inline atlas crop, which no Astryx component takes. */
+/** What a value is in. */
 function Coin() {
-  return <span style={COIN ?? undefined} {...stylex.props(styles.coin)} />;
+  return <span style={COIN ?? undefined} className={css(styles.coin)} />;
 }
 
 /** One army: its commander, their power, what they hold, and the unit that fights. */
@@ -404,11 +388,14 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
   const ground = terrainEntry(kit.catalog?.terrains ?? [], fighter.terrain);
 
   return (
-    <VStack
+    <section
       aria-label={role}
-      as="section"
-      gap={0}
-      xstyle={[armyGround.ground(factionCode), styles.half]}
+      className={css(
+        { display: "flex", flexDirection: "column", gap: "0" },
+        armyGround,
+        styles.half,
+      )}
+      data-army={factionCode}
     >
       <SpritePicker
         label={`${role} commander`}
@@ -426,28 +413,29 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           <CoArt coKey={side.commander} facing={isAttacker ? "right" : "left"} x="60%" y={14} />
         }
         triggerLabel={side.commander === undefined ? "No CO" : undefined}
-        triggerXstyle={[styles.stage, styles.stageGround(factionColorVar(factionCode, "soft"))]}
+        triggerCss={css.raw(styles.stage, { backgroundColor: "army.soft" })}
         value={side.commander ?? NO_COMMANDER}
       />
 
-      <Grid gap={2} xstyle={styles.fields}>
+      <div className={css(styles.fields)}>
         {(["cop", "scop"] as const).map((level) => {
           const power = level === "cop" ? abilities?.power : abilities?.superPower;
           return power ? (
             <button
+              data-army={factionCode}
               aria-pressed={side.power === level}
               key={level}
               onClick={() =>
                 onSideChange({ ...side, power: side.power === level ? undefined : level })
               }
               type="button"
-              {...stylex.props(
+              className={css(
                 styles.power,
-                side.power === level &&
-                  styles.powerOn(
-                    factionColorVar(factionCode, "accent"),
-                    factionColorVar(factionCode, "on"),
-                  ),
+                side.power === level && {
+                  borderColor: "army.accent",
+                  backgroundColor: "army.accent",
+                  color: "army.on",
+                },
               )}
             >
               {power.name}
@@ -464,7 +452,7 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           options={seat.units}
           shape="unit"
           triggerArt={<UnitSprite factionCode={factionCode} kind={fighter.unit} />}
-          triggerXstyle={styles.picker}
+          triggerCss={styles.picker}
           value={fighter.unit}
         />
         <SpritePicker
@@ -474,15 +462,14 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           shape="terrain"
           triggerArt={
             ground ? (
-              // Raw span: an inline atlas crop, which no Astryx component takes.
               <span
                 aria-hidden="true"
                 style={terrainTileStyle(ground.spriteIndex, 2)}
-                {...stylex.props(styles.spriteArt)}
+                className={css(styles.spriteArt)}
               />
             ) : null
           }
-          triggerXstyle={styles.picker}
+          triggerCss={styles.picker}
           value={fighter.terrain}
         />
         <Figure
@@ -531,8 +518,8 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           value={side.comTowers}
           word="Towers"
         />
-      </Grid>
-    </VStack>
+      </div>
+    </section>
   );
 }
 
@@ -557,23 +544,23 @@ function Figure({
   word: string;
 }) {
   return (
-    <HStack as="span" xstyle={[styles.count, isWide && styles.wide]}>
-      <Text aria-hidden="true" color="inherit" type="inherit" xstyle={styles.countWord}>
+    <span className={css(styles.count, isWide && styles.wide)}>
+      <span aria-hidden="true" className={css(styles.countWord)}>
         {word}
-      </Text>
+      </span>
       <NumberInput
-        controlXstyle={[styles.figure, value === undefined && styles.figureMissing]}
+        boxCss={css.raw(styles.figure, value === undefined && styles.figureMissing)}
         isLabelHidden
         isRequired={value === undefined}
         label={label}
         max={max}
         min={min}
-        onChange={(next) => onChange(Math.min(Math.max(next ?? min, min), max ?? Infinity))}
+        onChange={onChange}
         placeholder="?"
         step={step}
         value={value}
       />
-    </HStack>
+    </span>
   );
 }
 
@@ -604,11 +591,11 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
       {children}
       <Button
         clickAction={kit.onDismiss}
-        icon={<IconClose height={20} width={20} />}
+        icon={<IconClose />}
         isIconOnly
         label="Close"
         variant="ghost"
-        xstyle={styles.close}
+        css={styles.close}
       />
     </>
   );
@@ -616,36 +603,34 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
   if (kit.isSheet) {
     return (
       <BottomSheet
-        height="auto"
         isOpen={kit.isOpen}
         label="Battle calculator"
         onOpenChange={(next) => {
           if (!next) kit.onDismiss();
         }}
-        padding={0}
-        purpose="form"
-        xstyle={[styles.sheet, overlayMotion.sheet, !kit.isOpen && overlayMotion.sheetLeaving]}
+        css={styles.sheet}
+        isDismissable={false}
       >
         {/* Without a target the focus falls to the first control, ring and all. */}
-        <VStack data-autofocus gap={0} tabIndex={-1} xstyle={styles.sheetBody}>
+        <div data-autofocus tabIndex={-1} className={css(styles.sheetBody)}>
           {panel}
-        </VStack>
+        </div>
       </BottomSheet>
     );
   }
 
   return (
-    <VStack
+    <div
       aria-label="Battle calculator"
       data-autofocus
-      gap={0}
       onKeyDown={(event) => {
-        // An open picker owns Escape: it is in the top layer, and its trigger
-        // says so.
-        if (event.key !== "Escape") return;
+        // An open picker owns Escape.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
         if (
           event.target instanceof Element &&
-          event.target.closest('[popover], [aria-expanded="true"]')
+          event.target.closest(
+            '[data-scope="popover"][data-part="content"], [aria-expanded="true"]',
+          )
         ) {
           return;
         }
@@ -654,10 +639,10 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
       }}
       role="dialog"
       tabIndex={-1}
-      xstyle={styles.boardPanel}
+      className={css(styles.boardPanel)}
     >
       {panel}
-    </VStack>
+    </div>
   );
 }
 
@@ -706,11 +691,10 @@ function terrainOptionsFor(catalog: BattleCatalog | null): SpritePickerOption[] 
     // figure on the cell rather than a suffix on the name.
     detail: `${terrain.stars}★`,
     art: (
-      // Raw span: an inline atlas crop, which no Astryx component takes.
       <span
         aria-hidden="true"
         style={terrainSpriteStyle(terrain.spriteIndex, 2)}
-        {...stylex.props(styles.spriteArt)}
+        className={css(styles.spriteArt)}
       />
     ),
   }));
@@ -760,209 +744,173 @@ function unitName(catalog: BattleCatalog | null, unit: UnitKind): string {
   return unitEntry(catalog?.units ?? [], unit)?.name ?? unit;
 }
 
-const styles = stylex.create({
-  halves: {
+const styles = {
+  halves: css.raw({
+    display: "grid",
+    gap: "0",
     position: "relative",
     flex: "0 0 auto",
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  },
-  half: {
-    minInlineSize: 0,
-  },
+  }),
+  half: css.raw({ minInlineSize: "0" }),
   // The commander is the key that changes them, cropped by it.
-  stage: {
+  stage: css.raw({
     position: "relative",
     display: "flex",
     alignItems: "flex-end",
     justifyContent: "flex-start",
     inlineSize: "100%",
-    blockSize: { default: "168px", [SHORT]: "132px" },
-    padding: spacingVars["--spacing-3"],
+    blockSize: { base: "168px", _shortCalculator: "132px" },
+    padding: "3",
     borderStyle: "none",
     overflow: "hidden",
-    fontSize: "17px",
+    fontSize: "17",
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     textShadow: "0 0 3px rgb(0 0 0 / 0.8), 0 1px 0 rgb(0 0 0 / 0.8)",
-  },
-  stageGround: (color: string) => ({ backgroundColor: color }),
-  fields: {
+  }),
+  fields: css.raw({
+    display: "grid",
+    gap: "2",
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
     alignItems: "stretch",
-    padding: spacingVars["--spacing-3"],
-  },
-  count: {
+    padding: "3",
+  }),
+  count: css.raw({
     display: "flex",
     alignItems: "center",
-    paddingInlineStart: spacingVars["--spacing-2"],
-    backgroundColor: awbrnVars.paperWell,
-  },
-  countWord: {
-    flexShrink: 0,
-    fontSize: "13px",
-    fontWeight: 700,
-  },
-  wide: {
-    gridColumn: "1 / -1",
-  },
-  power: {
-    gridColumn: { default: null, [PHONE]: "1 / -1" },
+    paddingInlineStart: "2",
+    backgroundColor: "paper.well",
+  }),
+  countWord: css.raw({ flexShrink: "0", fontSize: "13", fontWeight: "700" }),
+  wide: css.raw({ gridColumn: "1 / -1" }),
+  power: css.raw({
+    gridColumn: { _narrowCalculator: "1 / -1" },
     minBlockSize: "44px",
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-    borderColor: awbrnVars.ruleStrong,
+    paddingBlock: "1",
+    paddingInline: "2",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "2px",
     backgroundColor: "transparent",
     color: "inherit",
-    fontFamily: "inherit",
-    fontSize: "14px",
-    fontWeight: 800,
-    lineHeight: 1.15,
+    fontSize: "14",
+    fontWeight: "800",
+    lineHeight: "1.15",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "-6px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  powerOn: (ground: string, text: string) => ({
-    borderColor: ground,
-    backgroundColor: ground,
-    color: text,
   }),
-  picker: {
-    gridColumn: { default: null, [PHONE]: "1 / -1" },
+  picker: css.raw({
+    gridColumn: { _narrowCalculator: "1 / -1" },
     inlineSize: "100%",
     blockSize: "48px",
-    paddingInline: spacingVars["--spacing-2"],
+    paddingInline: "2",
     borderStyle: "none",
-    backgroundColor: awbrnVars.paperWell,
-    fontSize: "14px",
-    fontWeight: 750,
-  },
-  figure: {
+    backgroundColor: "paper.well",
+    fontSize: "14",
+    fontWeight: "750",
+  }),
+  figure: css.raw({
     blockSize: "44px",
     borderStyle: "none",
-    backgroundColor: awbrnVars.paperWell,
-    "--text-body-size": "24px",
-    "--text-body-weight": 900,
+    backgroundColor: "paper.well",
+    fontSize: "24",
     fontStretch: "66%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
-  },
-  figureMissing: {
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
-  },
-  swap: {
+    fontWeight: "900",
+  }),
+  figureMissing: css.raw({ boxShadow: "inset 0 0 0 2px {colors.mark}" }),
+  swap: css.raw({
     position: "absolute",
-    zIndex: 1,
-    insetBlockStart: { default: "56px", [SHORT]: "44px" },
+    zIndex: "1",
+    insetBlockStart: { base: "56px", _shortCalculator: "44px" },
     insetInlineStart: "calc(50% - 22px)",
     display: "grid",
     placeItems: "center",
     inlineSize: "44px",
     blockSize: "44px",
-    padding: 0,
+    padding: "0",
     borderStyle: "none",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: "22px",
+    backgroundColor: "ink.900",
+    color: "text",
+    fontSize: "22",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "-5px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  close: {
+  }),
+  close: css.raw({
     position: "absolute",
-    zIndex: 1,
-    insetBlockStart: spacingVars["--spacing-1"],
-    insetInlineEnd: spacingVars["--spacing-1"],
+    zIndex: "1",
+    insetBlockStart: "{spacing.1}",
+    insetInlineEnd: "{spacing.1}",
     inlineSize: "44px",
-    blockSize: "44px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
+    blockSize: { base: "44px", _coarse: "44px" },
+    backgroundColor: { base: "ink.900", _hover: "ink.900", _active: "ink.900" },
+    color: "text",
+  }),
   // The forecast as the board's own plate says it.
-  plate: {
+  plate: css.raw({
     display: "flex",
     flexDirection: "row",
     flex: "0 0 auto",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: spacingVars["--spacing-3"],
+    gap: "3",
     minBlockSize: "84px",
-    paddingBlock: spacingVars["--spacing-3"],
-    paddingInline: awbrnVars.spacing4_5,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  figures: {
+    paddingBlock: "3",
+    paddingInline: "4.5",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  figures: css.raw({
     display: "grid",
-    gap: "5px",
-    lineHeight: 1,
+    gap: "[5px]",
+    lineHeight: "1",
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
-  },
-  figuresEnd: {
-    marginInlineStart: "auto",
-    textAlign: "end",
-  },
-  deal: {
-    fontSize: "44px",
-    fontStretch: "62%",
-    fontWeight: 900,
-    lineHeight: 0.86,
-  },
-  take: {
-    fontSize: "26px",
-    fontStretch: "62%",
-    fontWeight: 900,
-    lineHeight: 0.9,
-  },
-  takeWord: {
-    fontSize: "13px",
-    fontWeight: 700,
-  },
-  coin: {
-    display: "inline-block",
-    marginInlineEnd: "4px",
-    verticalAlign: "-3px",
-  },
-  funds: {
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: "14px",
-    fontWeight: 650,
-  },
-  words: {
-    fontSize: "15px",
-    fontWeight: 750,
-  },
+  }),
+  figuresEnd: css.raw({ marginInlineStart: "auto", textAlign: "end" }),
+  deal: css.raw({ fontSize: "[44px]", fontStretch: "62%", fontWeight: "900", lineHeight: "0.86" }),
+  take: css.raw({ fontSize: "26", fontStretch: "62%", fontWeight: "900", lineHeight: "0.9" }),
+  takeWord: css.raw({ fontSize: "13", fontWeight: "700" }),
+  coin: css.raw({ display: "inline-block", marginInlineEnd: "1", verticalAlign: "-3px" }),
+  funds: css.raw({ color: "text.secondary", fontSize: "14", fontWeight: "650" }),
+  words: css.raw({ fontSize: "15", fontWeight: "750" }),
   // A window on the board, no wider than two armies need, so the map shows.
-  boardPanel: {
+  boardPanel: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
-    insetBlockStart: spacingVars["--spacing-3"],
-    insetInlineEnd: spacingVars["--spacing-3"],
-    inlineSize: `min(600px, calc(100% - 2 * ${spacingVars["--spacing-3"]}))`,
-    maxBlockSize: `calc(100% - 2 * ${spacingVars["--spacing-3"]})`,
+    insetBlockStart: "{spacing.3}",
+    insetInlineEnd: "{spacing.3}",
+    inlineSize: "min(600px, calc(100% - 2 * {spacing.3}))",
+    maxBlockSize: "calc(100% - 2 * {spacing.3})",
     overflowX: "hidden",
     overflowY: "auto",
     outline: "none",
-    boxShadow: shadowVars["--shadow-high"],
-    color: awbrnVars.textOnInkStrong,
-    zIndex: 3,
-  },
-  sheet: {
+    boxShadow: "{shadows.float}",
+    color: "text",
+    zIndex: "3",
+  }),
+  sheet: css.raw({
     // A phone's sheet takes the whole foot; a short desktop's stands on it.
-    maxWidth: { default: "680px", [PHONE]: "100%" },
-  },
-  sheetBody: {
+    maxInlineSize: { base: "680px", _narrowCalculator: "100%" },
+  }),
+  sheetBody: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
-    minBlockSize: 0,
+    minBlockSize: "0",
+    overflowY: "auto",
+    overscrollBehavior: "contain",
     outline: "none",
-  },
-  spriteArt: {
-    display: "block",
-    flex: "0 0 auto",
-  },
-});
+  }),
+  spriteArt: css.raw({ display: "block", flex: "0 0 auto" }),
+};

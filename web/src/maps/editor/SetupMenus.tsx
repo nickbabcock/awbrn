@@ -1,9 +1,5 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { Popover } from "@astryxdesign/core/Popover";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { colorVars, radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { NumberInput } from "#/ui/NumberInput.tsx";
+import { Popover } from "#/ui/Popover.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { terrainTileStyle } from "#/components/game_sprites.ts";
 import {
@@ -16,12 +12,11 @@ import {
 } from "#/maps/map_editor.ts";
 import { MAP_EDITOR_MAX_SIZE, MAP_EDITOR_MIN_SIZE } from "#/maps/schemas.ts";
 import { SymmetryGlyph } from "#/maps/editor/SymmetryGlyph.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronDown, IconMinus, IconPlus, IconWarn } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { Brush, PaletteCell, ResizeAnchor, Symmetry } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 export interface ResizeDraft {
   width: number;
@@ -51,47 +46,39 @@ function MenuKey({
   const handsBack = useRef(false);
   return (
     <Popover
-      alignment="start"
       content={
-        isOpen ? (
-          <div
-            onClickCapture={(event) => {
-              isPointer.current = event.detail > 0;
-            }}
-          >
-            <Stack xstyle={styles.menuHead}>{title}</Stack>
-            {menu(() => {
-              handsBack.current = isPointer.current;
-              setIsOpen(false);
-            })}
-          </div>
-        ) : null
+        <div
+          onClickCapture={(event) => {
+            isPointer.current = event.detail > 0;
+          }}
+        >
+          <div className={css(styles.menuHead)}>{title}</div>
+          {menu(() => {
+            handsBack.current = isPointer.current;
+            setIsOpen(false);
+          })}
+        </div>
       }
       isOpen={isOpen}
       label={title}
       onOpenChange={setIsOpen}
-      padding={0}
-      placement="below"
       width={width}
-      xstyle={styles.menu}
+      css={styles.menu}
     >
-      {(trigger) => (
-        <button
-          {...trigger}
-          aria-label={label}
-          // The closing menu returns focus here; a click's close passes it on.
-          onFocus={() => {
-            if (!handsBack.current) return;
-            handsBack.current = false;
-            onDone();
-          }}
-          type="button"
-          {...stylex.props(styles.key, isOpen && styles.keyOpen)}
-        >
-          {children}
-          <Icon icon={IconChevronDown} size="sm" xstyle={styles.chevron} />
-        </button>
-      )}
+      <button
+        aria-label={label}
+        // The closing menu returns focus here; a click's close passes it on.
+        onFocus={() => {
+          if (!handsBack.current) return;
+          handsBack.current = false;
+          onDone();
+        }}
+        type="button"
+        className={css(styles.key, isOpen && styles.keyOpen)}
+      >
+        {children}
+        <IconChevronDown size={16} className={css(styles.chevron)} />
+      </button>
     </Popover>
   );
 }
@@ -124,7 +111,7 @@ export function SymmetryKey({
           close();
         }}
         type="button"
-        {...stylex.props(styles.row, isChosen && styles.rowChosen, isOut && styles.rowOut)}
+        className={css(styles.row, isChosen && styles.rowChosen, isOut && styles.rowOut)}
       >
         {isChosen ? <Caret /> : <span />}
         <SymmetryGlyph mode={mode} />
@@ -139,18 +126,18 @@ export function SymmetryKey({
       label={`Symmetry: ${SYMMETRY_LABELS[symmetry]}`}
       onDone={onDone}
       menu={(close) => (
-        <VStack gap={0} xstyle={styles.menuBody}>
+        <div className={css(styles.menuBody)}>
           {SYMMETRY_MODES.slice(0, 4).map((mode) => row(mode, close))}
           {isSquare ? (
             square.map((mode) => row(mode, close))
           ) : (
-            <Stack xstyle={styles.squareOnly}>
+            <div className={css(styles.squareOnly)}>
               {square.map((mode) => row(mode, close))}
-              <span {...stylex.props(styles.squareOnlyNote)}>Square only</span>
-            </Stack>
+              <span className={css(styles.squareOnlyNote)}>Square only</span>
+            </div>
           )}
           {row("quad-mirror", close)}
-        </VStack>
+        </div>
       )}
       title="Symmetry"
       width={288}
@@ -158,7 +145,7 @@ export function SymmetryKey({
       <SymmetryGlyph mode={symmetry} size={22} />
       {SYMMETRY_LABELS[symmetry]}
       {unevenGroups > 0 ? (
-        <span title="Uneven" {...stylex.props(figureStyles.figure, styles.badge)}>
+        <span title="Uneven" className={css(styles.badge)}>
           {unevenGroups}
         </span>
       ) : null}
@@ -168,7 +155,7 @@ export function SymmetryKey({
 
 function Caret() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" {...stylex.props(styles.caret)}>
+    <svg aria-hidden="true" viewBox="0 0 16 16" className={css(styles.caret)}>
       <path d="M5 3l6 5-6 5z" fill="currentColor" />
     </svg>
   );
@@ -183,27 +170,27 @@ export function ArmiesStepper({
 }) {
   const size = roster.length;
   return (
-    <HStack as="span" aria-label="Armies" role="group" xstyle={styles.group}>
+    <span aria-label="Armies" role="group" className={css(styles.group)}>
       <Button
-        icon={<Icon icon={IconMinus} />}
+        icon={<IconMinus />}
         isDisabled={size <= MIN_ROSTER}
         isIconOnly
         label="Fewer armies"
         onClick={() => onChange(rosterOfSize(roster, size - 1))}
         variant="ghost"
-        xstyle={styles.groupKey}
+        css={styles.groupKey}
       />
-      <span {...stylex.props(figureStyles.figure, styles.groupFigure)}>{size}P</span>
+      <span className={css(styles.groupFigure)}>{size}P</span>
       <Button
-        icon={<Icon icon={IconPlus} />}
+        icon={<IconPlus />}
         isDisabled={size >= MAX_ROSTER}
         isIconOnly
         label="More armies"
         onClick={() => onChange(rosterOfSize(roster, size + 1))}
         variant="ghost"
-        xstyle={styles.groupKey}
+        css={styles.groupKey}
       />
-    </HStack>
+    </span>
   );
 }
 
@@ -262,7 +249,7 @@ export function SizeKey({
       title="Size and fill"
       width={300}
     >
-      <span {...stylex.props(figureStyles.figure, styles.size)}>
+      <span className={css(styles.size)}>
         {width} × {height}
       </span>
     </MenuKey>
@@ -306,12 +293,12 @@ function SizeMenu({
   const limits = `${MAP_EDITOR_MIN_SIZE}–${MAP_EDITOR_MAX_SIZE}`;
 
   return (
-    <VStack gap={0}>
-      <VStack gap={3} xstyle={styles.menuSection}>
-        <Stack xstyle={styles.dimensions}>
+    <Stack gap="0">
+      <div
+        className={css({ display: "flex", flexDirection: "column", gap: "3" }, styles.menuSection)}
+      >
+        <div className={css(styles.dimensions)}>
           <NumberInput
-            hasNumberSteppers={false}
-            isIntegerOnly
             label="Width"
             max={MAP_EDITOR_MAX_SIZE}
             min={MAP_EDITOR_MIN_SIZE}
@@ -319,12 +306,10 @@ function SizeMenu({
             units={limits}
             value={draft.width}
           />
-          <span aria-hidden="true" {...stylex.props(styles.times)}>
+          <span aria-hidden="true" className={css(styles.times)}>
             ×
           </span>
           <NumberInput
-            hasNumberSteppers={false}
-            isIntegerOnly
             label="Height"
             max={MAP_EDITOR_MAX_SIZE}
             min={MAP_EDITOR_MIN_SIZE}
@@ -332,11 +317,11 @@ function SizeMenu({
             units={limits}
             value={draft.height}
           />
-        </Stack>
+        </div>
         {isChanged ? (
-          <VStack gap={1.5}>
-            <span {...stylex.props(styles.fieldLabel)}>Keep</span>
-            <HStack as="span" role="group" aria-label="Keep" xstyle={styles.anchors}>
+          <Stack gap="1.5">
+            <span className={css(styles.fieldLabel)}>Keep</span>
+            <span role="group" aria-label="Keep" className={css(styles.anchors)}>
               {ANCHORS.map(({ anchor, label, at }) => (
                 <button
                   aria-label={label}
@@ -345,7 +330,7 @@ function SizeMenu({
                   onClick={() => change({ ...draft, anchor })}
                   title={label}
                   type="button"
-                  {...stylex.props(styles.anchor, draft.anchor === anchor && styles.anchorOn)}
+                  className={css(styles.anchor, draft.anchor === anchor && styles.anchorOn)}
                 >
                   <svg aria-hidden="true" height="22" viewBox="0 0 22 22" width="22">
                     <rect
@@ -363,14 +348,14 @@ function SizeMenu({
                   </svg>
                 </button>
               ))}
-            </HStack>
-          </VStack>
+            </span>
+          </Stack>
         ) : null}
         {losesSymmetry ? (
-          <HStack align="center" gap={2} xstyle={styles.note}>
+          <div className={css({ display: "flex", alignItems: "center", gap: "2" }, styles.note)}>
             <SymmetryGlyph mode={symmetry} size={18} />
             {SYMMETRY_LABELS[symmetry]} becomes Free
-          </HStack>
+          </div>
         ) : null}
         <Button
           isDisabled={!isChanged}
@@ -382,8 +367,14 @@ function SizeMenu({
           variant="secondary"
           width="100%"
         />
-      </VStack>
-      <VStack gap={2} xstyle={[styles.menuSection, styles.fillSection]}>
+      </div>
+      <div
+        className={css(
+          { display: "flex", flexDirection: "column", gap: "2" },
+          styles.menuSection,
+          styles.fillSection,
+        )}
+      >
         {fill ? (
           <>
             <Button
@@ -395,23 +386,25 @@ function SizeMenu({
               variant="secondary"
               width="100%"
             >
-              <HStack align="center" as="span" gap={2}>
+              <HStack align="center" gap="2" as="span">
                 Fill board with
                 <TileSwatch cell={fill} size={16} />
                 {fill.name}
               </HStack>
             </Button>
             {units > 0 ? (
-              <HStack align="center" gap={2} xstyle={styles.note}>
-                <Icon icon={IconWarn} size="sm" />
+              <div
+                className={css({ display: "flex", alignItems: "center", gap: "2" }, styles.note)}
+              >
+                <IconWarn size={16} />
                 Clears all units
-              </HStack>
+              </div>
             ) : null}
           </>
         ) : (
           <>
             <Button isDisabled label="Fill board" variant="secondary" width="100%" />
-            <HStack gap={1.5}>
+            <HStack gap="1.5">
               {fillCells.map((cell) => (
                 <button
                   aria-label={`Load ${cell.name}`}
@@ -419,7 +412,7 @@ function SizeMenu({
                   onClick={() => onSelect(cell.brush)}
                   title={cell.name}
                   type="button"
-                  {...stylex.props(styles.fillKey)}
+                  className={css(styles.fillKey)}
                 >
                   <TileSwatch cell={cell} size={24} />
                 </button>
@@ -427,8 +420,8 @@ function SizeMenu({
             </HStack>
           </>
         )}
-      </VStack>
-    </VStack>
+      </div>
+    </Stack>
   );
 }
 
@@ -439,215 +432,171 @@ export function TileSwatch({ cell, size }: { cell: PaletteCell; size: 16 | 24 })
     <span
       aria-hidden="true"
       style={terrainTileStyle(cell.spriteIndex, size / 16)}
-      {...stylex.props(styles.swatch)}
+      className={css(styles.swatch)}
     />
   );
 }
 
-const styles = stylex.create({
-  key: {
+const styles = {
+  key: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    flexShrink: 0,
-    gap: "8px",
+    flexShrink: "0",
+    gap: "2",
     blockSize: "44px",
-    paddingInline: "10px",
-    borderRadius: radiusVars["--radius-element"],
+    paddingInline: "2.5",
     borderStyle: "none",
-    backgroundColor: {
-      default: awbrnVars.ink900,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink850 },
-    },
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: { base: "ink.900", _hover: "ink.850" },
+    boxShadow: "inset 0 0 0 1px {colors.ink.700}",
+    color: "text",
     cursor: "pointer",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text14_5,
-    fontWeight: 650,
+    fontSize: "14.5",
+    fontWeight: "650",
     whiteSpace: "nowrap",
-  },
-  keyOpen: {
-    backgroundColor: awbrnVars.ink800,
-    boxShadow: `inset 0 0 0 1.5px ${awbrnVars.textOnInkSecondary}`,
-  },
-  chevron: {
-    color: awbrnVars.textOnInkSecondary,
-  },
-  size: {
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
-  },
-  badge: {
+  }),
+  keyOpen: css.raw({
+    backgroundColor: { base: "ink.800", _hover: "ink.800" },
+    boxShadow: "inset 0 0 0 1.5px {colors.text.secondary}",
+  }),
+  chevron: css.raw({ color: "text.secondary" }),
+  size: css.raw({ textStyle: "figure", fontSize: "13.5", fontWeight: "600" }),
+  badge: css.raw({
+    textStyle: "figure",
     display: "inline-grid",
     placeItems: "center",
     minInlineSize: "22px",
     blockSize: "20px",
-    paddingInline: "6px",
+    paddingInline: "1.5",
     borderRadius: "999px",
-    backgroundColor: awbrnVars.warn,
-    color: awbrnVars.ink950,
-    fontSize: awbrnVars.text11_5,
-    fontWeight: 600,
-  },
-  group: {
+    backgroundColor: "warn",
+    color: "ink.950",
+    fontSize: "11.5",
+    fontWeight: "600",
+  }),
+  group: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    flexShrink: 0,
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  groupKey: {
+    flexShrink: "0",
+    backgroundColor: "ink.900",
+    boxShadow: "inset 0 0 0 1px {colors.ink.700}",
+  }),
+  groupKey: css.raw({
     inlineSize: "40px",
     minInlineSize: "40px",
-    blockSize: "44px",
-    paddingInline: 0,
-    color: awbrnVars.textOnInkStrong,
-  },
-  groupFigure: {
+    blockSize: { base: "44px", _coarse: "44px" },
+    paddingInline: "0",
+    color: "text",
+  }),
+  groupFigure: css.raw({
+    textStyle: "figure",
     display: "inline-grid",
     placeItems: "center",
     minInlineSize: "46px",
     blockSize: "44px",
-    borderInlineColor: awbrnVars.ink700,
+    borderInlineColor: "{colors.ink.700}",
     borderInlineStyle: "solid",
     borderInlineWidth: "1px",
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text13,
-    fontWeight: 600,
-  },
-  menu: {
-    overflow: "hidden",
-  },
-  menuHead: {
-    paddingBlock: "10px",
-    paddingInline: "14px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
-  },
-  menuBody: {
-    padding: "6px",
-  },
-  row: {
+    color: "text",
+    fontSize: "13",
+    fontWeight: "600",
+  }),
+  menu: css.raw({ overflow: "hidden", padding: "0" }),
+  menuHead: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    paddingBlock: "2.5",
+    paddingInline: "3.5",
+    backgroundColor: "ink.900",
+    color: "text",
+    fontSize: "15",
+    fontWeight: "700",
+  }),
+  menuBody: css.raw({ display: "flex", flexDirection: "column", gap: "0", padding: "1.5" }),
+  row: css.raw({
     display: "grid",
     gridTemplateColumns: "16px 26px minmax(0, 1fr)",
     alignItems: "center",
-    gap: "10px",
+    gap: "2.5",
     blockSize: "44px",
-    paddingInline: "6px 10px",
+    paddingInline: "[6px 10px]",
     borderStyle: "none",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-    },
-    color: colorVars["--color-text-primary"],
+    backgroundColor: { base: "transparent", _hover: "paper.well" },
+    color: "text",
     cursor: "pointer",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text15,
-    fontWeight: 600,
+    fontSize: "15",
+    fontWeight: "600",
     textAlign: "start",
-  },
-  rowChosen: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  rowOut: {
-    color: awbrnVars.textTertiary,
+  }),
+  rowChosen: css.raw({ backgroundColor: { base: "mark.wash", _hover: "mark.wash" } }),
+  rowOut: css.raw({
+    color: "text.tertiary",
     cursor: "not-allowed",
-    backgroundColor: "transparent",
-  },
-  caret: {
-    inlineSize: "14px",
-    blockSize: "14px",
-    color: awbrnVars.mark,
-  },
-  squareOnly: {
-    position: "relative",
-  },
-  squareOnlyNote: {
+    backgroundColor: { base: "transparent", _hover: "transparent" },
+  }),
+  caret: css.raw({ inlineSize: "14px", blockSize: "14px", color: "mark" }),
+  squareOnly: css.raw({ display: "flex", flexDirection: "column", position: "relative" }),
+  squareOnlyNote: css.raw({
     position: "absolute",
     insetInlineEnd: "8px",
     insetBlock: "8px",
     display: "flex",
     alignItems: "center",
-    gap: "8px",
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 650,
+    gap: "2",
+    color: "text.tertiary",
+    fontSize: "12.5",
+    fontWeight: "650",
     pointerEvents: "none",
-    "::before": {
+    _before: {
       content: '""',
       alignSelf: "stretch",
       inlineSize: "7px",
-      borderColor: awbrnVars.ruleStrong,
+      borderColor: "rule.strong",
       borderStyle: "solid",
       borderWidth: "1.5px 1.5px 1.5px 0",
     },
-  },
-  menuSection: {
-    padding: "14px",
-  },
-  fillSection: {
-    borderBlockStartColor: awbrnVars.rule,
+  }),
+  menuSection: css.raw({ padding: "3.5" }),
+  fillSection: css.raw({
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  dimensions: {
+  }),
+  dimensions: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "1fr 14px 1fr",
     alignItems: "end",
-    gap: "6px",
-  },
-  times: {
-    paddingBlockEnd: "12px",
-    color: awbrnVars.textTertiary,
-    textAlign: "center",
-  },
-  fieldLabel: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-  },
-  anchors: {
+    gap: "1.5",
+  }),
+  times: css.raw({ paddingBlockEnd: "3", color: "text.tertiary", textAlign: "center" }),
+  fieldLabel: css.raw({ color: "text.secondary", fontSize: "13", fontWeight: "650" }),
+  anchors: css.raw({
     display: "inline-flex",
     alignSelf: "flex-start",
-    gap: "2px",
-    padding: "3px",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.paperWell,
-  },
-  anchor: {
+    gap: "0.5",
+    padding: "[3px]",
+    backgroundColor: "paper.well",
+  }),
+  anchor: css.raw({
     display: "grid",
     placeItems: "center",
     inlineSize: "44px",
     blockSize: "38px",
     borderStyle: "none",
     backgroundColor: "transparent",
-    color: colorVars["--color-text-secondary"],
+    color: "text.secondary",
     cursor: "pointer",
-  },
-  anchorOn: {
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
-  },
-  note: {
-    color: awbrnVars.warn,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-  },
-  fillKey: {
+  }),
+  anchorOn: css.raw({ backgroundColor: "mark", color: "mark.on" }),
+  note: css.raw({ color: "warn", fontSize: "13.5", fontWeight: "650" }),
+  fillKey: css.raw({
     inlineSize: "24px",
     blockSize: "24px",
-    padding: 0,
+    padding: "0",
     overflow: "hidden",
     borderStyle: "none",
-    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
+    boxShadow: "0 0 0 1px {colors.rule}",
     cursor: "pointer",
-  },
-  swatch: {
-    display: "block",
-    flexShrink: 0,
-  },
-});
+  }),
+  swatch: css.raw({ display: "block", flexShrink: "0" }),
+};

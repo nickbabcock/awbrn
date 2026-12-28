@@ -1,5 +1,5 @@
-import { HStack } from "@astryxdesign/core/Stack";
 import { uiAtlasSpriteStyle } from "#/components/game_sprites.ts";
+import { HStack } from "#styled/jsx";
 
 const STAR = uiAtlasSpriteStyle("TerrainStar.png");
 
@@ -7,7 +7,7 @@ const STAR = uiAtlasSpriteStyle("TerrainStar.png");
 export function DefenseStars({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <HStack as="span" aria-label={`${count} defense`} gap={0.5}>
+    <HStack gap="0.5" as="span" aria-label={`${count} defense`}>
       {Array.from({ length: count }, (_, index) => (
         <span aria-hidden="true" key={index} style={STAR ?? undefined} />
       ))}

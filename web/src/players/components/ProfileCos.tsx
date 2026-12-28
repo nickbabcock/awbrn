@@ -1,13 +1,9 @@
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
 import { getCoById } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { getFactionById } from "#/factions.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { ProfileCo } from "../schemas.ts";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /** `41–22`, with draws only when there are any (`28–19–1`). */
 function formatCoRecord(co: Pick<ProfileCo, "wins" | "losses" | "draws">): string {
@@ -26,21 +22,16 @@ function recordLabel(co: ProfileCo): string {
 /** The COs the player picks most, each on their most used army, with their record. */
 export function ProfileCos({ cos }: { cos: readonly ProfileCo[] }) {
   return (
-    <ul aria-label="Commanders" {...stylex.props(styles.list)}>
+    <ul aria-label="Commanders" className={css(styles.list)}>
       {cos.map((co) => {
         const coKey = getCoById(co.coId)?.key ?? null;
         const factionCode = getFactionById(co.factionId)?.code ?? null;
         return (
-          <li key={co.coId} {...stylex.props(styles.co)}>
-            <CoFace coKey={coKey} factionCode={factionCode} xstyle={styles.face} />
-            <Text
-              aria-hidden="true"
-              color="inherit"
-              type="inherit"
-              xstyle={[figureStyles.figure, styles.record]}
-            >
+          <li key={co.coId} className={css(styles.co)}>
+            <CoFace coKey={coKey} factionCode={factionCode} css={styles.face} />
+            <span aria-hidden="true" className={css(styles.record)}>
               {formatCoRecord(co)}
-            </Text>
+            </span>
             <VisuallyHidden>{recordLabel(co)}</VisuallyHidden>
           </li>
         );
@@ -49,28 +40,19 @@ export function ProfileCos({ cos }: { cos: readonly ProfileCo[] }) {
   );
 }
 
-const styles = stylex.create({
-  list: {
+const styles = {
+  list: css.raw({
     display: "flex",
     flexWrap: "wrap",
-    gap: "8px 18px",
-    maxInlineSize: { default: "none", [pageLayout.phoneMedia]: "200px" },
-    margin: 0,
-    marginBlockStart: "8px",
-    padding: 0,
+    gap: "[8px 18px]",
+    maxInlineSize: { base: "none", _phone: "200px" },
+    margin: "0",
+    marginBlockStart: "2",
+    padding: "0",
     listStyle: "none",
-  },
-  co: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-  },
+  }),
+  co: css.raw({ display: "flex", alignItems: "center", gap: "2" }),
   // Its edge parts a face from a head of the same army.
-  face: {
-    boxShadow: "0 0 0 2px currentColor",
-  },
-  record: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
-  },
-});
+  face: css.raw({ boxShadow: "0 0 0 2px currentColor" }),
+  record: css.raw({ textStyle: "figure", fontSize: "15", fontWeight: "700" }),
+};

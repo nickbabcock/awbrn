@@ -1,7 +1,3 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
-import { shellMarker } from "#/ui/shell.stylex.ts";
-
 /**
  * How the shell frames a screen that is not an ordinary page.
  *
@@ -12,7 +8,5 @@ import { shellMarker } from "#/ui/shell.stylex.ts";
  *   so the screen can dock its task dock.
  */
 export function ShellMode({ mode }: { mode: "pushed" | "task" }) {
-  // A marker is not a style, so it goes on as the class `stylex.props` gives
-  // it rather than through `xstyle`.
-  return <Stack as="span" data-shell-mode={mode} hidden {...stylex.props(shellMarker)} />;
+  return <span data-shell-mode={mode} hidden />;
 }

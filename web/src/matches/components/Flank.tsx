@@ -1,8 +1,3 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
@@ -20,19 +15,16 @@ import {
   type ArmyClock,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { Kbd } from "#/matches/components/MatchKeys.tsx";
 import { TeamTag } from "#/matches/components/Teams.tsx";
 import { teamFromId } from "#/matches/teams.ts";
 import type { ArmedPowerState } from "#/matches/components/useArmedPower.ts";
 import { readPowerMeter } from "#/replay/power_meter.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
 import type { ChargeRange, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /** Which side of the board an army stands on. Its commander faces the board. */
 export type FlankSide = "near" | "far";
@@ -86,25 +78,18 @@ export function ArmyFlank({
   const income = view.isRecordOnly ? undefined : entry.stats.income;
   return (
     <section
+      data-army={code}
       aria-label={army.name}
-      {...stylex.props(
-        styles.flank,
-        styles.ground(factionColorVar(code, "wash"), factionColorVar(code, "text")),
-      )}
+      className={css(styles.flank, { backgroundColor: "army.wash", color: "army.text" })}
     >
-      <VStack
-        gap={0}
-        xstyle={[
-          styles.head,
-          styles.ground(
-            factionColorVar(code, isOn ? "accent" : "soft"),
-            factionColorVar(code, isOn ? "on" : "text"),
-          ),
-        ]}
+      <div
+        data-army={code}
+        className={css(styles.head, {
+          backgroundColor: isOn ? "army.accent" : "army.soft",
+          color: isOn ? "army.on" : "army.text",
+        })}
       >
-        <HStack align="center" as="span" xstyle={styles.bar}>
-          {head}
-        </HStack>
+        <span className={css({ display: "flex", alignItems: "center" }, styles.bar)}>{head}</span>
         {/* The name under it opens the sheet too, for the keyboard and in a
             window with no room for the picture. */}
         <button
@@ -114,15 +99,13 @@ export function ArmyFlank({
           onMouseDown={(event) => event.preventDefault()}
           tabIndex={-1}
           type="button"
-          {...stylex.props(styles.stand, isCrowded && styles.standCrowded)}
+          className={css(styles.stand, isCrowded && styles.standCrowded)}
         >
-          <Stack
-            as="span"
-            xstyle={[
-              styles.steps,
-              side === "far" && styles.stepsFar,
-              styles.fill(factionColorVar(code, isOn ? "dark" : "wash")),
-            ]}
+          <span
+            data-army={code}
+            className={css(styles.steps, side === "far" && styles.stepsFar, {
+              backgroundColor: isOn ? "army.dark" : "army.wash",
+            })}
           />
           <CoArt
             coKey={entry.coKey}
@@ -131,14 +114,9 @@ export function ArmyFlank({
           />
         </button>
         {say ? (
-          <Text
-            aria-hidden="true"
-            color="inherit"
-            type="inherit"
-            xstyle={[styles.say, say.length > 10 && styles.sayLong]}
-          >
+          <span aria-hidden="true" className={css(styles.say, say.length > 10 && styles.sayLong)}>
             {say}
-          </Text>
+          </span>
         ) : null}
         <button
           aria-haspopup="dialog"
@@ -153,52 +131,48 @@ export function ArmyFlank({
             .concat(": open army details")}
           onClick={onOpen}
           type="button"
-          {...stylex.props(styles.who)}
+          className={css(styles.who)}
         >
           <FactionCrest factionCode={code} size={14} />
-          <b {...stylex.props(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
-          <span {...stylex.props(styles.co)}>{entry.coName ?? ""}</span>
+          <b className={css(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
+          <span className={css(styles.co)}>{entry.coName ?? ""}</span>
           {team === null ? null : (
             <TeamTag isMine={team === viewerTeam} onInk size={18} team={team} />
           )}
         </button>
         {entry.eliminated ? (
-          <Text color="inherit" type="inherit" xstyle={styles.out}>
-            {fall?.reason ?? "Out"}
-          </Text>
+          <span className={css(styles.out)}>{fall?.reason ?? "Out"}</span>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
         ) : funds !== null ? (
-          <Text
-            color="inherit"
-            type="inherit"
-            xstyle={[styles.clock, isOn ? styles.clockLong : styles.clockLongOff]}
-          >
+          <span className={css(styles.clock, isOn ? styles.clockLong : styles.clockLongOff)}>
             <VisuallyHidden>Funds: </VisuallyHidden>
             {funds}
-          </Text>
+          </span>
         ) : null}
-      </VStack>
+      </div>
       {funds === null || entry.eliminated ? null : (
-        <HStack as="span" xstyle={styles.money}>
+        <span className={css(styles.money)}>
           {isTimed ? (
-            <b key={funds} {...stylex.props(styles.figure)}>
+            <b key={funds} className={css(styles.figure)}>
               <VisuallyHidden>Funds: </VisuallyHidden>
               {funds}
             </b>
           ) : null}
           {income === undefined ? null : (
-            <span key={`+${income}`} {...stylex.props(styles.figure, styles.income)}>
+            <span key={`+${income}`} className={css(styles.figure, styles.income)}>
               <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
             </span>
           )}
-        </HStack>
+        </span>
       )}
       {view.isRecordOnly || entry.eliminated ? null : (
         <PowerBlock entry={entry} gain={gain} power={power} />
       )}
-      <VStack xstyle={styles.rest}>{children}</VStack>
-      {foot ? <VStack xstyle={styles.foot}>{foot}</VStack> : null}
+      <div className={css(styles.rest)}>{children}</div>
+      {foot ? (
+        <div className={css({ display: "flex", flexDirection: "column" }, styles.foot)}>{foot}</div>
+      ) : null}
     </section>
   );
 }
@@ -217,12 +191,21 @@ export function ArmySide({
 }) {
   if (view === null) {
     return (
-      <VStack xstyle={[styles.flank, styles.ground(awbrnVars.ink850, awbrnVars.textOnInk)]}>
-        <HStack align="center" as="span" xstyle={styles.bar}>
+      <div
+        className={css({ display: "flex", flexDirection: "column" }, styles.flank, {
+          backgroundColor: "sheet",
+          color: "text.body",
+        })}
+      >
+        <span className={css({ display: "flex", alignItems: "center" }, styles.bar)}>
           {flank.head}
-        </HStack>
-        {flank.foot ? <VStack xstyle={styles.foot}>{flank.foot}</VStack> : null}
-      </VStack>
+        </span>
+        {flank.foot ? (
+          <div className={css({ display: "flex", flexDirection: "column" }, styles.foot)}>
+            {flank.foot}
+          </div>
+        ) : null}
+      </div>
     );
   }
   return <ArmyFlank {...flank} onOpen={() => onOpen(view.army.entry.playerId)} view={view} />;
@@ -234,7 +217,7 @@ export function DayHead({ back, day }: { back: ReactNode; day: number | null }) 
     <>
       {back}
       {day === null ? null : (
-        <b key={day} {...stylex.props(styles.day)}>
+        <b key={day} className={css(styles.day)}>
           Day {day}
         </b>
       )}
@@ -246,12 +229,11 @@ export function DayHead({ back, day }: { back: ReactNode; day: number | null }) 
 function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
   const isLong = (clock?.value.length ?? 0) > 5;
   return (
-    // Raw span: Astryx components drop `title`.
     <span
       aria-label={clock?.label}
       role={clock ? "timer" : undefined}
       title={clock?.detail}
-      {...stylex.props(
+      className={css(
         styles.clock,
         !isOn && styles.clockOff,
         isLong && (isOn ? styles.clockLong : styles.clockLongOff),
@@ -259,7 +241,7 @@ function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
     >
       <span
         aria-hidden="true"
-        {...stylex.props(clock?.pressure === "critical" && isOn && styles.critical)}
+        className={css(clock?.pressure === "critical" && isOn && styles.critical)}
       >
         {clock?.value ?? "\u00a0"}
       </span>
@@ -281,16 +263,14 @@ function PowerBlock({
   power?: ArmedPowerState;
 }) {
   if (readPowerMeter(entry) === null) {
-    return <Stack aria-hidden="true" xstyle={styles.powerRoom} />;
+    return <div aria-hidden="true" className={css(styles.powerRoom)} />;
   }
   if (entry.activePower !== undefined) {
     const code = entry.displayFactionCode;
     return (
       <b
-        {...stylex.props(
-          styles.powerOn,
-          styles.ground(factionColorVar(code, "accent"), factionColorVar(code, "on")),
-        )}
+        data-army={code}
+        className={css(styles.powerOn, { backgroundColor: "army.accent", color: "army.on" })}
       >
         {powerName(entry, entry.activePower)}
         <VisuallyHidden> in effect</VisuallyHidden>
@@ -300,22 +280,23 @@ function PowerBlock({
   const ready = power?.ready ?? [];
   const armed = ready.length > 0 ? (power?.armed ?? null) : null;
   return (
-    <VStack
-      gap={0}
-      xstyle={[ready.length > 0 && styles.powerReady, armed !== null && styles.powerArmed]}
+    <div
+      className={css(
+        { display: "flex", flexDirection: "column", gap: "0" },
+        ready.length > 0 && styles.powerReady,
+        armed !== null && styles.powerArmed,
+      )}
     >
       <PowerStars entry={entry} gain={gain} size={26} />
       {power && armed !== null ? (
         <>
-          <b {...stylex.props(styles.powerName)}>{powerName(entry, armed)}</b>
-          <Text color="inherit" type="inherit" xstyle={styles.note}>
-            {coPower(entry, armed)?.effect}
-          </Text>
+          <b className={css(styles.powerName)}>{powerName(entry, armed)}</b>
+          <span className={css(styles.note)}>{coPower(entry, armed)?.effect}</span>
           <Button
             label="Cancel"
             onClick={power.letGo}
             variant="secondary"
-            xstyle={[quietKey.outline, styles.cancel]}
+            css={css.raw(quietKey.outline, styles.cancel)}
           />
         </>
       ) : (
@@ -326,14 +307,14 @@ function PowerBlock({
             key={level}
             onClick={() => power?.arm(level)}
             type="button"
-            {...stylex.props(styles.arm)}
+            className={css(styles.arm)}
           >
-            <span {...stylex.props(styles.armText)}>{powerName(entry, level)}</span>
+            <span className={css(styles.armText)}>{powerName(entry, level)}</span>
             {index === ready.length - 1 ? <Kbd>P</Kbd> : null}
           </button>
         ))
       )}
-    </VStack>
+    </div>
   );
 }
 
@@ -352,7 +333,7 @@ export function OtherArmies({
 }) {
   if (views.length === 0) return null;
   return (
-    <ol aria-label="Next up" {...stylex.props(styles.otherList)}>
+    <ol aria-label="Next up" className={css(styles.otherList)}>
       {views.map((view) => {
         const { army, clock } = view;
         const entry = army.entry;
@@ -360,44 +341,34 @@ export function OtherArmies({
         return (
           <li key={entry.playerId}>
             <button
+              data-army={entry.displayFactionCode}
               aria-haspopup="dialog"
               aria-label={otherLabel(view)}
               onClick={() => onOpen(entry.playerId)}
               type="button"
-              {...stylex.props(
-                styles.other,
-                styles.ground(
-                  factionColorVar(entry.displayFactionCode, "soft"),
-                  factionColorVar(entry.displayFactionCode, "text"),
-                ),
-              )}
+              className={css(styles.other, { backgroundColor: "army.soft", color: "army.text" })}
             >
-              <ArmyFace entry={entry} xstyle={styles.otherFace} />
-              <Stack
-                as="span"
-                xstyle={[
+              <ArmyFace entry={entry} css={styles.otherFace} />
+              <span
+                className={css(
                   styles.otherText,
                   team === null ? styles.otherAlone : styles.otherUnderTag,
-                ]}
+                )}
               >
                 <b
-                  {...stylex.props(
-                    styles.name,
-                    entry.eliminated && styles.struck,
-                    styles.otherName,
-                  )}
+                  className={css(styles.name, entry.eliminated && styles.struck, styles.otherName)}
                 >
                   {army.name}
                 </b>
-                <span {...stylex.props(figureStyles.figure, styles.otherFigure)}>
+                <span className={css(styles.otherFigure)}>
                   {entry.eliminated ? "Out" : (fundsOf(view) ?? entry.coName ?? "")}
                 </span>
-              </Stack>
+              </span>
               {team === null ? null : (
                 <TeamTag isDecorative isMine={team === viewerTeam} onInk size={18} team={team} />
               )}
               {clock && !entry.eliminated ? (
-                <span {...stylex.props(figureStyles.figure, styles.otherClock)}>{clock.value}</span>
+                <span className={css(styles.otherClock)}>{clock.value}</span>
               ) : null}
             </button>
           </li>
@@ -422,474 +393,434 @@ export function otherLabel({ army, clock, fall }: ArmyView): string {
     .join(", ");
 }
 
-/** The side's color taken in steps of a tile, as ground is on the board. */
-const HEAD_STEP =
-  "polygon(0 0, 100% 0, 100% calc(100% - 48px), calc(100% - 48px) calc(100% - 48px), calc(100% - 48px) 100%, 0 100%)";
-const STAND_STEPS =
-  "polygon(0 100%, 0 68%, 22.2% 68%, 22.2% 36%, 44.4% 36%, 44.4% 4%, 66.6% 4%, 66.6% 0, 100% 0, 100% 100%)";
-
-const EDGE = { default: "14px", [flankSize.wide]: "28px", [flankSize.side]: "10px" } as const;
-const BLEED = { default: "-14px", [flankSize.wide]: "-28px", [flankSize.side]: "-10px" } as const;
-
-// A figure that changes lands a little large, over its own column alone.
-const hit = stylex.keyframes({
-  from: { transform: "scale(1.12)" },
-});
-
-const styles = stylex.create({
-  flank: {
+const styles = {
+  flank: css.raw({
     boxSizing: "border-box",
     display: "flex",
     flexDirection: "column",
     gap: {
-      default: "10px",
-      [flankSize.wide]: "13px",
-      [flankSize.short]: "8px",
-      [flankSize.shorter]: "8px",
-      [flankSize.side]: "8px",
+      base: "2.5",
+      _flankWide: "[13px]",
+      _flankShort: "2",
+      _flankShorter: "2",
+      _flankSide: "2",
     },
-    minInlineSize: 0,
+    minInlineSize: "0",
     blockSize: "100%",
-    paddingInline: EDGE,
-    paddingBlockEnd: { default: "14px", [flankSize.wide]: "24px", [flankSize.side]: "10px" },
+    paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
+    paddingBlockEnd: { base: "3.5", _flankWide: "6", _flankSide: "2.5" },
     overflow: "hidden",
-  },
-  ground: (ground: string, text: string) => ({
-    backgroundColor: ground,
-    color: text,
   }),
-  fill: (ground: string) => ({
-    backgroundColor: ground,
-  }),
-  head: {
+  // The side's color is taken in steps of a tile, as ground is on the board.
+  head: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
-    flexShrink: 0,
-    marginInline: BLEED,
-    paddingInline: EDGE,
+    flexShrink: "0",
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
+    paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
     // Beside the clock, tall enough to hold a face to the chin.
-    minBlockSize: { default: null, [flankSize.shorterRoomy]: "176px" },
-    paddingBlockEnd: { default: "12px", [flankSize.wide]: "18px", [flankSize.side]: "10px" },
+    minBlockSize: { _flankShorterRoomy: "176px" },
+    paddingBlockEnd: { base: "3", _flankWide: "4.5", _flankSide: "2.5" },
     // Where the picture stands at the head's end, the step would cut its face.
     clipPath: {
-      default: HEAD_STEP,
-      [flankSize.shorterRoomy]: "none",
-      [flankSize.side]: "none",
+      base: "polygon(0 0, 100% 0, 100% calc(100% - 48px), calc(100% - 48px) calc(100% - 48px), calc(100% - 48px) 100%, 0 100%)",
+      _flankShorterRoomy: "none",
+      _flankSide: "none",
     },
-  },
-  bar: {
-    minBlockSize: { default: "48px", [flankSize.wide]: "56px", [flankSize.side]: "44px" },
-    marginInline: BLEED,
-    paddingInline: { default: "6px", [flankSize.wide]: "14px", [flankSize.side]: "2px" },
-  },
-  day: {
-    paddingInlineStart: "4px",
-    fontSize: { default: "22px", [flankSize.wide]: "28px", [flankSize.side]: "18px" },
+  }),
+  bar: css.raw({
+    minBlockSize: { base: "48px", _flankWide: "56px", _flankSide: "44px" },
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
+    paddingInline: { base: "1.5", _flankWide: "3.5", _flankSide: "0.5" },
+  }),
+  day: css.raw({
+    paddingInlineStart: "1",
+    fontSize: { base: "22", _flankWide: "[28px]", _flankSide: "18" },
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.02em",
-    lineHeight: 1,
+    lineHeight: "1",
     transformOrigin: "0 50%",
-    animationName: { default: hit, [pageLayout.reducedMotionMedia]: "none" },
+    animationName: { base: "hit", _reducedMotion: "none" },
     animationDuration: "280ms",
-    animationTimingFunction: "cubic-bezier(.2, .8, .2, 1)",
-  },
+    animationTimingFunction: "[cubic-bezier(.2, .8, .2, 1)]",
+  }),
   // In a short window with the width for it, at the head's end.
-  stand: {
-    position: { default: "relative", [flankSize.shorterRoomy]: "absolute" },
-    insetBlock: { default: null, [flankSize.shorterRoomy]: "48px 0" },
-    insetInlineEnd: { default: null, [flankSize.shorterRoomy]: 0 },
-    inlineSize: { default: null, [flankSize.shorterRoomy]: "104px" },
-    display: {
-      default: "block",
-      [flankSize.shorterNarrowLow]: "none",
-      [flankSize.side]: "none",
-    },
-    flexShrink: 0,
+  stand: css.raw({
+    position: { base: "relative", _flankShorterRoomy: "absolute" },
+    insetBlock: { _flankShorterRoomy: "48px 0" },
+    insetInlineEnd: { _flankShorterRoomy: "0" },
+    inlineSize: { _flankShorterRoomy: "104px" },
+    display: { base: "block", _flankShorterNarrowLow: "none", _flankSide: "none" },
+    flexShrink: "0",
     blockSize: {
-      default: "206px",
-      [flankSize.wide]: "260px",
-      [flankSize.short]: "132px",
-      [flankSize.shorterNarrow]: "120px",
-      [flankSize.shorterRoomy]: "auto",
+      base: "206px",
+      _flankWide: "260px",
+      _flankShort: "132px",
+      _flankShorterNarrow: "120px",
+      _flankShorterRoomy: "auto",
     },
-    marginInline: {
-      default: BLEED.default,
-      [flankSize.wide]: "-28px",
-      [flankSize.shorterRoomy]: 0,
-    },
-    marginBlockEnd: { default: "12px", [flankSize.shorterRoomy]: 0 },
-    padding: 0,
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankShorterRoomy: "0" },
+    marginBlockEnd: { base: "3", _flankShorterRoomy: "0" },
+    padding: "0",
     overflow: "hidden",
     borderStyle: "none",
     backgroundColor: "transparent",
     cursor: "pointer",
-  },
-  standCrowded: {
+  }),
+  standCrowded: css.raw({
     blockSize: {
-      default: "148px",
-      [flankSize.wide]: "206px",
-      [flankSize.short]: "132px",
-      [flankSize.shorterNarrow]: "120px",
-      [flankSize.shorterRoomy]: "auto",
+      base: "148px",
+      _flankWide: "206px",
+      _flankShort: "132px",
+      _flankShorterNarrow: "120px",
+      _flankShorterRoomy: "auto",
     },
-  },
-  steps: {
+  }),
+  steps: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
-    clipPath: STAND_STEPS,
-  },
-  stepsFar: {
-    transform: "scaleX(-1)",
-    opacity: 0.7,
-  },
-  say: {
-    marginBlockStart: { default: null, [flankSize.shorter]: "8px" },
-    marginBlockEnd: "7px",
-    fontSize: { default: "30px", [flankSize.wide]: "56px", [flankSize.side]: "22px" },
+    inset: "0",
+    clipPath:
+      "polygon(0 100%, 0 68%, 22.2% 68%, 22.2% 36%, 44.4% 36%, 44.4% 4%, 66.6% 4%, 66.6% 0, 100% 0, 100% 100%)",
+  }),
+  stepsFar: css.raw({ transform: "scaleX(-1)", opacity: "0.7" }),
+  say: css.raw({
+    marginBlockStart: { _flankShorter: "2" },
+    marginBlockEnd: "[7px]",
+    fontSize: { base: "[30px]", _flankWide: "[56px]", _flankSide: "22" },
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.025em",
-    lineHeight: 0.95,
+    lineHeight: "0.95",
     whiteSpace: "nowrap",
-  },
-  sayLong: {
-    fontSize: { default: "19px", [flankSize.wide]: "34px", [flankSize.side]: "16px" },
-    lineHeight: 1.1,
+  }),
+  sayLong: css.raw({
+    fontSize: { base: "[19px]", _flankWide: "[34px]", _flankSide: "16" },
+    lineHeight: "1.1",
     whiteSpace: "normal",
-  },
-  who: {
-    position: { default: "relative", [flankSize.side]: "static" },
+  }),
+  who: css.raw({
+    position: { base: "relative", _flankSide: "static" },
     display: "flex",
     alignItems: "center",
-    gap: "7px",
-    minInlineSize: 0,
+    gap: "[7px]",
+    minInlineSize: "0",
     minBlockSize: "24px",
-    padding: 0,
+    padding: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
     color: "inherit",
-    fontFamily: "inherit",
-    fontSize: { default: "15px", [flankSize.wide]: "19px" },
-    fontWeight: 600,
+    fontSize: { base: "15", _flankWide: "[19px]" },
+    fontWeight: "600",
     textAlign: "start",
     cursor: "pointer",
-    outlineColor: { default: null, ":focus-visible": "currentColor" },
+    outlineColor: { _focusVisible: "currentColor" },
     outlineOffset: "2px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
     // A phone held sideways has no picture to press: all of the head under
     // its bar is the key.
-    "::after": {
-      content: { default: null, [flankSize.side]: '""' },
+    _after: {
+      content: { _flankSide: '""' },
       position: "absolute",
       insetBlock: "44px 0",
-      insetInline: 0,
+      insetInline: "0",
     },
-  },
-  name: {
-    flexShrink: 0,
+  }),
+  name: css.raw({
+    flexShrink: "0",
     maxInlineSize: "calc(100% - 21px)",
-    minInlineSize: 0,
+    minInlineSize: "0",
     overflow: "hidden",
-    fontWeight: 850,
+    fontWeight: "850",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
+  }),
   // The picture says who commands; the name stands where there is no picture.
-  co: {
-    display: { default: "none", [flankSize.shorterNarrowLow]: "inline" },
-    minInlineSize: 0,
+  co: css.raw({
+    display: { base: "none", _flankShorterNarrowLow: "inline" },
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  struck: {
-    textDecorationLine: "line-through",
-  },
-  out: {
-    marginBlockStart: "6px",
-    fontSize: "15px",
-    fontWeight: 700,
-  },
+  }),
+  struck: css.raw({ textDecorationLine: "line-through" }),
+  out: css.raw({ marginBlockStart: "1.5", fontSize: "15", fontWeight: "700" }),
   // One height whatever it says, so nothing under it moves as it runs down.
-  clock: {
+  clock: css.raw({
     display: "flex",
     alignItems: "flex-end",
     blockSize: {
-      default: "74px",
-      [flankSize.wide]: "93px",
-      [flankSize.short]: "61px",
-      [flankSize.shorter]: "47px",
-      [flankSize.side]: "47px",
+      base: "74px",
+      _flankWide: "93px",
+      _flankShort: "61px",
+      _flankShorter: "47px",
+      _flankSide: "47px",
     },
-    marginBlockStart: { default: "10px", [flankSize.side]: "6px" },
-    marginInlineStart: "-2px",
+    marginBlockStart: { base: "2.5", _flankSide: "1.5" },
+    marginInlineStart: "[-2px]",
     fontSize: {
-      default: "92px",
-      [flankSize.wide]: "116px",
-      [flankSize.short]: "76px",
-      [flankSize.shorter]: "58px",
-      [flankSize.side]: "58px",
+      base: "[92px]",
+      _flankWide: "[116px]",
+      _flankShort: "[76px]",
+      _flankShorter: "[58px]",
+      _flankSide: "[58px]",
     },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.01em",
-    lineHeight: 0.8,
+    lineHeight: "0.8",
     whiteSpace: "nowrap",
-  },
-  clockOff: {
+  }),
+  clockOff: css.raw({
     blockSize: {
-      default: "48px",
-      [flankSize.wide]: "77px",
-      [flankSize.shorter]: "39px",
-      [flankSize.side]: "29px",
+      base: "48px",
+      _flankWide: "77px",
+      _flankShort: "48px",
+      _flankShorter: "39px",
+      _flankSide: "29px",
     },
     fontSize: {
-      default: "60px",
-      [flankSize.wide]: "96px",
-      [flankSize.shorter]: "48px",
-      [flankSize.side]: "36px",
+      base: "[60px]",
+      _flankWide: "[96px]",
+      _flankShort: "[60px]",
+      _flankShorter: "[48px]",
+      _flankSide: "[36px]",
     },
-  },
-  clockLong: {
+  }),
+  clockLong: css.raw({
     blockSize: {
-      default: "45px",
-      [flankSize.wide]: "74px",
-      [flankSize.shorter]: "39px",
-      [flankSize.side]: "34px",
+      base: "45px",
+      _flankWide: "74px",
+      _flankShort: "45px",
+      _flankShorter: "39px",
+      _flankSide: "34px",
     },
     fontSize: {
-      default: "56px",
-      [flankSize.wide]: "92px",
-      [flankSize.shorter]: "48px",
-      [flankSize.side]: "42px",
+      base: "[56px]",
+      _flankWide: "[92px]",
+      _flankShort: "[56px]",
+      _flankShorter: "[48px]",
+      _flankSide: "[42px]",
     },
-  },
-  clockLongOff: {
+  }),
+  clockLongOff: css.raw({
     blockSize: {
-      default: "37px",
-      [flankSize.wide]: "58px",
-      [flankSize.side]: "26px",
+      base: "37px",
+      _flankWide: "58px",
+      _flankShort: "37px",
+      _flankShorter: "37px",
+      _flankSide: "26px",
     },
-    fontSize: { default: "46px", [flankSize.wide]: "72px", [flankSize.side]: "32px" },
-  },
+    fontSize: {
+      base: "[46px]",
+      _flankWide: "[72px]",
+      _flankShort: "[46px]",
+      _flankShorter: "[46px]",
+      _flankSide: "[32px]",
+    },
+  }),
   // Nearly out of time: the clock turns inside out.
-  critical: {
+  critical: css.raw({
     display: "inline-block",
-    paddingBlock: "0.1em",
-    paddingInline: "0.08em",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
+    paddingBlock: "[0.1em]",
+    paddingInline: "[0.08em]",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
   // The funds and what the next turn adds to them.
-  money: {
+  money: css.raw({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "baseline",
-    gap: "4px 10px",
-    flexShrink: 0,
-  },
-  figure: {
+    gap: "[4px 10px]",
+    flexShrink: "0",
+  }),
+  figure: css.raw({
     fontSize: {
-      default: "36px",
-      [flankSize.wide]: "46px",
-      [flankSize.short]: "30px",
-      [flankSize.shorter]: "30px",
-      [flankSize.side]: "24px",
+      base: "[36px]",
+      _flankWide: "[46px]",
+      _flankShort: "[30px]",
+      _flankShorter: "[30px]",
+      _flankSide: "24",
     },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 900,
-    lineHeight: 0.95,
+    fontWeight: "900",
+    lineHeight: "0.95",
     transformOrigin: "0 100%",
-    animationName: { default: hit, [pageLayout.reducedMotionMedia]: "none" },
+    animationName: { base: "hit", _reducedMotion: "none" },
     animationDuration: "280ms",
-    animationTimingFunction: "cubic-bezier(.2, .8, .2, 1)",
-  },
-  income: {
+    animationTimingFunction: "[cubic-bezier(.2, .8, .2, 1)]",
+  }),
+  income: css.raw({
     fontSize: {
-      default: "24px",
-      [flankSize.wide]: "30px",
-      [flankSize.short]: "20px",
-      [flankSize.shorter]: "20px",
-      [flankSize.side]: "17px",
+      base: "24",
+      _flankWide: "[30px]",
+      _flankShort: "20",
+      _flankShorter: "20",
+      _flankSide: "17",
     },
-    fontWeight: 700,
-  },
+    fontWeight: "700",
+  }),
   // Yours to use: the block turns to ink and stands out from the ground.
   // Held sideways it gives way and scrolls, so the keys under it never leave.
-  powerReady: {
-    flexShrink: { default: 0, [flankSize.side]: 1 },
-    minBlockSize: { default: null, [flankSize.side]: 0 },
-    overflowY: { default: null, [flankSize.side]: "auto" },
-    marginInline: BLEED,
-    paddingBlock: { default: "10px 11px", [flankSize.side]: "7px" },
-    paddingInline: EDGE,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  powerOn: {
-    flexShrink: 0,
-    marginInline: BLEED,
-    paddingBlock: { default: "9px", [flankSize.side]: "5px" },
-    paddingInline: EDGE,
-    fontSize: { default: "18px", [flankSize.wide]: "26px", [flankSize.side]: "15px" },
+  powerReady: css.raw({
+    flexShrink: { base: "0", _flankSide: "1" },
+    minBlockSize: { _flankSide: "0" },
+    overflowY: { _flankSide: "auto" },
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
+    paddingBlock: { base: "[10px 11px]", _flankSide: "[7px]" },
+    paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  powerOn: css.raw({
+    flexShrink: "0",
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
+    paddingBlock: { base: "[9px]", _flankSide: "[5px]" },
+    paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
+    fontSize: { base: "18", _flankWide: "26", _flankSide: "15" },
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.01em",
-    lineHeight: 1.15,
-  },
-  powerArmed: {
-    outlineColor: awbrnVars.textOnInkStrong,
+    lineHeight: "1.15",
+  }),
+  powerArmed: css.raw({
+    outlineColor: "text",
     outlineOffset: "-3px",
     outlineStyle: "solid",
     outlineWidth: "3px",
-  },
-  powerRoom: {
-    flexShrink: 0,
+  }),
+  powerRoom: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexShrink: "0",
     blockSize: "26px",
-  },
-  powerName: {
-    marginBlockStart: "6px",
-    fontSize: { default: "18px", [flankSize.wide]: "26px", [flankSize.side]: "15px" },
+  }),
+  powerName: css.raw({
+    marginBlockStart: "1.5",
+    fontSize: { base: "18", _flankWide: "26", _flankSide: "15" },
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.01em",
-    lineHeight: 1.15,
-  },
-  note: {
-    marginBlockStart: "3px",
-    fontSize: { default: "12.5px", [flankSize.wide]: "15px" },
-    fontWeight: 600,
-    lineHeight: 1.3,
-  },
-  armText: {
-    minInlineSize: 0,
-    lineHeight: 1.1,
-  },
-  arm: {
+    lineHeight: "1.15",
+  }),
+  note: css.raw({
+    marginBlockStart: "[3px]",
+    fontSize: { base: "12.5", _flankWide: "15" },
+    fontWeight: "600",
+    lineHeight: "1.3",
+  }),
+  armText: css.raw({ minInlineSize: "0", lineHeight: "1.1" }),
+  arm: css.raw({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     minBlockSize: "44px",
-    marginBlockStart: "8px",
-    marginInline: "-6px",
-    paddingBlock: "6px",
-    paddingInline: "8px",
-    borderColor: awbrnVars.mark,
+    marginBlockStart: "2",
+    marginInline: "[-6px]",
+    paddingBlock: "1.5",
+    paddingInline: "2",
+    borderColor: "mark",
     borderStyle: "solid",
     borderWidth: "2px",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink800 },
-      ":active": awbrnVars.ink800,
-    },
+    backgroundColor: { base: "transparent", _hover: "ink.800", _active: "ink.800" },
     color: "inherit",
-    fontFamily: "inherit",
-    fontSize: { default: "18px", [flankSize.wide]: "26px", [flankSize.side]: "15px" },
+    fontSize: { base: "18", _flankWide: "26", _flankSide: "15" },
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.01em",
     textAlign: "start",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "2px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  cancel: {
-    marginBlockStart: "10px",
-    inlineSize: "100%",
-  },
+  }),
+  cancel: css.raw({ marginBlockStart: "2.5", inlineSize: "100%" }),
   // The one part that gives way: what stands under the army at its head, and
   // its lists at its foot. It is cut short before it can cover the keys.
-  rest: {
-    flexGrow: 1,
-    flexShrink: 1,
-    gap: "10px",
-    minBlockSize: 0,
+  rest: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
+    flexShrink: "1",
+    gap: "2.5",
+    minBlockSize: "0",
     overflowY: "clip",
-  },
-  foot: {
-    flexShrink: 0,
-    gap: { default: "10px", [flankSize.side]: "6px" },
-  },
-  otherList: {
+  }),
+  foot: css.raw({ flexShrink: "0", gap: { base: "2.5", _flankSide: "1.5" } }),
+  otherList: css.raw({
     display: "grid",
-    flexShrink: 0,
+    flexShrink: "0",
     // On a phone held sideways, two to a row: a face and the funds.
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr)",
-      [flankSize.side]: "repeat(2, minmax(0, 1fr))",
-    },
-    gap: "2px",
-    margin: 0,
-    marginInline: BLEED,
-    padding: 0,
+    gridTemplateColumns: { base: "minmax(0, 1fr)", _flankSide: "repeat(2, minmax(0, 1fr))" },
+    gap: "0.5",
+    margin: "0",
+    marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
+    padding: "0",
     listStyle: "none",
-  },
-  other: {
-    display: { default: "flex", [flankSize.side]: "grid" },
+  }),
+  other: css.raw({
+    display: { base: "flex", _flankSide: "grid" },
     // Held sideways: the face, and beside it the team's letter over the funds.
     gridTemplateColumns: "32px minmax(0, 1fr)",
     alignItems: "center",
-    columnGap: "8px",
+    columnGap: "2",
     inlineSize: "100%",
     blockSize: {
-      default: "40px",
-      [flankSize.short]: "32px",
-      [flankSize.shorter]: "32px",
-      [flankSize.side]: "44px",
-      [pageLayout.coarseMedia]: "44px",
+      base: "40px",
+      _flankShort: "32px",
+      _flankShorter: "32px",
+      _flankSide: "44px",
+      _coarse: "44px",
     },
-    paddingBlock: 0,
-    paddingInlineStart: 0,
-    paddingInlineEnd: "10px",
+    paddingBlock: "0",
+    paddingInlineStart: "0",
+    paddingInlineEnd: "2.5",
     borderStyle: "none",
-    fontFamily: "inherit",
-    fontSize: "13px",
+    fontSize: "13",
     textAlign: "start",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "-2px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  otherFace: {
+  }),
+  otherFace: css.raw({
     alignSelf: "stretch",
     gridRow: "1 / 3",
-    inlineSize: { default: "40px", [flankSize.side]: "32px" },
-  },
-  otherUnderTag: {
-    gridColumn: "2",
-    gridRow: "2",
-  },
-  otherAlone: {
-    gridColumn: "2",
-    gridRow: "1 / 3",
-  },
+    inlineSize: { base: "40px", _flankSide: "32px" },
+  }),
+  otherUnderTag: css.raw({ gridColumn: "2", gridRow: "2" }),
+  otherAlone: css.raw({ gridColumn: "2", gridRow: "1 / 3" }),
   // Too narrow for a name held sideways: the face and the color stand for it.
-  otherName: {
-    display: { default: "inline", [flankSize.side]: "none" },
-  },
-  otherText: {
+  otherName: css.raw({ display: { base: "inline", _flankSide: "none" } }),
+  otherText: css.raw({
     display: "flex",
     flexDirection: "column",
-    flexGrow: 1,
-    minInlineSize: 0,
-    lineHeight: 1.15,
-  },
-  otherFigure: {
-    fontSize: "14px",
+    flexGrow: "1",
+    minInlineSize: "0",
+    lineHeight: "1.15",
+  }),
+  otherFigure: css.raw({
+    textStyle: "figure",
+    fontSize: "14",
     fontStretch: "75%",
-    fontWeight: 800,
-  },
-  otherClock: {
-    display: { default: "inline", [flankSize.side]: "none" },
-    fontSize: "20px",
+    fontWeight: "800",
+  }),
+  otherClock: css.raw({
+    textStyle: "figure",
+    display: { base: "inline", _flankSide: "none" },
+    fontSize: "20",
     fontStretch: "62%",
-    fontWeight: 900,
-  },
-});
+    fontWeight: "900",
+  }),
+};

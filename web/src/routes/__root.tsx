@@ -1,15 +1,7 @@
 /// <reference types="vite/client" />
 import type { QueryClient } from "@tanstack/react-query";
-import {
-  Link,
-  HeadContent,
-  Outlet,
-  Scripts,
-  createRootRouteWithContext,
-} from "@tanstack/react-router";
-import { LinkProvider } from "@astryxdesign/core/Link";
-import { Theme } from "@astryxdesign/core/theme";
-import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { HeadContent, Outlet, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { DefaultCatchBoundary } from "#/components/DefaultCatchBoundary.tsx";
 import { NotFound } from "#/components/NotFound.tsx";
@@ -17,10 +9,8 @@ import { GameRuntimeProvider } from "#/engine/runtime_context.tsx";
 import { Layout } from "#/layouts/Layout.tsx";
 import { SITE_NAME, siteHeadMeta } from "#/site_head.ts";
 import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
-import { DevStyleXInject } from "#/styles/DevStyleXInject.tsx";
 import archivoUrl from "@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2?url";
-import resetCss from "#/styles/reset.css?url";
-import { awbrnTheme } from "#/themes/awbrn.js";
+import styles from "#/styles/index.css?url";
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -37,7 +27,7 @@ export const Route = createRootRouteWithContext<{
       ...siteHeadMeta(),
     ],
     links: [
-      { rel: "stylesheet", href: resetCss },
+      { rel: "stylesheet", href: styles },
       {
         rel: "preload",
         href: archivoUrl,
@@ -70,39 +60,21 @@ export const Route = createRootRouteWithContext<{
 
 function RootComponent() {
   return (
-    <Theme mode="dark" theme={awbrnTheme}>
-      <LinkProvider component={RouterLink}>
-        <GameRuntimeProvider>
-          <Layout>
-            <Outlet />
-          </Layout>
-        </GameRuntimeProvider>
-      </LinkProvider>
-    </Theme>
+    <GameRuntimeProvider>
+      <Layout>
+        <Outlet />
+      </Layout>
+    </GameRuntimeProvider>
   );
 }
-
-type RouterLinkProps = Omit<ComponentPropsWithoutRef<"a">, "href"> & {
-  href?: string;
-};
-
-const RouterLink = forwardRef<HTMLAnchorElement, RouterLinkProps>(function RouterLink(
-  { href = "/", ...props },
-  ref,
-) {
-  return <Link {...props} ref={ref} to={href} />;
-});
 
 function RootDocument({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
         <HeadContent />
-        {import.meta.env.DEV ? <DevStyleXInject /> : null}
       </head>
       <body>
-        {/* AppShell renders the page's one <main>; this is only the mount, an unstyled
-            block outside the component tree, so no layout component fits. */}
         <div id="app-root">{children}</div>
         <Scripts />
       </body>

@@ -1,7 +1,5 @@
 // Every narrowing lives in the address, so a filtered set is a link somebody can send.
 
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
@@ -19,11 +17,12 @@ import {
 import { countMapCatalogFilters } from "#/maps/map_taxonomy.ts";
 import { mapCatalogQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogFilter } from "#/maps/schemas.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { visibility } from "#/ui/visibility.stylex.ts";
+import { Banner } from "#/ui/Banner.tsx";
+import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
+import { css } from "#styled/css";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -77,7 +76,7 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
   return (
     <Page>
       {/* The filters sit under the head at the head's own 16px, not the page's 24px. */}
-      <Stack xstyle={styles.flow}>
+      <div className={css(styles.flow)}>
         <PageHeader
           actions={
             mayDraw || mayImport ? (
@@ -87,7 +86,7 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
                     label="Draw a map"
                     to="/maps/new"
                     variant="secondary"
-                    xstyle={visibility.desktopOnly}
+                    css={{ display: { base: "inline-flex", _phone: "none" } }}
                   />
                 ) : null}
                 {mayImport ? <MapImportKey /> : null}
@@ -104,10 +103,10 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
           search={typed}
           summary={summary}
         />
-      </Stack>
+      </div>
 
       {catalogQuery.isError ? (
-        <ProblemBanner onRetry={() => catalogQuery.refetch()} title="Maps failed to load" />
+        <Banner onRetry={() => catalogQuery.refetch()} title="Maps failed to load" />
       ) : null}
 
       {isEmpty ? (
@@ -129,14 +128,14 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
         <MapCardGrid>
           {catalogQuery.isPending
             ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
-                <MapLoadingPlate index={index} key={index} />
+                <MapLoadingPlate key={index} />
               ))
             : maps.map((map) => <MapLinkPlate key={map.mapId} map={map} />)}
         </MapCardGrid>
       )}
 
       {catalogQuery.hasNextPage ? (
-        <Stack direction="horizontal" xstyle={styles.more}>
+        <div className={css(styles.more)}>
           <Button
             clickAction={async () => {
               await catalogQuery.fetchNextPage();
@@ -145,18 +144,13 @@ export function MapsBoardPage({ search }: { search: MapBoardSearch }) {
             label="More maps"
             variant="secondary"
           />
-        </Stack>
+        </div>
       ) : null}
     </Page>
   );
 }
 
-const styles = stylex.create({
-  flow: {
-    display: "block",
-  },
-  more: {
-    display: "flex",
-    justifyContent: "center",
-  },
-});
+const styles = {
+  flow: css.raw({ display: "block" }),
+  more: css.raw({ display: "flex", justifyContent: "center" }),
+};

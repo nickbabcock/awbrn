@@ -1,16 +1,9 @@
-import { Text } from "@astryxdesign/core/Text";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
-import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
+import { matchLayout } from "#/matches/components/matchLayout.ts";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
-import { useQuietTip } from "#/components/tip_quiet.ts";
+import { useTipQuiet } from "#/components/tip_quiet.ts";
 import { quietKey } from "#/ui/quietKey.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import {
   IconBack,
@@ -24,6 +17,9 @@ import {
 } from "#/ui/icons.tsx";
 import { REPLAY_SPEEDS } from "#/engine/game_runner.ts";
 import type { ReplaySpeed } from "#/wasm/awbrn_wasm.js";
+import { Tooltip } from "#/ui/Tooltip.tsx";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /** An archive playing itself, and how fast. */
 export interface PlaybackModel {
@@ -113,7 +109,7 @@ function SpeedKey({ playback, size }: { playback: PlaybackModel; size: "foot" | 
       tooltip="Speed"
       variant="secondary"
       // As tall as the step keys beside it; on a phone, as a finger needs.
-      xstyle={[styles.speedKey, size === "foot" ? styles.speedFoot : styles.speedPhone]}
+      css={css.raw(styles.speedKey, size === "foot" ? styles.footHeight : styles.keyHeight)}
     />
   );
 }
@@ -162,11 +158,11 @@ function Scrubber({
   };
 
   return (
-    <HStack as="span" align="center" xstyle={[styles.scrub, size === "phone" && styles.scrubPhone]}>
-      <Text color="inherit" type="inherit" aria-hidden="true" xstyle={styles.track}>
-        <i {...stylex.props(styles.played, styles.playedTo(percent))} />
+    <span className={css(styles.scrub, size === "phone" && styles.scrubPhone)}>
+      <span aria-hidden="true" className={css(styles.track)}>
+        <i className={css(styles.played)} style={{ inlineSize: `${percent}%` }} />
         {total === 0 ? null : <DayTicks starts={review.dayStarts} total={total} />}
-      </Text>
+      </span>
       <input
         aria-label="Moment of the match"
         aria-valuetext={
@@ -186,9 +182,9 @@ function Scrubber({
         step={1}
         type="range"
         value={total === 0 ? 1 : shown}
-        {...stylex.props(styles.range)}
+        className={css(styles.range)}
       />
-    </HStack>
+    </span>
   );
 }
 
@@ -201,12 +197,16 @@ const DayTicks = memo(function DayTicks({
   total: number;
 }) {
   return starts.map((start) => (
-    <s key={start} {...stylex.props(styles.tick, styles.tickAt((start / total) * 100))} />
+    <s
+      key={start}
+      className={css(styles.tick)}
+      style={{ insetInlineStart: `${(start / total) * 100}%` }}
+    />
   ));
 });
 
 const StepKey = memo(function StepKey({
-  icon,
+  icon: Icon,
   isDisabled,
   label,
   onPress,
@@ -220,25 +220,23 @@ const StepKey = memo(function StepKey({
   size: "foot" | "dock" | "flank";
   isLit?: boolean;
 }) {
-  const { ref, tip } = useQuietTip(label, label);
   return (
-    <>
+    <Tooltip content={label} isHeldShut={useTipQuiet()}>
       <Button
-        icon={<Icon icon={icon} xstyle={size === "dock" && styles.dockGlyph} />}
+        icon={<Icon className={css(size === "dock" && styles.dockGlyph)} />}
         isDisabled={isDisabled}
         isIconOnly
         label={label}
         onClick={onPress}
-        ref={ref}
         variant="secondary"
-        xstyle={[
-          size === "foot" ? styles.footKey : styles.dockKey,
-          size === "flank" && [quietKey.outline, styles.flankKey],
+        css={css.raw(
+          size === "flank" && quietKey.outline,
+          { paddingInline: "0" },
+          keySizes[size],
           isLit && styles.litKey,
-        ]}
+        )}
       />
-      {tip}
-    </>
+    </Tooltip>
   );
 });
 
@@ -313,40 +311,34 @@ function LiveKey({ exit, isInFlank = false }: { exit: LiveExit; isInFlank?: bool
   const { isYourTurn } = exit;
   // The name, which the words on the key show a shorter form of.
   const name = isYourTurn ? "Your turn: back to live" : "Back to live";
-  const { ref, describedBy, tip } = useQuietTip("Back to live (Esc)", name);
   return (
-    <>
+    <Tooltip content="Back to live (Esc)" isHeldShut={useTipQuiet()}>
       <Button
-        aria-describedby={describedBy}
         aria-keyshortcuts="Escape"
-        icon={<Icon icon={IconLast} />}
+        icon={<IconLast />}
         label={name}
         onClick={exit.onExit}
-        ref={ref}
         variant="secondary"
-        xstyle={[
-          styles.footKey,
-          styles.liveKey,
+        css={css.raw(
           isInFlank && quietKey.outline,
-          isInFlank && styles.liveKeyFlank,
-          // Beside the board it is what says the moment is not the present.
+          styles.liveKey,
+          isInFlank ? styles.liveKeyFlank : styles.liveKeyFoot,
           (isYourTurn || isInFlank) && styles.litKey,
-        ]}
+        )}
       >
         <LiveWords isYourTurn={isYourTurn} live="Live" />
       </Button>
-      {tip}
-    </>
+    </Tooltip>
   );
 }
 
 /** The exit's words: `live`, under "Your turn" when the turn came. */
 function LiveWords({ isYourTurn, live }: { isYourTurn: boolean; live: string }) {
   return isYourTurn ? (
-    <Stack as="span" xstyle={styles.liveWords}>
-      <b {...stylex.props(styles.yourTurn)}>Your turn</b>
+    <span className={css(styles.liveWords)}>
+      <b className={css(styles.yourTurn)}>Your turn</b>
       <span>{live}</span>
-    </Stack>
+    </span>
   ) : (
     <span>{live}</span>
   );
@@ -369,23 +361,22 @@ export function FlankReviewKeys({
       aria-busy={review.isBusy || undefined}
       aria-label="Review"
       {...{ [REVIEW_BAR]: "" }}
-      {...stylex.props(styles.flankReview)}
+      className={css(styles.flankReview)}
     >
       {review.isAtLatest ? null : <Scrubber review={review} scrub={scrub} />}
       {review.canStepBack || !review.isAtLatest ? (
-        <HStack
-          as="span"
+        <span
           aria-label="Step through the match"
           role="group"
-          xstyle={styles.flankKeys}
+          className={css({ display: "flex" }, styles.flankKeys)}
         >
           <TurnAndActionKeys review={review} size="flank" />
-        </HStack>
+        </span>
       ) : null}
-      <HStack as="span" xstyle={styles.flankKeys}>
+      <span className={css({ display: "flex" }, styles.flankKeys)}>
         {review.isAtLatest ? null : <LiveKey exit={review.exit} isInFlank />}
         {children}
-      </HStack>
+      </span>
     </section>
   );
 }
@@ -399,14 +390,12 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
       aria-busy={review.isBusy || undefined}
       aria-label="Review"
       {...{ [REVIEW_BAR]: "" }}
-      {...stylex.props(styles.foot)}
+      className={css(styles.foot)}
     >
-      <HStack
-        as="span"
+      <span
         aria-label="Step through the match"
-        gap={1}
         role="group"
-        xstyle={styles.keys}
+        className={css({ display: "flex", gap: "1" }, styles.keys)}
       >
         <StepKey
           icon={IconFirst}
@@ -427,19 +416,16 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
             size="foot"
           />
         )}
-      </HStack>
+      </span>
       {review.playback ? (
-        <HStack
-          as="span"
-          align="center"
+        <span
           aria-label="Play"
-          gap={1}
           role="group"
-          xstyle={styles.keys}
+          className={css({ display: "flex", alignItems: "center", gap: "1" }, styles.keys)}
         >
           <PlayKey playback={review.playback} size="foot" />
           <SpeedKey playback={review.playback} size="foot" />
-        </HStack>
+        </span>
       ) : null}
       <Scrubber review={review} scrub={scrub} />
     </section>
@@ -449,14 +435,14 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
 function PhoneBar({
   barRef,
   children,
-  keysXstyle,
+  keysCss,
   review,
   top,
 }: {
   /** Given, the bar can take the focus, though none of its keys has it. */
   barRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
-  keysXstyle?: stylex.StyleXStyles;
+  keysCss?: SystemStyleObject;
   review: ReviewModel;
   /** What happened at this moment, when the game can say. */
   top?: ReactNode;
@@ -469,22 +455,20 @@ function PhoneBar({
       {...{ [REVIEW_BAR]: "" }}
       ref={barRef}
       tabIndex={barRef ? -1 : undefined}
-      {...stylex.props(styles.phoneBar)}
+      className={css(styles.phoneBar)}
     >
       {top || review.playback ? (
-        <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
-          <HStack as="span" xstyle={styles.said}>
-            {top}
-          </HStack>
+        <span className={css(styles.phoneTop)}>
+          <span className={css(styles.said)}>{top}</span>
           {review.playback ? <SpeedKey playback={review.playback} size="phone" /> : null}
-        </HStack>
+        </span>
       ) : null}
       <Scrubber review={review} scrub={scrub} size="phone" />
-      <Stack as="span" xstyle={[styles.phoneKeys, keysXstyle]}>
+      <span className={css(styles.phoneKeys, keysCss)}>
         <TurnAndActionKeys review={review} size="dock" />
         {review.playback ? <PlayKey playback={review.playback} size="dock" /> : null}
         {children}
-      </Stack>
+      </span>
     </section>
   );
 }
@@ -500,12 +484,12 @@ export function PhoneReviewBar({ review, said }: { review: LiveReviewModel; said
     if (active === null || active === document.body) barRef.current?.focus(scriptFocusOptions());
   }, []);
   return (
-    <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review} top={said}>
+    <PhoneBar barRef={barRef} keysCss={styles.phoneKeysReview} review={review} top={said}>
       <Button
         label={isYourTurn ? "Your turn: back to live" : "Back to live"}
         onClick={onExit}
         variant="secondary"
-        xstyle={[styles.dockWide, isYourTurn && styles.litKey]}
+        css={css.raw(styles.dockWide, isYourTurn && styles.litKey)}
       >
         <LiveWords isYourTurn={isYourTurn} live="Back to live" />
       </Button>
@@ -530,223 +514,179 @@ export function PhoneReplayBar({
   );
 }
 
-const styles = stylex.create({
-  foot: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: spacingVars["--spacing-3"],
-    minInlineSize: 0,
-    blockSize: "100%",
-    paddingBlock: {
-      default: spacingVars["--spacing-2"],
-      [pageLayout.sidewaysMedia]: 0,
-    },
-    paddingInline: spacingVars["--spacing-4"],
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInk,
+// On a phone held sideways the foot crosses the screen, with room for keys a
+// finger hits.
+const footHeight = css.raw({
+  blockSize: {
+    base: matchLayout.stepKey,
+    _sideways: matchLayout.target,
+    _coarse: { base: matchLayout.stepKey, _sideways: matchLayout.target },
   },
-  keys: {
-    flexShrink: 0,
-  },
-  // On a phone held sideways the foot crosses the screen, with room for keys
-  // a finger hits.
-  footKey: {
-    inlineSize: {
-      default: matchLayout.stepKey,
-      [pageLayout.sidewaysMedia]: matchLayout.target,
-    },
-    minInlineSize: {
-      default: matchLayout.stepKey,
-      [pageLayout.sidewaysMedia]: matchLayout.target,
-    },
-    blockSize: {
-      default: matchLayout.stepKey,
-      [pageLayout.sidewaysMedia]: matchLayout.target,
-    },
-    paddingInline: 0,
-  },
-  dockKey: {
+});
+const keyHeight = css.raw({
+  blockSize: { base: matchLayout.target, _coarse: matchLayout.target },
+});
+
+const keySizes = {
+  foot: css.raw(footHeight, {
+    inlineSize: { base: matchLayout.stepKey, _sideways: matchLayout.target },
+    minInlineSize: { base: matchLayout.stepKey, _sideways: matchLayout.target },
+  }),
+  dock: css.raw({
     inlineSize: "100%",
     // A replay's dock holds seven keys on the narrowest phone.
     minInlineSize: matchLayout.target,
-    blockSize: "52px",
-    paddingInline: 0,
-  },
-  dockGlyph: {
-    width: matchLayout.dockGlyph,
-    height: matchLayout.dockGlyph,
-  },
-  speedKey: {
+    blockSize: { base: "52px", _coarse: "52px" },
+  }),
+  flank: css.raw(keyHeight, { flex: "1 1 0", minInlineSize: "0" }),
+};
+
+const styles = {
+  foot: css.raw({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "3",
+    minInlineSize: "0",
+    blockSize: "100%",
+    paddingBlock: { base: "2", _sideways: "0" },
+    paddingInline: "4",
+    backgroundColor: "ink.900",
+    color: "text.body",
+  }),
+  keys: css.raw({ flexShrink: "0" }),
+  dockGlyph: css.raw({ width: matchLayout.dockGlyph, height: matchLayout.dockGlyph }),
+  speedKey: css.raw({
     minInlineSize: matchLayout.target,
-    paddingInline: spacingVars["--spacing-2"],
+    paddingInline: "2",
     fontVariantNumeric: "tabular-nums",
-  },
-  speedFoot: {
-    blockSize: {
-      default: matchLayout.stepKey,
-      [pageLayout.sidewaysMedia]: matchLayout.target,
-    },
-  },
-  speedPhone: {
-    blockSize: matchLayout.target,
-  },
-  litKey: {
-    backgroundColor: awbrnVars.ink100,
-    color: awbrnVars.ink950,
-  },
-  dockWide: {
-    blockSize: "52px",
-    minInlineSize: 0,
-  },
-  flankReview: {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr)",
-    gap: spacingVars["--spacing-1-5"],
-  },
-  flankKeys: {
-    gap: spacingVars["--spacing-1-5"],
-  },
-  flankKey: {
-    flex: "1 1 0",
-    inlineSize: "auto",
-    minInlineSize: 0,
-    blockSize: "44px",
-  },
-  liveKeyFlank: {
-    flexGrow: 1,
-    flexBasis: 0,
-    minInlineSize: 0,
-    blockSize: "44px",
-  },
+  }),
+  footHeight,
+  keyHeight,
+  litKey: css.raw({
+    backgroundColor: { base: "ink.100", _hover: "ink.100", _active: "ink.100" },
+    color: "ink.950",
+  }),
+  dockWide: css.raw({ blockSize: { base: "52px", _coarse: "52px" }, minInlineSize: "0" }),
+  flankReview: css.raw({ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.5" }),
+  flankKeys: css.raw({ gap: "1.5" }),
+  liveKeyFlank: css.raw(keyHeight, { flexGrow: "1", flexBasis: "0", minInlineSize: "0" }),
+  liveKeyFoot: css.raw(footHeight, { minInlineSize: "96px" }),
   // Room for "Your turn" over "Live", so the scrubber keeps its length.
-  liveKey: {
+  liveKey: css.raw({
     inlineSize: "96px",
-    minInlineSize: "96px",
-    gap: spacingVars["--spacing-1-5"],
-    paddingInline: spacingVars["--spacing-2"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-  },
-  liveWords: {
+    gap: "1.5",
+    paddingInline: "2",
+    fontSize: "13",
+    fontWeight: "650",
+  }),
+  liveWords: css.raw({
+    display: "flex",
+    flexDirection: "column",
     alignItems: "start",
-    lineHeight: 1.1,
-  },
-  yourTurn: {
-    fontSize: awbrnVars.text12,
-    fontWeight: 700,
-  },
-  scrub: {
+    lineHeight: "1.1",
+  }),
+  yourTurn: css.raw({ fontSize: "12", fontWeight: "700" }),
+  scrub: css.raw({
+    display: "flex",
+    alignItems: "center",
     position: "relative",
-    flexGrow: 1,
+    flexGrow: "1",
     minInlineSize: "80px",
     blockSize: "36px",
-  },
-  scrubPhone: {
-    blockSize: "44px",
-  },
-  track: {
+  }),
+  scrubPhone: css.raw({ blockSize: "44px" }),
+  track: css.raw({
     position: "absolute",
-    insetInline: 0,
+    insetInline: "0",
     insetBlockStart: "50%",
     blockSize: "6px",
-    marginBlockStart: `calc(-1 * ${spacingVars["--spacing-1"]})`,
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink800,
-  },
-  played: {
-    position: "absolute",
-    insetBlock: 0,
-    insetInlineStart: 0,
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink300,
-  },
-  playedTo: (percent: number) => ({
-    inlineSize: `${percent}%`,
+    marginBlockStart: "[calc(-1 * {spacing.1})]",
+    backgroundColor: "ink.800",
   }),
-  tick: {
+  played: css.raw({
+    position: "absolute",
+    insetBlock: "0",
+    insetInlineStart: "0",
+    backgroundColor: "ink.300",
+  }),
+
+  tick: css.raw({
     position: "absolute",
     insetBlockStart: "-5px",
     inlineSize: "2px",
     blockSize: "16px",
-    marginInlineStart: "-1px",
-    backgroundColor: awbrnVars.ink600,
-  },
-  tickAt: (percent: number) => ({
-    insetInlineStart: `${percent}%`,
+    marginInlineStart: "[-1px]",
+    backgroundColor: "ink.600",
   }),
-  range: {
+
+  range: css.raw({
     position: "relative",
-    zIndex: 1,
+    zIndex: "1",
     inlineSize: "100%",
     blockSize: "100%",
-    margin: 0,
+    margin: "0",
     appearance: "none",
     backgroundColor: "transparent",
-    cursor: {
-      default: "pointer",
-      ":disabled": "default",
-    },
-    "::-webkit-slider-runnable-track": {
-      blockSize: "18px",
-      backgroundColor: "transparent",
-    },
-    "::-moz-range-track": {
-      backgroundColor: "transparent",
-    },
-    "::-webkit-slider-thumb": {
+    cursor: { base: "pointer", _disabled: "default" },
+    "&::-webkit-slider-runnable-track": { blockSize: "18px", backgroundColor: "transparent" },
+    "&::-moz-range-track": { backgroundColor: "transparent" },
+    "&::-webkit-slider-thumb": {
       appearance: "none",
       inlineSize: "18px",
       blockSize: "18px",
       borderRadius: "50%",
       borderStyle: "none",
-      backgroundColor: awbrnVars.textOnInkStrong,
-      boxShadow: `0 0 0 2px ${awbrnVars.ink950}`,
+      backgroundColor: "text",
+      boxShadow: "0 0 0 2px {colors.ink.950}",
       cursor: "pointer",
     },
-    "::-moz-range-thumb": {
+    "&::-moz-range-thumb": {
       appearance: "none",
       inlineSize: "18px",
       blockSize: "18px",
       borderRadius: "50%",
       borderStyle: "none",
-      backgroundColor: awbrnVars.textOnInkStrong,
-      boxShadow: `0 0 0 2px ${awbrnVars.ink950}`,
+      backgroundColor: "text",
+      boxShadow: "0 0 0 2px {colors.ink.950}",
       cursor: "pointer",
     },
-  },
-  phoneBar: {
+  }),
+  phoneBar: css.raw({
     display: "grid",
-    flexGrow: 1,
-    minInlineSize: 0,
+    flexGrow: "1",
+    minInlineSize: "0",
     gridTemplateColumns: "minmax(0, 1fr)",
-    rowGap: spacingVars["--spacing-1"],
-    paddingBlockStart: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInk,
-  },
-  phoneTop: {
-    minInlineSize: 0,
-    gap: awbrnVars.spacing2_5,
+    rowGap: "1",
+    paddingBlockStart: "2",
+    paddingInline: "3",
+    paddingBlockEnd: "[calc({spacing.3} + env(safe-area-inset-bottom, 0px))]",
+    backgroundColor: "ink.900",
+    color: "text.body",
+  }),
+  phoneTop: css.raw({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minInlineSize: "0",
+    gap: "2.5",
     minBlockSize: "20px",
-  },
-  said: {
-    minInlineSize: 0,
+  }),
+  said: css.raw({
+    display: "flex",
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text13_5,
-  },
-  phoneKeys: {
+    color: "text",
+    fontSize: "13.5",
+  }),
+  phoneKeys: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridAutoColumns: "minmax(0, 1fr)",
     gridAutoFlow: "column",
-    gap: spacingVars["--spacing-2"],
-  },
-  phoneKeysReview: {
-    gridTemplateColumns: "repeat(4, 52px) minmax(0, 1fr)",
-  },
-});
+    gap: "2",
+  }),
+  phoneKeysReview: css.raw({ gridTemplateColumns: "repeat(4, 52px) minmax(0, 1fr)" }),
+};

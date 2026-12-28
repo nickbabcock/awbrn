@@ -4,14 +4,7 @@
  * whom, until the match starts.
  */
 
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
@@ -54,20 +47,19 @@ import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { clockTerms } from "#/play/terms.ts";
 import { TierPicker } from "#/play/TierPicker.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
 import { CoFace } from "#/components/CoFace.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { IconCheck, IconLink } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { Terms } from "#/ui/Terms.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
+import { css } from "#styled/css";
+import { HStack, Stack, VisuallyHidden } from "#styled/jsx";
 
 export function MatchLobbyPage({
   matchId,
@@ -95,8 +87,8 @@ export function MatchLobbyPage({
 function ClosedLobby({ name }: { name: string }) {
   return (
     <Page>
-      <Heading level={1}>{name}</Heading>
-      <ProblemBanner
+      <h1>{name}</h1>
+      <Banner
         action={<RouterButton label="Play" size="sm" to="/matches" />}
         status="warning"
         title="This lobby was closed"
@@ -414,10 +406,10 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         label={seat.ready ? "Unready" : "Ready"}
         size="lg"
         variant={seat.ready || shownCoId === null ? "secondary" : "primary"}
-        xstyle={[
+        css={css.raw(
           isDock && [setupStyles.dockKey, setupStyles.dockKeyMain],
           shownCoId === null && !seat.ready && setupStyles.waitingKey,
-        ]}
+        )}
       />
     ) : null;
   // A host alone in the lobby has Close lobby, which is what leaving would do.
@@ -429,7 +421,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         onClick={() => setLeavingSlot(seat.slotIndex)}
         size="lg"
         variant="destructive"
-        xstyle={isDock ? setupStyles.dockKey : undefined}
+        css={css.raw(isDock ? setupStyles.dockKey : undefined)}
       />
     ) : null;
   const firstOpen = openSlots[0];
@@ -443,7 +435,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         size="lg"
         to="/auth"
         variant="primary"
-        xstyle={isDock ? setupStyles.dockKey : undefined}
+        css={css.raw(isDock ? setupStyles.dockKey : undefined)}
       />
     ) : canClaim && firstOpen !== undefined ? (
       <Button
@@ -452,7 +444,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         onClick={() => claim(firstOpen)}
         size="lg"
         variant="primary"
-        xstyle={isDock ? setupStyles.dockKey : undefined}
+        css={css.raw(isDock ? setupStyles.dockKey : undefined)}
       />
     ) : null;
 
@@ -475,7 +467,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         setBanEdit({ opened, draft: opened });
       }}
       size="sm"
-      xstyle={styles.bansEdit}
+      css={styles.bansEdit}
     />
   );
   const unitEditKey = (
@@ -486,7 +478,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
       label="Edit"
       onClick={() => setUnitEdit({ opened: units, draft: units })}
       size="sm"
-      xstyle={styles.bansEdit}
+      css={styles.bansEdit}
     />
   );
   const seatNames = slots.map((slotIndex) => participantsBySlot.get(slotIndex)?.userName ?? null);
@@ -522,7 +514,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   );
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       <SetupStage
         back={
           <>
@@ -580,7 +572,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             {mapName !== match.name ? <span>{mapName}</span> : null}
             {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
             {nearPlayer ? (
-              <HStack align="center" as="span" gap={1.5}>
+              <HStack align="center" gap="1.5" as="span">
                 <FactionLogo factionCode={factionCodeFor(nearSlot)} isLabelHidden size={14} />
                 {nearPlayer.userId ? (
                   <PlayerLink userId={nearPlayer.userId}>{nearPlayer.userName}</PlayerLink>
@@ -591,13 +583,13 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             ) : null}
             {seat ? <span>You move {ordinal(seat.slotIndex + 1)}</span> : null}
             {seat && faction && !isSeatList ? (
-              <HStack as="span" xstyle={styles.armyKey}>
+              <span className={css(styles.armyKey)}>
                 <FactionCrest
                   factionCode={faction.code}
                   onChange={pickFaction(seat.slotIndex)}
                   size={14}
                 />
-              </HStack>
+              </span>
             ) : null}
             {terms}
             {match.settings.hotseatEnabled ? <span>Hotseat</span> : null}
@@ -609,12 +601,12 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
       />
       <Page>
         {/* A failed action is urgent, so it is an alert, spoken once. */}
-        {actionError ? <ProblemBanner title={actionError} /> : null}
+        {actionError ? <Banner title={actionError} /> : null}
         {/* These arrive without the viewer acting, now that the record is
           polled, so they are announced rather than only drawn. */}
-        <output {...stylex.props(styles.output)}>
+        <output className={css(styles.output)}>
           {seatError ? (
-            <ProblemBanner
+            <Banner
               action={
                 <Button
                   isDisabled={seatChanges.isSaving || !isLobby}
@@ -627,10 +619,10 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             />
           ) : null}
           {match.phase === "starting" ? (
-            <ProblemBanner status="info" title="Everyone is ready. The match is starting" />
+            <Banner status="info" title="Everyone is ready. The match is starting" />
           ) : null}
           {match.phase === "active" ? (
-            <ProblemBanner
+            <Banner
               action={
                 <RouterButton
                   label="Open"
@@ -646,7 +638,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           ) : null}
         </output>
         {mapQuery.isError || mapEntryQuery.isError ? (
-          <ProblemBanner
+          <Banner
             action={
               <Button
                 clickAction={() => {
@@ -663,28 +655,22 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           />
         ) : null}
 
-        <VStack xstyle={setupStyles.grid}>
-          <VStack xstyle={setupStyles.side}>
+        <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.grid)}>
+          <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.side)}>
             {/* On a phone the seats come before the pick: who is here, the link
               that brings a friend, and the bans and sides a pick answers to. */}
-            <VStack xstyle={styles.seats}>
+            <div className={css(styles.seats)}>
               <Sheet aria-label="Seats">
                 {isSeatList ? (
                   <>
                     <SheetHead>
-                      <HStack xstyle={styles.seatsTitle}>
-                        <Heading accessibilityLevel={2} level={3}>
-                          Seats
-                        </Heading>
-                        {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
-                      </HStack>
-                      <Text
-                        color="inherit"
-                        type="inherit"
-                        xstyle={[figureStyles.figure, styles.seatCount]}
-                      >
+                      <div className={css(styles.seatsTitle)}>
+                        <h2 className={css({ textStyle: "h3" })}>Seats</h2>
+                        {isTeamMatch ? <TeamShape teams={teams} css={styles.shape} /> : null}
+                      </div>
+                      <span className={css(styles.seatCount)}>
                         {match.participants.length} / {match.maxPlayers}
-                      </Text>
+                      </span>
                     </SheetHead>
                     <SheetRows>
                       {slots.map((slotIndex) => {
@@ -739,7 +725,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                     </SheetRows>
                   </>
                 ) : null}
-                <VStack xstyle={styles.bans}>
+                <div className={css(styles.bans)}>
                   <Restrictions
                     commanderKey={canEditBans ? banEditKey : null}
                     factionCodes={slots.map(factionCodeFor)}
@@ -752,30 +738,28 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                     viewerSlots={ownedSlots}
                     viewerTeam={viewerTeam}
                   />
-                </VStack>
+                </div>
                 {shareUrl ? (
                   <SheetFoot>
-                    <HStack as="span" xstyle={styles.share}>
-                      <Icon icon={IconLink} size="sm" xstyle={styles.shareIcon} />
-                      <Text
-                        color="inherit"
-                        type="inherit"
-                        xstyle={[figureStyles.figure, styles.shareUrl]}
-                      >
-                        {shareUrl}
-                      </Text>
-                    </HStack>
+                    <span className={css(styles.share)}>
+                      <IconLink size={16} className={css(styles.shareIcon)} />
+                      <span className={css(styles.shareUrl)}>{shareUrl}</span>
+                    </span>
                     <CopyLinkKey url={shareUrl} />
                   </SheetFoot>
                 ) : null}
               </Sheet>
-            </VStack>
+            </div>
 
-            {seat ? <VStack xstyle={setupStyles.after}>{battlefield}</VStack> : null}
-          </VStack>
+            {seat ? (
+              <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.after)}>
+                {battlefield}
+              </div>
+            ) : null}
+          </div>
 
           {seat ? (
-            <VStack xstyle={setupStyles.picker}>
+            <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.picker)}>
               <Sheet aria-label="Commander">
                 <TierPicker
                   bannedCoIds={bannedCoIds}
@@ -792,11 +776,13 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                   tierList={tierList}
                 />
               </Sheet>
-            </VStack>
+            </div>
           ) : (
-            <VStack xstyle={setupStyles.after}>{battlefield}</VStack>
+            <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.after)}>
+              {battlefield}
+            </div>
           )}
-        </VStack>
+        </div>
 
         {seat && isLobby ? (
           <TaskDock
@@ -876,7 +862,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                     void submitAction({ action: "leave", slotIndex, joinSlug }, "leave");
                 }}
                 variant="destructive"
-                xstyle={styles.armed}
+                css={styles.armed}
               />
             </>
           }
@@ -887,9 +873,9 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           purpose="form"
           title={isLastSeat ? "Leave and close the lobby?" : "Leave this seat?"}
         >
-          <Text as="p" color="secondary" xstyle={styles.modalBody}>
+          <p className={css({ textStyle: "body", color: "text.secondary" }, styles.modalBody)}>
             {isLastSeat ? "No other player is seated here." : "Someone else may take it."}
-          </Text>
+          </p>
         </ModalSheet>
 
         <ModalSheet
@@ -903,7 +889,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
                   void submitAction({ action: "close" }, "close");
                 }}
                 variant="destructive"
-                xstyle={styles.armed}
+                css={styles.armed}
               />
             </>
           }
@@ -912,12 +898,12 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           purpose="form"
           title="Close this lobby?"
         >
-          <Text as="p" color="secondary" xstyle={styles.modalBody}>
+          <p className={css({ textStyle: "body", color: "text.secondary" }, styles.modalBody)}>
             Nobody can join or start it after that.
-          </Text>
+          </p>
         </ModalSheet>
       </Page>
-    </VStack>
+    </Stack>
   );
 }
 
@@ -948,55 +934,51 @@ function SeatLine({
   team: ReactNode;
 }) {
   const who = participant ? (
-    <HStack as="span" xstyle={styles.who}>
+    <span className={css({ display: "flex" }, styles.who)}>
       {participant.isCoSealed || participant.coId !== null || participant.userId !== null ? (
         <SeatFace coId={participant.coId} factionCode={factionCode} />
       ) : null}
       {participant.userId !== null ? (
         <PlayerLink userId={participant.userId}>
-          <b {...stylex.props(styles.name)}>{participant.userName}</b>
+          <b className={css(styles.name)}>{participant.userName}</b>
         </PlayerLink>
       ) : (
-        <b {...stylex.props(styles.name)}>{participant.userName}</b>
+        <b className={css(styles.name)}>{participant.userName}</b>
       )}
       {isMine ? <YouChip /> : null}
-    </HStack>
+    </span>
   ) : (
-    <HStack as="span" xstyle={styles.who}>
+    <span className={css({ display: "flex" }, styles.who)}>
       <CoFace factionCode={factionCode} isOpenSeat />
-      <Text color="inherit" type="inherit" xstyle={styles.open}>
-        Open
-      </Text>
-    </HStack>
+      <span className={css(styles.open)}>Open</span>
+    </span>
   );
 
   return (
-    <VStack
-      xstyle={[styles.seat, team !== null && styles.seatTeams, isActive && styles.seatActive]}
+    <div
+      className={css(styles.seat, team !== null && styles.seatTeams, isActive && styles.seatActive)}
     >
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.number]}>
-        {slotIndex + 1}
-      </Text>
-      <HStack as="span" xstyle={styles.crest}>
+      <span className={css(styles.number)}>{slotIndex + 1}</span>
+      <span className={css(styles.crest)}>
         {onFactionChange ? (
           <FactionCrest factionCode={factionCode} onChange={onFactionChange} size={14} />
         ) : (
           <FactionLogo factionCode={factionCode} size={14} />
         )}
-      </HStack>
+      </span>
       {onChoose ? (
         <button
           aria-pressed={isActive}
           onClick={onChoose}
           type="button"
-          {...stylex.props(styles.choose)}
+          className={css(styles.choose)}
         >
           {who}
         </button>
       ) : (
         who
       )}
-      <HStack as="span" xstyle={styles.state}>
+      <span className={css(styles.state)}>
         {participant === null ? (
           canClaim ? (
             <Button label={`Claim seat ${slotIndex + 1}`} onClick={onClaim} size="sm">
@@ -1005,19 +987,18 @@ function SeatLine({
           ) : null
         ) : participant.ready ? (
           // Beside a team key the check alone says it; its name stays Ready.
-          <HStack
+          <span
             aria-label={team !== null ? "Ready" : undefined}
-            as="span"
             role={team !== null ? "img" : undefined}
-            xstyle={styles.ready}
+            className={css(styles.ready)}
           >
-            <Icon icon={IconCheck} size="sm" />
+            <IconCheck size={16} />
             {team !== null ? null : "Ready"}
-          </HStack>
+          </span>
         ) : null}
-      </HStack>
+      </span>
       {team}
-    </VStack>
+    </div>
   );
 }
 
@@ -1040,150 +1021,103 @@ function CopyLinkKey({ url }: { url: string }) {
   );
 }
 
-const styles = stylex.create({
-  // With no seats beside it, the map has the whole row.
+const styles = {
   // One column for every seat: a plain crest sits where a crest key draws its
   // own, inside the key's border and padding.
-  crest: {
-    paddingInlineStart: {
-      default: "7px",
-      ":has(button)": 0,
-    },
-  },
-  output: {
+  crest: css.raw({
+    display: "flex",
+    paddingInlineStart: "[7px]",
+    "&:has(button)": { paddingInlineStart: "0" },
+  }),
+  output: css.raw({
     display: "grid",
-    gap: "12px",
+    gap: "3",
     // Empty, it must stay to be announced, but not hold a gap of the page's.
-    marginBlockStart: { default: null, ":empty": "-24px" },
-  },
-  seatCount: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: textSizeVars["--font-size-sm"],
-    fontWeight: 600,
-  },
-  seat: {
+    marginBlockStart: { _empty: "[-24px]" },
+  }),
+  seatCount: css.raw({
+    textStyle: "figure",
+    color: "text.secondary",
+    fontSize: "13",
+    fontWeight: "600",
+  }),
+  seat: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "16px 44px minmax(0, 1fr) auto",
     alignItems: "center",
-    gap: "12px",
+    gap: "3",
     minBlockSize: "56px",
-    paddingBlock: "8px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-  },
-  seatTeams: {
-    gridTemplateColumns: "16px 44px minmax(0, 1fr) auto auto",
-  },
-  seats: {
-    order: {
-      default: null,
-      [pageLayout.phoneMedia]: 1,
-    },
-  },
-  seatsTitle: {
-    alignItems: "baseline",
-    gap: "10px",
-  },
-  shape: {
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text14,
-    fontWeight: 700,
-  },
-  bans: {
+    paddingBlock: "2",
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  seatTeams: css.raw({ gridTemplateColumns: "16px 44px minmax(0, 1fr) auto auto" }),
+  seats: css.raw({ display: "flex", flexDirection: "column", order: { _phone: "1" } }),
+  seatsTitle: css.raw({ display: "flex", alignItems: "baseline", gap: "2.5" }),
+  shape: css.raw({ color: "text", fontSize: "14", fontWeight: "700" }),
+  bans: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: "10px",
-    paddingBlock: "14px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    borderBlockStartColor: awbrnVars.rule,
+    gap: "2.5",
+    paddingBlock: "3.5",
+    paddingInline: { base: "5", _phone: "4" },
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  bansEdit: {
-    minBlockSize: {
-      default: null,
-      [pageLayout.phoneMedia]: "44px",
-    },
-  },
-  seatActive: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  number: {
-    color: awbrnVars.textTertiary,
-    fontSize: textSizeVars["--font-size-sm"],
-  },
-  who: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "8px",
-    minInlineSize: 0,
-  },
-  choose: {
+  }),
+  bansEdit: css.raw({ minBlockSize: { _phone: "44px" } }),
+  seatActive: css.raw({ backgroundColor: "mark.wash" }),
+  number: css.raw({ textStyle: "figure", color: "text.tertiary", fontSize: "13" }),
+  who: css.raw({ display: "inline-flex", alignItems: "center", gap: "2", minInlineSize: "0" }),
+  choose: css.raw({
     display: "flex",
-    minInlineSize: 0,
+    minInlineSize: "0",
     minBlockSize: "44px",
-    padding: 0,
+    padding: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
     color: "inherit",
     font: "inherit",
     textAlign: "start",
     cursor: "pointer",
-  },
-  name: {
+  }),
+  name: css.raw({
     display: "block",
-    minInlineSize: 0,
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  open: {
-    color: colorVars["--color-text-secondary"],
-  },
-  state: {
-    display: "inline-flex",
-    justifyContent: "flex-end",
-  },
-  ready: {
+  }),
+  open: css.raw({ color: "text.secondary" }),
+  state: css.raw({ display: "inline-flex", justifyContent: "flex-end" }),
+  ready: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "4px",
-    color: awbrnVars.ok,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-  },
-  share: {
+    gap: "1",
+    color: "ok",
+    fontSize: "13.5",
+    fontWeight: "650",
+  }),
+  share: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "8px",
-    flexGrow: 1,
-    flexBasis: 0,
-    minInlineSize: 0,
-  },
-  shareIcon: {
-    flexShrink: 0,
-    color: colorVars["--color-text-secondary"],
-  },
-  shareUrl: {
+    gap: "2",
+    flexGrow: "1",
+    flexBasis: "0",
+    minInlineSize: "0",
+  }),
+  shareIcon: css.raw({ flexShrink: "0", color: "text.secondary" }),
+  shareUrl: css.raw({
+    textStyle: "figure",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    color: colorVars["--color-text-secondary"],
-  },
-  armyKey: {
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  modalBody: {
-    paddingBlock: "16px",
-    paddingInline: "22px",
-  },
-  armed: {
-    backgroundColor: "var(--color-danger)",
-    borderColor: "var(--color-danger)",
-    color: colorVars["--color-on-error"],
-  },
-});
+    color: "text.secondary",
+  }),
+  armyKey: css.raw({ display: "flex", backgroundColor: "ink.900", color: "text" }),
+  modalBody: css.raw({ paddingBlock: "4", paddingInline: "[22px]" }),
+  armed: css.raw({
+    backgroundColor: { base: "danger", _hover: "danger", _active: "danger" },
+    borderColor: "danger",
+    color: "mark.on",
+  }),
+};

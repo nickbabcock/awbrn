@@ -1,5 +1,5 @@
-import * as stylex from "@stylexjs/stylex";
 import type { Symmetry } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
 
 type Region =
   | { shape: "rect"; x: number; y: number; width: number; height: number }
@@ -43,7 +43,7 @@ export function SymmetryGlyph({ mode, size = 24 }: { mode: Symmetry; size?: numb
       height={size}
       viewBox="0 0 24 24"
       width={size}
-      {...stylex.props(styles.glyph)}
+      className={css(styles.glyph)}
     >
       {region?.shape === "rect" ? (
         <rect
@@ -83,10 +83,10 @@ export function SymmetryGlyph({ mode, size = 24 }: { mode: Symmetry; size?: numb
   );
 }
 
-const styles = stylex.create({
-  glyph: {
+const styles = {
+  glyph: css.raw({
     display: "block",
     // A text baseline would push the whole-pixel art half a pixel down.
     verticalAlign: "top",
-  },
-});
+  }),
+};

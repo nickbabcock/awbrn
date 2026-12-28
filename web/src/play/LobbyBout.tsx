@@ -1,6 +1,4 @@
-import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { useQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { CoFace } from "#/components/CoFace.tsx";
 import { getFactionById } from "#/factions.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
@@ -12,9 +10,11 @@ import { SeatFace } from "#/play/Opponents.tsx";
 import { isSeatedIn } from "#/play/prefetch_rows.ts";
 import { clockTerms } from "#/play/terms.ts";
 import { seatArmy } from "#/play/useTable.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { Terms } from "#/ui/Terms.tsx";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 /** An open lobby as a tile. */
 export function LobbyBout({
@@ -53,20 +53,20 @@ export function LobbyBout({
           params={{ matchId: lobby.matchId }}
           to="/matches/$matchId"
           variant="secondary"
-          xstyle={quietKey.outline}
+          css={quietKey.outline}
         />
       }
       // Nobody else's commander is known yet, so the map has the tile.
       army={own && ownCoId !== null ? seatArmy({ coId: ownCoId, factionId: own.factionId }) : null}
       clock={
-        <VStack as="span" gap={2}>
+        <Stack gap="2" as="span">
           <LobbySeats coIdOf={coIdOf} lobby={lobby} />
           <Terms
             clock={clockTerms(lobby.settings.clock)}
             funds={lobby.settings.startingFunds}
             hasFog={lobby.settings.fogEnabled}
           />
-        </VStack>
+        </Stack>
       }
       isAboveFold={isAboveFold}
       isArmyNamed={false}
@@ -92,16 +92,16 @@ function LobbySeats({
   const names = lobby.seats.map((seat) => seat.userName).join(", ");
   return (
     <HStack
-      as="span"
       align="center"
-      aria-label={`${lobby.participantCount} of ${lobby.maxPlayers} seats taken: ${names}`}
-      gap={1}
-      role="img"
+      gap="1"
       wrap="wrap"
+      as="span"
+      aria-label={`${lobby.participantCount} of ${lobby.maxPlayers} seats taken: ${names}`}
+      role="img"
     >
       {sides.map((slots, index) => (
-        <HStack align="center" as="span" gap={1} key={slots[0] ?? index}>
-          {index > 0 ? <b {...stylex.props(styles.versus)}>v</b> : null}
+        <HStack align="center" gap="1" as="span" key={slots[0] ?? index}>
+          {index > 0 ? <b className={css(styles.versus)}>v</b> : null}
           {slots.map((slotIndex) => {
             const seat = bySlot.get(slotIndex);
             return seat ? (
@@ -122,8 +122,6 @@ function LobbySeats({
   );
 }
 
-const styles = stylex.create({
-  versus: {
-    fontSize: "14px",
-  },
-});
+const styles = {
+  versus: css.raw({ fontSize: "14" }),
+};

@@ -1,9 +1,4 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useQuery, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useMemo, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
@@ -27,14 +22,13 @@ import { HOME_LOBBY_COUNT } from "#/play/prefetch_rows.ts";
 import { clockTerms } from "#/play/terms.ts";
 import { useRankedMatches } from "#/play/useRankedMatches.ts";
 import { HIDDEN_ARMY, useTable } from "#/play/useTable.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconNext } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
 import { useListNow } from "#/utils/usePageNow.ts";
+import { css } from "#styled/css";
+import { Stack, VisuallyHidden } from "#styled/jsx";
 
 /** How many tiles home shows; My games has them all. */
 const TILE_COUNT = 8;
@@ -66,53 +60,59 @@ function PlayerHome() {
   if (lead) {
     const coId = openingCoId(data.matches) ?? FIRST_CO_ID;
     return (
-      <VStack gap={0}>
+      <Stack gap="0">
         <LeadMatch now={now} row={lead} />
         <Under
           now={now}
           rows={rows.slice(1)}
           side={
-            <VStack gap={0} xstyle={[styles.side, rows.length === 1 && styles.sideAlone]}>
+            <div
+              className={css(
+                { display: "flex", flexDirection: "column", gap: "0" },
+                styles.side,
+                rows.length === 1 && styles.sideAlone,
+              )}
+            >
               {maps[0] ? <CpuCard coId={coId} map={maps[0]} /> : null}
               <Lobbies lobbies={lobbies} />
-            </VStack>
+            </div>
           }
         />
         <More />
-      </VStack>
+      </Stack>
     );
   }
   return maps.length > 0 ? (
-    <VStack gap={0}>
+    <Stack gap="0">
       <Challenge
         maps={maps}
         side={(army) => (
-          <VStack gap={0} xstyle={styles.side}>
+          <div className={css({ display: "flex", flexDirection: "column", gap: "0" }, styles.side)}>
             <RankedCard army={army} />
             <Lobbies lobbies={lobbies} />
-          </VStack>
+          </div>
         )}
       />
       {rows.length > 0 ? <Under now={now} rows={rows} side={null} /> : null}
       <More />
-    </VStack>
+    </Stack>
   ) : (
-    <VStack gap={0}>
+    <Stack gap="0">
       <VisuallyHidden>
-        <Heading level={1}>Play</Heading>
+        <h1>Play</h1>
       </VisuallyHidden>
       <Under
         now={now}
         rows={rows}
         side={
-          <VStack gap={0} xstyle={styles.side}>
+          <div className={css({ display: "flex", flexDirection: "column", gap: "0" }, styles.side)}>
             <RankedCard army={null} />
             <Lobbies lobbies={lobbies} />
-          </VStack>
+          </div>
         }
       />
       <More />
-    </VStack>
+    </Stack>
   );
 }
 
@@ -123,15 +123,13 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
   const isLobby = match.phase === "lobby" || match.phase === "draft";
   const isToConfirm = match.phase === "pending";
   const name = (
-    <Heading level={2} xstyle={[styles.callTitle, isToConfirm && styles.underTitle]}>
-      {rowTitle(row)}
-    </Heading>
+    <h2 className={css(styles.callTitle, isToConfirm && styles.underTitle)}>{rowTitle(row)}</h2>
   );
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
   return (
     <FrontLine
       call={
-        <HStack xstyle={styles.call}>
+        <div className={css(styles.call)}>
           <MatchClock now={now} row={row} size="stage" />
           {isToConfirm ? null : name}
           <RouterButton
@@ -141,9 +139,9 @@ function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
             size="lg"
             to="/matches/$matchId"
             variant="primary"
-            xstyle={styles.go}
+            css={styles.go}
           />
-        </HStack>
+        </div>
       }
       far={
         table.far
@@ -169,7 +167,7 @@ function Under({ now, rows, side }: { now: number; rows: MatchRowData[]; side: R
     <MatchBout isAboveFold={index < SIDE_AT} key={row.match.matchId} now={now} row={row} />
   ));
   return (
-    <section aria-label="More to play" {...stylex.props(styles.under)}>
+    <section aria-label="More to play" className={css(styles.under)}>
       {tiles.slice(0, SIDE_AT)}
       {side}
       {tiles.slice(SIDE_AT)}
@@ -178,7 +176,7 @@ function Under({ now, rows, side }: { now: number; rows: MatchRowData[]; side: R
           label="All games"
           to="/my/matches"
           variant="secondary"
-          xstyle={[quietKey.outline, styles.all]}
+          css={css.raw(quietKey.outline, styles.all)}
         />
       ) : null}
     </section>
@@ -199,7 +197,7 @@ function CpuCard({ coId, map }: { coId: number; map: MapCatalogEntry }) {
         isDisabled={match.isKeyDisabled}
         isLoading={match.isStarting}
         label="Start now"
-        xstyle={[quietKey.ink, styles.cardKey]}
+        css={css.raw(quietKey.ink, styles.cardKey)}
       />
       <CpuProblem match={match} />
     </ArmyCard>
@@ -209,7 +207,11 @@ function CpuCard({ coId, map }: { coId: number; map: MapCatalogEntry }) {
 function RankedCard({ army }: { army: string | null }) {
   return (
     <ArmyCard army={army} title="Ranked">
-      <RouterButton label="Find an opponent" to="/ranked" xstyle={[quietKey.ink, styles.cardKey]} />
+      <RouterButton
+        label="Find an opponent"
+        to="/ranked"
+        css={css.raw(quietKey.ink, styles.cardKey)}
+      />
     </ArmyCard>
   );
 }
@@ -228,233 +230,203 @@ function ArmyCard({
   title: string;
 }) {
   return (
-    <VStack
-      xstyle={[
+    <div
+      data-army={army}
+      className={css(
         styles.card,
         army
-          ? styles.cardGround(factionColorVar(army, "accent"), factionColorVar(army, "on"))
-          : styles.cardGround(awbrnVars.ink200, awbrnVars.ink900),
-      ]}
+          ? { backgroundColor: "army.accent", color: "army.on" }
+          : { backgroundColor: "ink.200", color: "ink.900" },
+      )}
     >
       {coKey ? (
-        <Stack aria-hidden="true" as="span" xstyle={styles.cardArt}>
+        <span aria-hidden="true" className={css(styles.cardArt)}>
           <CoArt coKey={coKey} facing="left" x="0px" y={24} />
-        </Stack>
+        </span>
       ) : null}
-      <VStack gap={1} xstyle={styles.cardWords}>
-        <Heading level={2} xstyle={styles.cardTitle}>
-          {title}
-        </Heading>
-        {note ? <span {...stylex.props(styles.cardNote)}>{note}</span> : null}
-      </VStack>
+      <div className={css(styles.cardWords)}>
+        <h2 className={css(styles.cardTitle)}>{title}</h2>
+        {note ? <span className={css(styles.cardNote)}>{note}</span> : null}
+      </div>
       {children}
-    </VStack>
+    </div>
   );
 }
 
 function Lobbies({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
   return (
-    <VStack gap={0} xstyle={styles.lobbies}>
+    <div className={css(styles.lobbies)}>
       {lobbies.map((lobby) => (
-        <HStack align="center" gap={3} key={lobby.matchId} xstyle={styles.lobby}>
+        <div
+          key={lobby.matchId}
+          className={css({ display: "flex", alignItems: "center", gap: "3" }, styles.lobby)}
+        >
           <MatchThumb isEager mapId={lobby.mapId} revision={lobby.mapRevision} size={48} />
-          <VStack gap={1} xstyle={styles.lobbyWords}>
-            <Heading level={3} xstyle={styles.lobbyName}>
-              {lobby.name}
-            </Heading>
-            <HStack align="center" as="span" gap={2} xstyle={styles.lobbyTerms}>
+          <div className={css(styles.lobbyWords)}>
+            <h3 className={css(styles.lobbyName)}>{lobby.name}</h3>
+            <span className={css(styles.lobbyTerms)}>
               <Seats taken={lobby.participantCount} total={lobby.maxPlayers} />
               {clockTerms(lobby.settings.clock)}
-            </HStack>
-          </VStack>
+            </span>
+          </div>
           <RouterButton
             label="Join"
             params={{ matchId: lobby.matchId }}
             to="/matches/$matchId"
             variant="secondary"
-            xstyle={[quietKey.outline, styles.lobbyKey]}
+            css={css.raw(quietKey.outline, styles.lobbyKey)}
           />
-        </HStack>
+        </div>
       ))}
-      <Link to="/matches" {...stylex.props(styles.lobby, styles.allLobbies)}>
+      <Link to="/matches" className={css(styles.lobby, styles.allLobbies)}>
         Open lobbies
-        <Icon icon={IconNext} />
+        <IconNext size={20} />
       </Link>
-    </VStack>
+    </div>
   );
 }
 
 /** What a phone's tab bar has no room for. */
 function More() {
   return (
-    <nav aria-label="More" {...stylex.props(styles.more)}>
-      <Link to="/matches/new" {...stylex.props(styles.moreKey)}>
+    <nav aria-label="More" className={css(styles.more)}>
+      <Link to="/matches/new" className={css(styles.moreKey)}>
         New match
       </Link>
-      <Link to="/planner" {...stylex.props(styles.moreKey)}>
+      <Link to="/planner" className={css(styles.moreKey)}>
         Plan a turn
       </Link>
     </nav>
   );
 }
 
-const styles = stylex.create({
-  call: {
+const styles = {
+  call: css.raw({
     display: "grid",
-    gridTemplateColumns: {
-      default: "auto minmax(0, 1fr) auto",
-      [pageLayout.uprightPhoneMedia]: "auto minmax(0, 1fr)",
-    },
+    gridTemplateColumns: { base: "auto minmax(0, 1fr) auto", _upright: "auto minmax(0, 1fr)" },
     alignItems: "center",
-    gap: { default: "22px", [pageLayout.phoneMedia]: "12px 16px" },
-  },
-  callTitle: {
-    display: "-webkit-box",
-    overflow: "hidden",
+    gap: { base: "[22px]", _phone: "[12px 16px]" },
+  }),
+  callTitle: css.raw({
     color: "inherit",
-    fontSize: "18px",
+    fontSize: "18",
     fontStretch: "105%",
-    fontWeight: 900,
-    letterSpacing: 0,
-    lineHeight: 1.25,
+    fontWeight: "900",
+    letterSpacing: "0",
+    lineHeight: "1.25",
     overflowWrap: "anywhere",
-    WebkitBoxOrient: "vertical",
-    WebkitLineClamp: 3,
-  },
-  underTitle: {
-    marginBlockStart: "8px",
-  },
-  go: {
-    gridColumn: { default: "3", [pageLayout.uprightPhoneMedia]: "1 / -1" },
-    minBlockSize: { default: "78px", [pageLayout.phoneMedia]: "58px" },
-    paddingInline: "28px",
+    lineClamp: "3",
+  }),
+  underTitle: css.raw({ marginBlockStart: "2" }),
+  go: css.raw({
+    gridColumn: { base: "3", _upright: "1 / -1" },
+    minBlockSize: { base: "78px", _phone: "58px" },
+    paddingInline: "7",
     // "Pick commander" takes two lines, and leaves the match its name.
-    inlineSize: { default: "min-content", [pageLayout.phoneMedia]: "auto" },
-    fontSize: "23px",
-    lineHeight: 1.1,
-    whiteSpace: { default: "normal", [pageLayout.phoneMedia]: "nowrap" },
-  },
-  under: {
+    inlineSize: { base: "min-content", _phone: "auto" },
+    fontSize: "[23px]",
+    lineHeight: "1.1",
+    whiteSpace: { base: "normal", _phone: "nowrap" },
+  }),
+  under: css.raw({
     display: "grid",
-    gridTemplateColumns: {
-      default: "repeat(auto-fit, minmax(340px, 1fr))",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
-    },
-    gap: "3px",
-    paddingBlockStart: { default: 0, [pageLayout.phoneMedia]: "3px" },
-  },
-  all: {
-    alignSelf: "center",
-    justifySelf: "center",
-    marginBlock: "24px",
-  },
-  side: {
-    display: "flex",
-    gap: "3px",
-    minInlineSize: 0,
-  },
+    gridTemplateColumns: { base: "repeat(auto-fit, minmax(340px, 1fr))", _phone: "minmax(0, 1fr)" },
+    gap: "[3px]",
+    paddingBlockStart: { base: "0", _phone: "[3px]" },
+  }),
+  all: css.raw({ alignSelf: "center", justifySelf: "center", marginBlock: "6" }),
+  side: css.raw({ display: "flex", gap: "[3px]", minInlineSize: "0" }),
   // With no other match beside it, the card and the lobbies share the row.
-  sideAlone: {
-    display: { default: "grid", [pageLayout.phoneMedia]: "flex" },
+  sideAlone: css.raw({
+    display: { base: "grid", _phone: "flex" },
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  },
-  card: {
+  }),
+  card: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
-    flexGrow: 1,
+    flexGrow: "1",
     alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: "14px",
-    minBlockSize: { default: "170px", [pageLayout.phoneMedia]: 0 },
+    gap: "3.5",
+    minBlockSize: { base: "170px", _phone: "0" },
     overflow: "hidden",
-    padding: "14px 16px 16px",
-  },
-  cardGround: (backgroundColor: string, color: string) => ({ backgroundColor, color }),
-  cardArt: {
+    padding: "[14px 16px 16px]",
+  }),
+
+  cardArt: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     insetInlineEnd: "72px",
-    insetBlockStart: 0,
-    inlineSize: 0,
-    blockSize: 0,
-  },
-  cardWords: {
-    position: "relative",
-  },
-  cardTitle: {
-    color: "inherit",
-    fontSize: "26px",
-    fontWeight: 900,
-    lineHeight: 1.05,
-  },
-  cardNote: {
-    maxInlineSize: "20ch",
-    fontSize: awbrnVars.text14_5,
-    fontWeight: 650,
-  },
-  cardKey: {
-    position: "relative",
-  },
-  lobbies: {
-    gap: "3px",
-  },
-  lobby: {
+    insetBlockStart: "0",
+    inlineSize: "0",
+    blockSize: "0",
+  }),
+  cardWords: css.raw({ display: "flex", flexDirection: "column", gap: "1", position: "relative" }),
+  cardTitle: css.raw({ color: "inherit", fontSize: "26", fontWeight: "900", lineHeight: "1.05" }),
+  cardNote: css.raw({ maxInlineSize: "20ch", fontSize: "14.5", fontWeight: "650" }),
+  cardKey: css.raw({ position: "relative" }),
+  lobbies: css.raw({ display: "flex", flexDirection: "column", gap: "[3px]" }),
+  lobby: css.raw({
     boxSizing: "border-box",
     minBlockSize: "68px",
-    paddingBlock: "10px",
-    paddingInline: "16px",
-    backgroundColor: awbrnVars.ink800,
-    color: awbrnVars.textOnInkStrong,
-  },
-  lobbyWords: {
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  lobbyKey: {
-    flexShrink: 0,
-  },
-  lobbyName: {
+    paddingBlock: "2.5",
+    paddingInline: "4",
+    backgroundColor: "ink.800",
+    color: "text",
+  }),
+  lobbyWords: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "1",
+    flexGrow: "1",
+    minInlineSize: "0",
+  }),
+  lobbyKey: css.raw({ flexShrink: "0" }),
+  lobbyName: css.raw({
     overflow: "hidden",
     color: "inherit",
-    fontSize: awbrnVars.text15_5,
+    fontSize: "15.5",
     fontStretch: "100%",
-    fontWeight: 800,
-    letterSpacing: 0,
+    fontWeight: "800",
+    letterSpacing: "0",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  lobbyTerms: {
-    color: awbrnVars.textOnInk,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 550,
-  },
-  allLobbies: {
+  }),
+  lobbyTerms: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    color: "text.body",
+    fontSize: "13.5",
+    fontWeight: "550",
+  }),
+  allLobbies: css.raw({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    flexGrow: 1,
+    flexGrow: "1",
     minBlockSize: "48px",
-    fontSize: awbrnVars.text15,
-    fontWeight: 800,
+    fontSize: "15",
+    fontWeight: "800",
     textDecoration: "none",
-    backgroundColor: {
-      default: awbrnVars.ink800,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink700 },
-      ":active": awbrnVars.ink700,
-    },
-  },
-  more: {
-    display: { default: "none", [pageLayout.belowRailMedia]: "grid" },
+    backgroundColor: { base: "ink.800", _hover: "ink.700", _active: "ink.700" },
+  }),
+  more: css.raw({
+    display: { base: "none", _belowRail: "grid" },
     gridTemplateColumns: "1fr 1fr",
-    gap: "8px",
-    padding: "18px 16px 0",
-  },
-  moreKey: {
+    gap: "2",
+    padding: "[18px 16px 0]",
+  }),
+  moreKey: css.raw({
     display: "flex",
     alignItems: "center",
     minBlockSize: "48px",
-    paddingInline: "14px",
-    backgroundColor: awbrnVars.ink800,
-    color: awbrnVars.textOnInkStrong,
-    fontWeight: 800,
+    paddingInline: "3.5",
+    backgroundColor: "ink.800",
+    color: "text",
+    fontWeight: "800",
     textDecoration: "none",
-  },
-});
+  }),
+};

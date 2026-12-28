@@ -1,8 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { AppShell } from "@astryxdesign/core/AppShell";
-import { VStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
@@ -15,8 +12,7 @@ import { TopBar } from "#/layouts/TopBar.tsx";
 import { useRouteShellMode } from "#/layouts/useRouteShellMode.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import { useArrivalFocus } from "#/ui/arrivalFocus.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { shellMarker, shellVars } from "#/ui/shell.stylex.ts";
+import { css } from "#styled/css";
 
 /**
  * A screen that is not an ordinary page says so with `<ShellMode>`; the root reads
@@ -45,95 +41,84 @@ export function Layout({ children }: { children: ReactNode }) {
   useArrivalFocus();
 
   return (
-    <VStack gap={0} xstyle={[styles.root, isNewVersionOut && styles.rootNoticed]}>
+    <div className={css(styles.root, isNewVersionOut && styles.rootNoticed)}>
       {routeShellMode ? <ShellMode mode={routeShellMode} /> : null}
-      <AppShell
-        contentPadding={0}
-        height="auto"
-        mobileNav={false}
-        topNav={<TopBar awaiting={awaiting} pathname={pathname} session={session} />}
-        variant="surface"
-      >
-        <VStack gap={0} xstyle={styles.body}>
-          <VStack gap={0} xstyle={styles.content}>
-            {isNewVersionOut ? (
-              <VStack gap={0} xstyle={styles.newVersion}>
-                <NewVersionNotice />
-              </VStack>
-            ) : null}
-            {children}
-          </VStack>
-          <SiteFooter />
-        </VStack>
-      </AppShell>
+      <a className={css(styles.skip)} href="#main">
+        Skip to content
+      </a>
+      <TopBar awaiting={awaiting} pathname={pathname} session={session} />
+      <main className={css(styles.main)} id="main" tabIndex={-1}>
+        <div className={css(styles.content)}>
+          {isNewVersionOut ? (
+            <div className={css(styles.newVersion)}>
+              <NewVersionNotice />
+            </div>
+          ) : null}
+          {children}
+        </div>
+        <SiteFooter />
+      </main>
       <TabBar awaiting={awaiting} isSignedIn={session !== null} pathname={pathname} />
-    </VStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  // The AppShell under it is at least the window tall (Astryx's own
-  // `min-height: 100dvh`), so the root adds no height of its own.
-  root: {
-    [shellVars.tabBarDisplay]: {
-      default: "grid",
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-      [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "none",
+const styles = {
+  // At least as tall as the window, so a short page still puts its foot at the
+  // bottom of the screen.
+  root: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    minBlockSize: "100dvh",
+    overflow: "clip",
+    "--top-bar-display": "flex",
+    "--tab-bar-display": "grid",
+    "--footer-display": "flex",
+    "--top-bar-space": "{sizes.topBar}",
+    "--tab-bar-space": "{sizes.tabBar}",
+    "--notice-space": "0px",
+    _taskShell: { "--tab-bar-display": "none", "--tab-bar-space": "0px" },
+    _pushedShell: {
+      "--top-bar-display": "none",
+      "--tab-bar-display": "none",
+      "--footer-display": "none",
+      "--top-bar-space": "0px",
+      "--tab-bar-space": "0px",
     },
-    [shellVars.topBarDisplay]: {
-      default: "flex",
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-    },
-    [shellVars.footerDisplay]: {
-      default: "flex",
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
-    },
-    [shellVars.topBarSpace]: {
-      default: pageLayout.topBarHeight,
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
-    },
-    [shellVars.tabBarSpace]: {
-      default: pageLayout.tabBarHeight,
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
-      [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "0px",
-    },
-  },
+  }),
   // A screen as tall as the window takes this off its height.
-  rootNoticed: {
-    [shellVars.noticeSpace]: "64px",
-  },
-  // The page grows to the window, so a short page still puts its foot at the
-  // bottom of the screen, and the document is exactly the window tall.
-  // AppShell's main is not a flex box, so the page cannot simply grow into
-  // it: it takes the window less what AppShell sets around it, the top bar
-  // with the top inset above it and the bottom inset under main.
-  body: {
-    boxSizing: "border-box",
-    inlineSize: "100%",
-    minInlineSize: 0,
-    minBlockSize: `calc(100dvh - ${shellVars.topBarSpace} - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
-    // The fixed tab bar covers the bottom of the page on a phone; the page
-    // leaves it that much room, inside its own height.
+  rootNoticed: css.raw({ "--notice-space": "64px" }),
+  skip: css.raw({
+    position: "absolute",
+    insetBlockStart: { base: "-100px", _focusVisible: "8px" },
+    insetInlineStart: "8px",
+    zIndex: "70",
+    paddingBlock: "2",
+    paddingInline: "4",
+    backgroundColor: "sheet",
+    color: "text",
+  }),
+  main: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
+    minInlineSize: "0",
+    // The fixed tab bar covers the bottom of the page on a phone.
     paddingBlockEnd: {
-      default: 0,
-      [pageLayout.phoneMedia]: shellVars.tabBarSpace,
+      base: "[env(safe-area-inset-bottom, 0px)]",
+      _phone: "[calc(var(--tab-bar-space) + env(safe-area-inset-bottom, 0px))]",
     },
-  },
-  content: {
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  // Held under the top bar, which AppShell keeps on screen below the top
-  // inset, so a reader far down the page still sees it. It stands over the
-  // page as the bar does; the two never overlap.
-  newVersion: {
+  }),
+  content: css.raw({ display: "flex", flexDirection: "column", flexGrow: "1", minInlineSize: "0" }),
+  // Held under the top bar, so a reader far down the page still sees it.
+  newVersion: css.raw({
     display: "grid",
-    blockSize: shellVars.noticeSpace,
+    blockSize: "var(--notice-space)",
     position: "sticky",
-    insetBlockStart: `calc(${shellVars.topBarSpace} + env(safe-area-inset-top, 0px))`,
-    zIndex: 1,
-  },
-});
+    insetBlockStart: "calc(var(--top-bar-space) + env(safe-area-inset-top, 0px))",
+    zIndex: "1",
+  }),
+};
 
 /** The title the router puts on the page: the deepest route's that names one. */
 function deepestTitle(

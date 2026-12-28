@@ -1,20 +1,10 @@
-import { Kbd } from "@astryxdesign/core/Kbd";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { HStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  fontWeightVars,
-  radiusVars,
-  spacingVars,
-  typeScaleVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Kbd } from "#/ui/Kbd.tsx";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
+import { css } from "#styled/css";
+import { HStack } from "#styled/jsx";
 
 /** Which board's keys: a match or the planner, a match being reviewed, or a replay. */
 export type KeysBoard = "play" | "review" | "replay";
@@ -102,99 +92,63 @@ export function KeysHelp({ board }: { board: KeysBoard }) {
 
   return (
     <ModalSheet isOpen={isOpen} onOpenChange={setIsOpen} title="Keys">
-      {/* The keys keep the width they need on one line, and the action beside
-          them wraps in what is left: four arrows in a row read as the cursor's
-          keys, and a key cut in half reads as some other key. */}
-      <List density="compact" hasDividers={false} xstyle={styles.list}>
-        {KEYS_LINES[board].map((line) => (
-          <ListItem
-            align="first-line"
-            endContent={<LineKeys line={line} />}
-            key={line.action}
-            label={<Text type="body">{line.action}</Text>}
-          />
-        ))}
-      </List>
+      <KeysList board={board} />
     </ModalSheet>
   );
 }
 
-/**
- * Keys named by a word, written as the word is, beside the Esc the keys
- * component writes: it writes any key it has no symbol for in capitals.
- */
-const WORD_KEYS = new Map([
-  ["end", "End"],
-  ["space", "Space"],
-]);
-
-/** A key named by a word, drawn as the keys component draws its own. */
-function WordKey({ word }: { word: string }) {
+export function KeysList({ board }: { board: KeysBoard }) {
+  // The keys keep the width they need on one line, and the action beside
+  // them wraps in what is left: four arrows in a row read as the cursor's
+  // keys, and a key cut in half reads as some other key.
   return (
-    <span aria-label={word} role="img" {...stylex.props(styles.wordKeys)}>
-      <kbd aria-hidden="true" {...stylex.props(styles.wordKey)}>
-        {word}
-      </kbd>
-    </span>
+    <ul className={css(styles.list)}>
+      {KEYS_LINES[board].map((line) => (
+        <li className={css(styles.line)} key={line.action}>
+          <span className={css({ textStyle: "body" })}>{line.action}</span>
+          <LineKeys line={line} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
 /** The keys of one line, on one line. */
 function LineKeys({ line }: { line: KeysLine }) {
   return (
-    <HStack align="center" as="span" gap={1}>
+    <HStack align="center" gap="1" as="span">
       {line.keys.map((keys, index) => (
-        <HStack align="center" as="span" gap={1} key={keys}>
+        <HStack align="center" gap="1" as="span" key={keys}>
           {index > 0 && line.join !== null ? (
-            <Text color="secondary" type="supporting" xstyle={styles.join}>
+            <span
+              className={css({ textStyle: "supporting", color: "text.secondary" }, styles.join)}
+            >
               {line.join ?? "or"}
-            </Text>
+            </span>
           ) : null}
-          {WORD_KEYS.has(keys) ? <WordKey word={WORD_KEYS.get(keys)!} /> : <Kbd keys={keys} />}
+          <Kbd keys={keys} />
         </HStack>
       ))}
       {line.after ? (
-        <Text color="secondary" type="supporting" xstyle={styles.join}>
+        <span className={css({ textStyle: "supporting", color: "text.secondary" }, styles.join)}>
           {line.after}
-        </Text>
+        </span>
       ) : null}
     </HStack>
   );
 }
 
-const styles = stylex.create({
-  list: {
-    padding: spacingVars["--spacing-5"],
-  },
+const styles = {
+  list: css.raw({ padding: "5" }),
+  line: css.raw({
+    display: "flex",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: "2",
+    paddingBlock: "1.5",
+    paddingInline: "2",
+  }),
   // A joining word is part of the keys: "+ arrows" broken over two lines
   // reads as two hints.
-  join: {
-    whiteSpace: "nowrap",
-  },
-  // As Astryx's Kbd draws a key.
-  wordKeys: {
-    display: "inline-flex",
-    alignItems: "center",
-    flexShrink: 0,
-  },
-  wordKey: {
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    minWidth: spacingVars["--spacing-5"],
-    height: spacingVars["--spacing-5"],
-    minHeight: "1lh",
-    paddingInline: spacingVars["--spacing-1"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: colorVars["--color-neutral"],
-    borderBottomWidth: "2px",
-    borderBottomStyle: "solid",
-    borderBottomColor: colorVars["--color-border-emphasized"],
-    color: colorVars["--color-text-primary"],
-    fontFamily: typographyVars["--font-family-body"],
-    fontSize: typeScaleVars["--text-supporting-size"],
-    fontWeight: fontWeightVars["--font-weight-medium"],
-    lineHeight: typeScaleVars["--text-supporting-leading"],
-    userSelect: "none",
-  },
-});
+  join: css.raw({ whiteSpace: "nowrap" }),
+};

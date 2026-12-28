@@ -1,17 +1,13 @@
-import stylex from "@stylexjs/unplugin";
 import { defineProject } from "vitest/config";
-import { stylexOptions } from "./stylex_options.ts";
 
 /**
  * The tests that need neither the worker nor a DOM: pure logic, and what the
- * page's components draw, rendered to markup, which StyleX compiles as the
- * build does.
+ * page's components draw, rendered to markup.
  */
 export default defineProject({
   resolve: {
     tsconfigPaths: true,
   },
-  plugins: [stylex.vite(stylexOptions({ dev: true }))],
   test: {
     name: "node",
     environment: "node",
@@ -26,7 +22,7 @@ export default defineProject({
       "src/matches/components/review_return.test.ts",
       "src/matches/components/tap_guard.test.ts",
       "src/replay/archive_corpus.test.ts",
-      "src/ui/pageLayout.test.ts",
+      "src/theme/*.test.ts",
       "src/**/*.test.tsx",
     ],
   },

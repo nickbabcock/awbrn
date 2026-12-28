@@ -2,14 +2,13 @@
  * The recorded match on the board: the replay player's own, with nothing of the replay page around it.
  */
 
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { boardCanvasClass } from "#/matches/components/BoardTable.tsx";
 import match from "./match.zip?url";
 import { COVER_MS, ROWS } from "./WatchStage.tsx";
+import { css } from "#styled/css";
 
 /** How long the end stands before the match begins again. */
 const END_MS = 4000;
@@ -104,7 +103,7 @@ export default function WatchBoard({
     return () => window.clearTimeout(timer);
   }, [isAtEnd, isPlaying, runner]);
 
-  return <Stack inert ref={container} xstyle={styles.board} />;
+  return <div inert ref={container} className={css(styles.board)} />;
 }
 
 async function load(game: GameRunner, isCurrent: () => boolean): Promise<void> {
@@ -122,9 +121,6 @@ function report(error: unknown): void {
   console.error("The board refused:", error);
 }
 
-const styles = stylex.create({
-  board: {
-    position: "absolute",
-    inset: 0,
-  },
-});
+const styles = {
+  board: css.raw({ display: "flex", flexDirection: "column", position: "absolute", inset: "0" }),
+};

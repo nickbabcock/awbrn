@@ -1,7 +1,7 @@
-import * as stylex from "@stylexjs/stylex";
 import type { CSSProperties } from "react";
 import logosTextureUrl from "../../../assets/textures/logos.png?url";
 import { factions, getFactionByCode } from "#/factions.ts";
+import { css } from "#styled/css";
 
 /** The sheet is a plain grid of 14x14 cells in faction catalog order. */
 const LOGO_COLUMNS = 10;
@@ -66,15 +66,11 @@ export function FactionLogo({
       aria-label={isLabelHidden ? undefined : name}
       role={isLabelHidden ? undefined : "img"}
       style={style}
-      {...stylex.props(styles.logo)}
+      className={css(styles.logo)}
     />
   );
 }
 
-const styles = stylex.create({
-  logo: {
-    display: "block",
-    flex: "0 0 auto",
-    boxSizing: "content-box",
-  },
-});
+const styles = {
+  logo: css.raw({ display: "block", flex: "0 0 auto", boxSizing: "content-box" }),
+};

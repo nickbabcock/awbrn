@@ -1,15 +1,11 @@
-import { Center } from "@astryxdesign/core/Center";
-import { InfoTip } from "@astryxdesign/core/InfoTip";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Switch } from "@astryxdesign/core/Switch";
-import { Text } from "@astryxdesign/core/Text";
-import * as stylex from "@stylexjs/stylex";
+import { InfoTip } from "#/ui/InfoTip.tsx";
+import { Switch } from "#/ui/Switch.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { readPowerMeter } from "#/replay/power_meter.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { PlayerRosterEntry, PreviewedAreaStrike, StruckUnit } from "#/wasm/awbrn_wasm.js";
-import { missileVars } from "./missileColors.stylex.ts";
+import { missileVars } from "./missileColors.ts";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 /** The name of each Covering Fire missile, by its aim, in the board's own badge colors. */
 const STRIKE_POLICIES = {
@@ -36,10 +32,10 @@ export function PlannerMissiles({
   const isTheirTurn = roster?.activePlayerId === army.playerId;
   if (areaStrikes.strikes.length === 0) {
     return isTheirTurn && army.activePower !== undefined ? (
-      <Text type="supporting">
+      <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
         {name}&apos;s power is on, so it has no missiles to fire this turn. The preview comes back
         on the next army&apos;s turn.
-      </Text>
+      </span>
     ) : null;
   }
   const isAlly = (unit: StruckUnit) =>
@@ -47,43 +43,45 @@ export function PlannerMissiles({
     (army.team !== undefined && armyOf(unit.playerId)?.team === army.team);
   return (
     <>
-      <Switch
-        label="After strikes"
-        labelTooltip="Each unit shows the HP it keeps after all the missiles."
-        onChange={onAfterStrikes}
-        size="sm"
-        value={isAfterStrikes}
-      />
-      <List
-        hasDividers
-        header={
-          <VStack gap={1}>
-            <HStack align="center" gap={1}>
-              <Text type="label">{name} missiles, in firing order</Text>
-              <InfoTip
-                content="Each missile removes 3 HP from every unit within 2 tiles of its center, and leaves at least 0.1 HP."
-                label="How missiles do damage"
-              />
-            </HStack>
-            <Text type="supporting">
-              {isTheirTurn
-                ? `Where the missiles land if ${name} starts the super power now.`
-                : `Where the missiles would land if ${name} started the super power now. They aim again after each order, so plan this turn around them.`}
-            </Text>
-            <Text type="supporting">{superPowerCharge(army)}</Text>
-          </VStack>
-        }
-      >
-        {areaStrikes.strikes.map((strike, index) => (
-          <StrikeItem
-            index={index}
-            isAlly={isAlly}
-            key={strike.policy}
-            nameOf={(playerId) => armyOf(playerId)?.displayFactionName ?? ""}
-            strike={strike}
-          />
-        ))}
-      </List>
+      <HStack align="center" gap="1">
+        <Switch label="After strikes" onChange={onAfterStrikes} value={isAfterStrikes} />
+        <InfoTip
+          content="Each unit shows the HP it keeps after all the missiles."
+          label="About After strikes"
+        />
+      </HStack>
+      <Stack gap="2">
+        <Stack gap="1">
+          <HStack align="center" gap="1">
+            <span className={css({ textStyle: "label", color: "text" })}>
+              {name} missiles, in firing order
+            </span>
+            <InfoTip
+              content="Each missile removes 3 HP from every unit within 2 tiles of its center, and leaves at least 0.1 HP."
+              label="How missiles do damage"
+            />
+          </HStack>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            {isTheirTurn
+              ? `Where the missiles land if ${name} starts the super power now.`
+              : `Where the missiles would land if ${name} started the super power now. They aim again after each order, so plan this turn around them.`}
+          </span>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            {superPowerCharge(army)}
+          </span>
+        </Stack>
+        <ul className={css(styles.list)}>
+          {areaStrikes.strikes.map((strike, index) => (
+            <StrikeItem
+              index={index}
+              isAlly={isAlly}
+              key={strike.policy}
+              nameOf={(playerId) => armyOf(playerId)?.displayFactionName ?? ""}
+              strike={strike}
+            />
+          ))}
+        </ul>
+      </Stack>
     </>
   );
 }
@@ -117,36 +115,29 @@ function StrikeItem({
     units.reduce((total, unit) => total + unit.hpBefore - unit.hpAfter, 0) / 10;
 
   return (
-    <ListItem
-      description={
-        <VStack gap={1}>
-          <Text type="supporting">
+    <li className={css(styles.strike)}>
+      <span aria-hidden="true" className={css(styles.strikeSwatch, styles[policy.swatch])}>
+        {index + 1}
+      </span>
+      <div className={css({ minInlineSize: "0" })}>
+        <span className={css({ textStyle: "body" })}>{`${index + 1}. ${policy.label}`}</span>
+        <Stack gap="1">
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
             Center ({strike.x}, {strike.y}) · {enemies.length} enemy units lose {hpLost(enemies)} HP
             · {allies.length} allied units lose {hpLost(allies)} HP
-          </Text>
+          </span>
           {strike.units.map((unit) => (
-            <Text key={`${unit.x},${unit.y}`} type="supporting">
+            <span
+              className={css({ textStyle: "supporting", color: "text.secondary" })}
+              key={`${unit.x},${unit.y}`}
+            >
               {isAlly(unit) ? "Ally" : "Enemy"} {nameOf(unit.playerId)} {unit.unitName} at ({unit.x}
               , {unit.y}): {formatHp(unit.hpBefore)} → {formatHp(unit.hpAfter)} HP
-            </Text>
+            </span>
           ))}
-        </VStack>
-      }
-      label={`${index + 1}. ${policy.label}`}
-      startContent={
-        <Center
-          aria-hidden
-          height={20}
-          isInline
-          width={20}
-          xstyle={[styles.strikeSwatch, styles[policy.swatch]]}
-        >
-          <Text color="inherit" size="sm" type="inherit" weight="bold">
-            {String(index + 1)}
-          </Text>
-        </Center>
-      }
-    />
+        </Stack>
+      </div>
+    </li>
   );
 }
 
@@ -155,27 +146,39 @@ function formatHp(exactHp: number): number {
   return Math.ceil(exactHp / 10);
 }
 
-const styles = stylex.create({
+const styles = {
+  list: css.raw({ backgroundColor: "sheet" }),
+  strike: css.raw({
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "2",
+    padding: "2",
+    borderBlockEndColor: "rule",
+    borderBlockEndStyle: "solid",
+    borderBlockEndWidth: "1px",
+  }),
   // The badge on the board: the number on dark ink, in a ring of the
   // missile's color.
-  strikeSwatch: {
-    flexShrink: 0,
-    borderWidth: 2,
+  strikeSwatch: css.raw({
+    display: "grid",
+    placeItems: "center",
+    inlineSize: "20px",
+    blockSize: "20px",
+    flexShrink: "0",
+    borderWidth: "2px",
     borderStyle: "solid",
-    backgroundColor: awbrnVars.ink950,
-    color: awbrnVars.textOnInkStrong,
-    lineHeight: 1,
-  },
-  infantry: {
-    borderColor: missileVars.infantry,
-  },
-  funds: {
-    borderColor: missileVars.funds,
-  },
-  hp: {
-    borderColor: awbrnVars.textOnInkStrong,
-    outlineWidth: 1,
+    backgroundColor: "ink.950",
+    color: "text",
+    fontSize: "12",
+    fontWeight: "700",
+    lineHeight: "1",
+  }),
+  infantry: css.raw({ borderColor: `[${missileVars.infantry}]` }),
+  funds: css.raw({ borderColor: `[${missileVars.funds}]` }),
+  hp: css.raw({
+    borderColor: "text",
+    outlineWidth: "1px",
     outlineStyle: "solid",
-    outlineColor: awbrnVars.ink950,
-  },
-});
+    outlineColor: "ink.950",
+  }),
+};

@@ -1,15 +1,6 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
-import {
-  fontWeightVars,
-  spacingVars,
-  textSizeVars,
-  typeScaleVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { UiSprite } from "#/components/UiSprite.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconFog } from "#/ui/icons.tsx";
+import { css } from "#styled/css";
 
 /** A match's terms as figures: the clock, Fog only when it is on, and the funds. */
 export function Terms({
@@ -22,45 +13,37 @@ export function Terms({
   hasFog: boolean;
 }) {
   return (
-    <Stack as="span" direction="horizontal" xstyle={[figureStyles.figure, styles.terms]}>
-      <Stack as="span" direction="horizontal" xstyle={styles.item}>
-        {clock}
-      </Stack>
+    <span className={css(styles.terms)}>
+      <span className={css({ display: "flex" }, styles.item)}>{clock}</span>
       {hasFog ? (
-        <Stack as="span" direction="horizontal" xstyle={[styles.item, styles.fog]}>
-          <Icon icon={IconFog} size="xsm" />
+        <span className={css({ display: "flex" }, styles.item, styles.fog)}>
+          <IconFog size={12} />
           Fog
-        </Stack>
+        </span>
       ) : null}
       {funds != null ? (
-        <Stack as="span" direction="horizontal" xstyle={styles.item}>
+        <span className={css({ display: "flex" }, styles.item)}>
           <UiSprite name="Coin.png" />
           {funds.toLocaleString("en-US")}
-        </Stack>
+        </span>
       ) : null}
-    </Stack>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  terms: {
+const styles = {
+  terms: css.raw({
+    textStyle: "figure",
     display: "inline-flex",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: `${spacingVars["--spacing-1"]} ${spacingVars["--spacing-3"]}`,
-    fontSize: textSizeVars["--font-size-sm"],
-    fontWeight: typeScaleVars["--text-code-weight"],
-    lineHeight: typeScaleVars["--text-code-leading"],
+    gap: "[{spacing.1} {spacing.3}]",
+    fontSize: "13",
+    fontWeight: "650",
+    lineHeight: "1.3",
     letterSpacing: "0.01em",
     whiteSpace: "normal",
-  },
-  item: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1"],
-    whiteSpace: "nowrap",
-  },
-  fog: {
-    fontWeight: fontWeightVars["--font-weight-semibold"],
-  },
-});
+  }),
+  item: css.raw({ display: "inline-flex", alignItems: "center", gap: "1", whiteSpace: "nowrap" }),
+  fog: css.raw({ fontWeight: "600" }),
+};

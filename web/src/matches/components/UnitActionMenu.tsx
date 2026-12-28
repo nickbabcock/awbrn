@@ -1,15 +1,3 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  borderVars,
-  colorVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-  textSizeVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import {
   useCallback,
   useEffect,
@@ -26,19 +14,14 @@ import {
   followPointerCursor,
   ignoreHeldCommit,
   MenuCaret,
-  menuRowMarker,
   walkOrders,
   type BoardMenuShellProps,
 } from "#/matches/components/BoardMenu.tsx";
 import { inputModality, scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
-import { Icon } from "@astryxdesign/core/Icon";
 import { IconClose } from "#/ui/icons.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
+import { armyGround } from "#/ui/army.ts";
 import { Button } from "#/ui/Button.tsx";
-import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { boardMenuLayout } from "#/matches/components/boardMenuLayout.ts";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { ExchangeFigures, UnitSprite } from "#/matches/components/AttackForecast.tsx";
 import { useCoverReport } from "#/matches/components/useBoardCover.ts";
@@ -62,6 +45,8 @@ import type {
   UnitBadge,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { HStack, VisuallyHidden } from "#styled/jsx";
 
 interface UnitActionMenuProps extends Pick<
   BoardMenuShellProps,
@@ -227,7 +212,7 @@ export function UnitActionMenu({
   // Armed, the board takes the keyboard: its arrows, E and Q aim, in every
   // presentation, since a dock can be driven by a keyboard too. Stepping back
   // returns the caret to the Unload row that was armed.
-  const bodyRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const armedRow = useRef<number | undefined>(undefined);
   const unloadingRow = unloading?.index;
   useEffect(() => {
@@ -304,8 +289,7 @@ export function UnitActionMenu({
       presentation="board"
     >
       {() => (
-        <VStack
-          gap={0}
+        <div
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) highlight(null);
           }}
@@ -318,10 +302,18 @@ export function UnitActionMenu({
             }
           }}
           ref={bodyRef}
-          xstyle={boardMenuStyles.body}
+          className={css(
+            { display: "flex", flexDirection: "column", gap: "0" },
+            boardMenuStyles.body,
+          )}
         >
           {announcement}
-          <HStack align="center" gap={3} justify="between" xstyle={boardMenuStyles.header}>
+          <div
+            className={css(
+              { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "3" },
+              boardMenuStyles.header,
+            )}
+          >
             {/* The unit is the same for every order below, so it is said once
                 here rather than repeated down the list. Armed, the cargo is
                 what is being decided about. */}
@@ -330,28 +322,30 @@ export function UnitActionMenu({
             ) : attacker && !pending ? (
               <Attacker badge={attacker} />
             ) : (
-              <Text type="label" xstyle={styles.heading}>
-                {pending ? pending.name : "Orders"}
-              </Text>
+              <span className={css(styles.heading)}>{pending ? pending.name : "Orders"}</span>
             )}
-          </HStack>
+          </div>
 
           {unloading ? (
-            <VStack gap={0} xstyle={boardMenuStyles.list}>
+            <div
+              className={css(
+                { display: "flex", flexDirection: "column", gap: "0" },
+                boardMenuStyles.list,
+              )}
+            >
               <UnloadCommit isEnabled={isEnabled} onCommit={commitUnload} unloading={unloading} />
               {/* Back does not follow the pointer: crossing it on the way to
                   the board must not choose it over the aimed Unload. */}
               <button
                 onClick={stepBack}
                 type="button"
-                {...stylex.props(menuRowMarker, boardMenuStyles.row)}
+                className={css(boardMenuStyles.row)}
+                data-menu-row=""
               >
                 <MenuCaret />
-                <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-                  Back
-                </Text>
+                <span className={css(boardMenuStyles.rowName)}>Back</span>
               </button>
-            </VStack>
+            </div>
           ) : pending ? (
             <ConfirmOrder
               isEnabled={isEnabled}
@@ -360,7 +354,12 @@ export function UnitActionMenu({
               option={pending}
             />
           ) : (
-            <VStack gap={0} xstyle={boardMenuStyles.list}>
+            <div
+              className={css(
+                { display: "flex", flexDirection: "column", gap: "0" },
+                boardMenuStyles.list,
+              )}
+            >
               {options.map((option, index) => (
                 <OrderRow
                   attacker={attacker}
@@ -375,17 +374,28 @@ export function UnitActionMenu({
                   ownerOf={ownerOf}
                 />
               ))}
-            </VStack>
+            </div>
           )}
 
           {isEnabled ? null : (
-            <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
-              <Text color="secondary" type="supporting">
+            <div
+              className={css(
+                {
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0",
+                  paddingInline: "3",
+                  paddingBlock: "2",
+                },
+                boardMenuStyles.notice,
+              )}
+            >
+              <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
                 {disabledReason}
-              </Text>
-            </VStack>
+              </span>
+            </div>
           )}
-        </VStack>
+        </div>
       )}
     </BoardMenuShell>
   );
@@ -438,22 +448,35 @@ function ConfirmOrder({
 }) {
   const warning = lastUnitWarning(option);
   return (
-    <VStack gap={0} xstyle={boardMenuStyles.list}>
+    <div
+      className={css({ display: "flex", flexDirection: "column", gap: "0" }, boardMenuStyles.list)}
+    >
       {warning ? (
-        <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
-          <Text type="supporting">{warning}</Text>
-        </VStack>
+        <div
+          className={css(
+            {
+              display: "flex",
+              flexDirection: "column",
+              gap: "0",
+              paddingInline: "3",
+              paddingBlock: "2",
+            },
+            boardMenuStyles.notice,
+          )}
+        >
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            {warning}
+          </span>
+        </div>
       ) : null}
       <button
         disabled={!isEnabled}
         onClick={onConfirm}
         onPointerMove={followPointerCursor}
         type="button"
-        {...stylex.props(boardMenuStyles.row, styles.rowCommit)}
+        className={css(boardMenuStyles.row, styles.rowCommit)}
       >
-        <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-          {option.name}
-        </Text>
+        <span className={css(boardMenuStyles.rowName)}>{option.name}</span>
       </button>
       <button
         // The board menu carries a cursor, and it opens on the harmless answer,
@@ -465,13 +488,11 @@ function ConfirmOrder({
         // These keys stand where the orders stood, in a frame that did not
         // change size, so they are the same key. A row that grew on the second
         // press would read as the menu moving under the player.
-        {...stylex.props(boardMenuStyles.row)}
+        className={css(boardMenuStyles.row)}
       >
-        <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-          Cancel
-        </Text>
+        <span className={css(boardMenuStyles.rowName)}>Cancel</span>
       </button>
-    </VStack>
+    </div>
   );
 }
 
@@ -542,6 +563,7 @@ function OrderRow({
             ? unloadLabel(unload)
             : undefined
       }
+      data-menu-row=""
       data-order-index={index}
       // The shell moves the cursor here when the menu opens, so the order the
       // player has already indicated is the one under their thumb.
@@ -558,14 +580,11 @@ function OrderRow({
       }}
       title={disabledReason}
       type="button"
-      {...stylex.props(
-        menuRowMarker,
+      className={css(
         boardMenuStyles.row,
         isWide && boardMenuStyles.rowSpacious,
         isWide && styles.dockRow,
         isWide && index === 0 && !needsConfirmation(option) && styles.dockLead,
-        // Only a Fire row's forecast needs more than the dock's 52px, so the
-        // dock holds one height from the orders to an armed Unload.
         isWide && forecast && styles.dockOrder,
         isWide && forecast && isOverClose && styles.dockOverClose,
         isCompact && styles.dockKeyCompact,
@@ -579,7 +598,7 @@ function OrderRow({
       {/* A Fire key is led by its target, and the board never aims one, so
           its caret's slot goes to the target's name and tile. */}
       {isCompact || (isWide && forecast) ? null : <MenuCaret isShown={isChosen} />}
-      <HStack as="span" xstyle={[styles.orderBody, isWide && styles.orderBodyWide]}>
+      <span className={css(styles.orderBody, isWide && styles.orderBodyWide)}>
         {isWide && forecast ? (
           <DockTarget
             attackerUnit={attacker?.unit}
@@ -589,35 +608,25 @@ function OrderRow({
             tile={isTileNamed ? target : null}
           />
         ) : (
-          <VStack as="span" gap={0} xstyle={styles.orderName}>
-            <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+          <span className={css(styles.orderName)}>
+            <span className={css(boardMenuStyles.rowName)}>
               {/* The sprite names the cargo, as Fire's names its target. */}
               {unload ? "Unload" : option.name}
-            </Text>
-            {loss === null ? null : (
-              <Text color="inherit" type="inherit" xstyle={styles.orderLoss}>
-                {loss}
-              </Text>
-            )}
-          </VStack>
+            </span>
+            {loss === null ? null : <span className={css(styles.orderLoss)}>{loss}</span>}
+          </span>
         )}
         {forecast && !isWide ? (
           forecast.target.type === "unit" ? (
             <UnitSprite badge={forecast.target} scale={2} />
           ) : (
-            <Text color="inherit" type="inherit" xstyle={styles.target}>
-              {forecast.target.name}
-            </Text>
+            <span className={css(styles.target)}>{forecast.target.name}</span>
           )
         ) : null}
         {forecast ? <ExchangeFigures forecast={forecast} /> : null}
-      </HStack>
+      </span>
       {unload ? <CargoSprite cargo={unload.cargo} /> : null}
-      {target && !forecast ? (
-        <Text color="inherit" type="inherit" xstyle={styles.target}>
-          {tileWords(target)}
-        </Text>
-      ) : null}
+      {target && !forecast ? <span className={css(styles.target)}>{tileWords(target)}</span> : null}
     </button>
   );
 }
@@ -668,45 +677,31 @@ function DockTarget({
         ? "HP hidden"
         : `${target.health} HP`;
   return (
-    <HStack as="span" align="center" xstyle={styles.dockTarget}>
+    <span className={css(styles.dockTarget)}>
       {target.type === "unit" ? <UnitSprite badge={target} scale={2} /> : null}
-      <VStack as="span" gap={0} xstyle={styles.dockTargetText}>
-        <Text color="inherit" type="inherit" xstyle={styles.dockTargetName}>
-          {order}
-        </Text>
+      <span className={css(styles.dockTargetText)}>
+        <span className={css(styles.dockTargetName)}>{order}</span>
         {/* One line: the kind first, whole, and then whose it is and the
             health it stands at where there is room, the line hiding each
             where there is not (the sprite's color and digit say them too).
             Each part after the kind brings its own separator, so a part
             dropped leaves nothing at the edge. A key that would read as
             another's names its tile too, ahead of a unit's kind. */}
-        <HStack as="span" wrap="wrap" xstyle={styles.dockTargetOrder}>
+        <span className={css(styles.dockTargetOrder)}>
           {isTileFirst ? (
-            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
-              {tileWords(tile)}
-            </Text>
+            <span className={css(styles.dockTargetPart)}>{tileWords(tile)}</span>
           ) : null}
-          <Text color="inherit" type="inherit" xstyle={styles.dockTargetKind}>
+          <span className={css(styles.dockTargetKind)}>
             {isTileFirst ? `· ${target.name}` : target.name}
-          </Text>
+          </span>
           {tile === null || isTileFirst ? null : (
-            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
-              · {tileWords(tile)}
-            </Text>
+            <span className={css(styles.dockTargetPart)}>· {tileWords(tile)}</span>
           )}
-          {owner === null ? null : (
-            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
-              · {owner}
-            </Text>
-          )}
-          {health === null ? null : (
-            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
-              · {health}
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </HStack>
+          {owner === null ? null : <span className={css(styles.dockTargetPart)}>· {owner}</span>}
+          {health === null ? null : <span className={css(styles.dockTargetPart)}>· {health}</span>}
+        </span>
+      </span>
+    </span>
   );
 }
 
@@ -783,10 +778,10 @@ interface Unloading {
 function CargoSprite({ cargo }: { cargo: CargoBadge }) {
   const mark = cargo.lowFuel ? "LowFuel.png" : cargo.lowAmmo ? "LowAmmo.png" : null;
   return (
-    <Stack as="span" xstyle={styles.cargo}>
+    <span className={css(styles.cargo)}>
       <UnitSprite badge={cargo} scale={2} />
-      {mark ? <UiSprite name={mark} scale={2} xstyle={styles.cargoMark} /> : null}
-    </Stack>
+      {mark ? <UiSprite name={mark} scale={2} css={styles.cargoMark} /> : null}
+    </span>
   );
 }
 
@@ -814,20 +809,18 @@ function UnloadCommit({
           ? `Unload ${aimAnnouncement(unloading.option.cargo, unloading.aim)}`
           : "Unload, no tile aimed"
       }
+      data-menu-row=""
       onClick={onCommit}
       onPointerMove={isWide ? undefined : followPointerCursor}
       type="button"
-      {...stylex.props(
-        menuRowMarker,
+      className={css(
         boardMenuStyles.row,
         isWide && styles.dockRow,
         isAimed ? styles.rowAimed : boardMenuStyles.rowInert,
       )}
     >
       <MenuCaret isShown={isAimed} />
-      <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-        Unload
-      </Text>
+      <span className={css(boardMenuStyles.rowName)}>Unload</span>
       {isWide ? <CargoSprite cargo={unloading.option.cargo} /> : null}
     </button>
   );
@@ -875,7 +868,7 @@ function OrderDock({
   pending: UnitActionOption | undefined;
   /** The order the board chose for the dock to open on, if any. */
   preselected?: number;
-  ref: RefObject<HTMLElement | null>;
+  ref: RefObject<HTMLDivElement | null>;
   /** False for orders that came back, which leave the keyboard where it is. */
   takesFocus: boolean;
   unloading: Unloading | undefined;
@@ -888,7 +881,7 @@ function OrderDock({
   // that order is lit. Leaving, the board gets the keyboard back rather
   // than the page. The arrows walk the orders alone: Close is a Tab away,
   // and Escape does what it does.
-  const rowsRef = useRef<HTMLElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const isEnabled = disabledReason === undefined;
   const warning = pending ? lastUnitWarning(pending) : null;
   const alike = lookAlikes(options);
@@ -935,22 +928,23 @@ function OrderDock({
       ref={ref}
       role="dialog"
       tabIndex={-1}
-      {...stylex.props(styles.dock, attacker && armyGround.ground(attacker.factionCode))}
+      className={css(styles.dock, attacker && armyGround)}
+      data-army={attacker?.factionCode}
     >
       {announcement}
       {/* Armed in place, the head names the order. A lone order leaves room
           to name the unit, as the desktop menu's head does; more would push
           the dock over the board's foot, where the destination may be. */}
       {unloading ? null : pending ? (
-        <p {...stylex.props(styles.dockHead)}>{pending.name}</p>
+        <p className={css(styles.dockHead)}>{pending.name}</p>
       ) : attacker && options.length === 1 ? (
-        <VStack xstyle={styles.dockHead}>
+        <div className={css({ display: "flex", flexDirection: "column" }, styles.dockHead)}>
           <Attacker badge={attacker} />
-        </VStack>
+        </div>
       ) : null}
-      {isEnabled ? null : <p {...stylex.props(styles.dockNotice)}>{disabledReason}</p>}
-      {warning ? <p {...stylex.props(styles.dockNotice)}>{warning}</p> : null}
-      <Stack as="span" ref={rowsRef} xstyle={styles.dockRows}>
+      {isEnabled ? null : <p className={css(styles.dockNotice)}>{disabledReason}</p>}
+      {warning ? <p className={css(styles.dockNotice)}>{warning}</p> : null}
+      <span ref={rowsRef} className={css(styles.dockRows)}>
         {unloading ? (
           <>
             <UnloadCommit
@@ -962,12 +956,10 @@ function OrderDock({
             <button
               onClick={onBack}
               type="button"
-              {...stylex.props(boardMenuStyles.row, styles.dockRow)}
+              className={css(boardMenuStyles.row, styles.dockRow)}
             >
               <MenuCaret />
-              <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-                Back
-              </Text>
+              <span className={css(boardMenuStyles.rowName)}>Back</span>
             </button>
           </>
         ) : pending ? (
@@ -976,22 +968,20 @@ function OrderDock({
               disabled={!isEnabled}
               onClick={onConfirmPending}
               type="button"
-              {...stylex.props(boardMenuStyles.row, styles.dockRow, styles.rowCommit)}
+              className={css(boardMenuStyles.row, styles.dockRow, styles.rowCommit)}
             >
-              <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-                {pending.name}
-              </Text>
+              <span className={css(boardMenuStyles.rowName)}>{pending.name}</span>
             </button>
             <button
               // A confirmation opens on the safe key.
               autoFocus
               onClick={onCancelPending}
               type="button"
-              {...stylex.props(boardMenuStyles.row, styles.dockRow)}
+              className={css(boardMenuStyles.row, styles.dockRow)}
             >
-              <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+              <span className={css(boardMenuStyles.rowName)}>
                 Keep {attacker?.name ?? "the unit"}
-              </Text>
+              </span>
             </button>
           </>
         ) : (
@@ -1018,278 +1008,241 @@ function OrderDock({
             return row.length === 1 ? (
               keys
             ) : (
-              <Stack as="span" key={row.join("|")} xstyle={styles.dockSplit(row.length)}>
+              <span
+                key={row.join("|")}
+                className={css({ display: "flex", flexDirection: "column" }, styles.dockSplit)}
+                style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}
+              >
                 {keys}
-              </Stack>
+              </span>
             );
           })
         )}
-      </Stack>
+      </span>
       <Button
-        icon={<Icon icon={IconClose} />}
+        icon={<IconClose />}
         isIconOnly
         label="Close the orders"
         onClick={onClose}
         tooltip="Close"
         variant="secondary"
-        xstyle={styles.dockCancel}
+        css={styles.dockCancel}
       />
     </section>
   );
 }
 
-/** The close key at the dock's foot, as wide as it is tall. */
-const DOCK_CLOSE_SIZE = "52px";
-
-/** Two visible frames: halfway, then there. */
-const land = stylex.keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const styles = stylex.create({
-  cargo: {
+const styles = {
+  cargo: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
     flex: "0 0 auto",
-  },
-  // The board's status corner: the bottom left of the sprite.
-  cargoMark: {
-    position: "absolute",
-    insetInlineStart: 0,
-    insetBlockEnd: 0,
-  },
-  // The armed Unload with a tile aimed: chosen, as the caret's row is.
-  rowAimed: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  dockSplit: (columns: number) => ({
-    display: "grid",
-    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-    gap: spacingVars["--spacing-2"],
   }),
-  attackerName: {
+  // The board's status corner: the bottom left of the sprite.
+  cargoMark: css.raw({ position: "absolute", insetInlineStart: "0", insetBlockEnd: "0" }),
+  // The armed Unload with a tile aimed: chosen, as the caret's row is.
+  rowAimed: css.raw({
+    backgroundColor: {
+      base: "mark.wash",
+      _hover: "mark.wash",
+      _focus: "mark.wash",
+      _active: "mark.wash",
+    },
+  }),
+  dockSplit: css.raw({ display: "grid", gap: "2" }),
+  attackerName: css.raw({
     flex: "0 1 auto",
-    minInlineSize: 0,
-    fontSize: awbrnVars.text15,
-    fontWeight: 750,
+    minInlineSize: "0",
+    fontSize: "15",
+    fontWeight: "750",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  orderName: {
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  orderLoss: {
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-    lineHeight: 1.15,
-  },
-  orderBody: {
+  }),
+  orderName: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    flexGrow: "1",
+    minInlineSize: "0",
+  }),
+  orderLoss: css.raw({ fontSize: "13", fontWeight: "650", lineHeight: "1.15" }),
+  orderBody: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
+    gap: "2",
+    flexGrow: "1",
+    minInlineSize: "0",
+  }),
   // A Fire card's figures stand beside its target while the target's longest
   // word still fits there, and under it once it would not.
-  orderBodyWide: {
-    flexWrap: "wrap",
-    gap: spacingVars["--spacing-3"],
-  },
+  orderBodyWide: css.raw({ flexWrap: "wrap", gap: "3" }),
   // Asks of its line no more than its longest word, so the figures wrap
   // under it only when that cannot fit beside them, and never break into it.
-  dockTarget: {
+  dockTarget: css.raw({
+    display: "flex",
+    alignItems: "center",
     flex: "1 1 0",
-    minInlineSize: 0,
-    gap: {
-      default: spacingVars["--spacing-3"],
-      [pageLayout.narrowestPhoneMedia]: spacingVars["--spacing-2"],
-    },
-  },
-  dockTargetText: {
-    minInlineSize: 0,
-  },
+    minInlineSize: "0",
+    gap: { base: "3", _narrowPhone: "2" },
+  }),
+  dockTargetText: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    minInlineSize: "0",
+  }),
   // The order, at the size every other key in the dock names its own. The
   // narrowest card sets it a step smaller.
-  dockTargetName: {
-    fontSize: {
-      default: awbrnVars.text17,
-      [pageLayout.narrowestPhoneMedia]: awbrnVars.text15,
-    },
-    fontWeight: 750,
-    lineHeight: 1.15,
-  },
+  dockTargetName: css.raw({
+    fontSize: { base: "17", _narrowPhone: "15" },
+    fontWeight: "750",
+    lineHeight: "1.15",
+  }),
   // The target, under the order aimed at it, held to one line: a part that
   // wraps falls below it, out of sight. It recedes by opacity, as the
   // forecast's labels do, so it stays legible under the cursor's wash.
-  dockTargetOrder: {
+  dockTargetOrder: css.raw({
+    display: "flex",
+    flexWrap: "wrap",
     // About a space, so a separator sits midway between its two parts.
-    columnGap: spacingVars["--spacing-1"],
+    columnGap: "1",
     maxBlockSize: "1.15em",
     overflow: "hidden",
-    lineHeight: 1.15,
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-    opacity: 0.8,
-  },
+    lineHeight: "1.15",
+    fontSize: "13",
+    fontWeight: "650",
+    opacity: "0.8",
+  }),
   // The kind is never cut: a Fire key above the foot has the width for the
   // longest whole at the narrowest phone, and only the parts after the kind
   // give way. The ellipsis is a last resort, never reached by a unit's kind.
   // A key whose tile leads is the exception: there the kind, the same on each
   // such key and drawn by the art, wraps out of sight first.
-  dockTargetKind: {
-    minInlineSize: 0,
+  dockTargetKind: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  dockTargetPart: {
-    flexShrink: 0,
-    whiteSpace: "nowrap",
-  },
-  dockOrder: {
-    minBlockSize: "56px",
-  },
-  dock: {
-    animationName: {
-      default: land,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
+  }),
+  dockTargetPart: css.raw({ flexShrink: "0", whiteSpace: "nowrap" }),
+  dockOrder: css.raw({ minBlockSize: "56px" }),
+  dock: css.raw({
+    animationName: { base: "appear", _reducedMotion: "none" },
     animationDuration: "90ms",
-    animationTimingFunction: awbrnVars.easeStep,
+    animationTimingFunction: "step",
     display: "flex",
     alignItems: "flex-end",
     // It fills the tile row and the dock it stands over, its rows at the foot.
     alignContent: "flex-end",
-    flexGrow: 1,
+    flexGrow: "1",
     flexWrap: "wrap",
-    gap: spacingVars["--spacing-2"],
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
-    backgroundColor: awbrnVars.ink900,
-    color: colorVars["--color-text-primary"],
+    gap: "2",
+    paddingBlock: "2.5",
+    paddingInline: "3",
+    paddingBlockEnd: "[calc({spacing.3} + env(safe-area-inset-bottom, 0px))]",
+    backgroundColor: "ink.900",
+    color: "text",
     // The dock takes the keyboard without a ring when a finger opened it.
     outline: "none",
-  },
+  }),
   // One track no wider than the space beside the close key, which stands at
   // the foot. A Fire key above the foot reaches over the close key's column
   // (`dockOverClose`); past that, a Fire card's target line gives way
   // (`dockTargetOrder`) rather than run under it.
-  dockRows: {
+  dockRows: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
-    gap: spacingVars["--spacing-2"],
-    flexGrow: 1,
-    flexBasis: 0,
-    minInlineSize: 0,
-  },
-  dockRow: {
+    gap: "2",
+    flexGrow: "1",
+    flexBasis: "0",
+    minInlineSize: "0",
+  }),
+  dockRow: css.raw({
     minBlockSize: "52px",
-    borderRadius: radiusVars["--radius-element"],
-    borderBlockStartWidth: 0,
+    borderBlockStartWidth: { base: "0", _firstChild: "0" },
     backgroundColor: {
-      default: awbrnVars.paperWell,
-      ":focus": awbrnVars.markWash,
-      ":active": awbrnVars.markWash,
+      base: "paper.well",
+      _focus: "mark.wash",
+      _active: "mark.wash",
+      _hover: "paper.well",
     },
-    fontSize: awbrnVars.text17,
-  },
+    fontSize: "17",
+  }),
   // Outlined on the dock's own ground: red words do not read on a lighter one.
-  dockDestructive: {
-    backgroundColor: { default: "transparent", ":focus": awbrnVars.markWash },
+  dockDestructive: css.raw({
+    backgroundColor: {
+      base: "transparent",
+      _focus: "mark.wash",
+      _hover: "transparent",
+      _active: "transparent",
+    },
     boxShadow: "inset 0 0 0 2px currentColor",
-  },
+  }),
   // The first order offered is the likely one, and the white key.
-  dockLead: {
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.ink900,
-    fontWeight: 850,
-    outline: {
-      default: "none",
-      ":focus-visible": `2px solid ${awbrnVars.ink900}`,
-    },
+  dockLead: css.raw({
+    backgroundColor: { base: "mark", _hover: "mark", _focus: "mark", _active: "mark" },
+    color: "ink.900",
+    fontWeight: "850",
+    outline: { base: "none", _focusVisible: "2px solid {colors.ink.900}" },
     outlineOffset: "-5px",
-  },
+  }),
   // Three keys share a 360px row, so none can spare the caret's slot.
-  dockKeyCompact: {
-    paddingInlineEnd: awbrnVars.spacing2_5,
-  },
-  dockCancel: {
-    flexShrink: 0,
-    inlineSize: DOCK_CLOSE_SIZE,
-    minInlineSize: DOCK_CLOSE_SIZE,
-    blockSize: DOCK_CLOSE_SIZE,
-    paddingInline: 0,
-  },
-  dockOverClose: {
-    inlineSize: `calc(100% + ${DOCK_CLOSE_SIZE} + ${spacingVars["--spacing-2"]})`,
-  },
-  dockNotice: {
-    flexBasis: "100%",
-    margin: 0,
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text13,
-  },
+  dockKeyCompact: css.raw({ paddingInlineEnd: "2.5" }),
+  dockCancel: css.raw({
+    flexShrink: "0",
+    inlineSize: "52px",
+    minInlineSize: "52px",
+    blockSize: { base: "52px", _coarse: "52px" },
+    paddingInline: "0",
+  }),
+  dockOverClose: css.raw({ inlineSize: "calc(100% + 52px + {spacing.2})" }),
+  dockNotice: css.raw({ flexBasis: "100%", margin: "0", color: "text.secondary", fontSize: "13" }),
   // An order that destroys something reads in the error color, but under the cursor's fill.
-  rowDestructive: {
-    color: {
-      default: colorVars["--color-error"],
-      ":focus": colorVars["--color-on-accent"],
-    },
-  },
+  rowDestructive: css.raw({ color: { base: "danger", _focus: "mark.on" } }),
   // The armed commit: Danger, filled now that the order is armed (it was
   // outlined in the list). It is the last press before a unit is gone, so the
   // cursor on it is a ring, not the wash every other row wears.
-  rowCommit: {
-    backgroundColor: colorVars["--color-error"],
-    color: colorVars["--color-on-error"],
-    outline: {
-      default: "none",
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
+  rowCommit: css.raw({
+    backgroundColor: { base: "danger", _hover: "danger", _focus: "danger", _active: "danger" },
+    color: "mark.on",
+    outline: { base: "none", _focusVisible: "2px solid {colors.mark}" },
     outlineOffset: "-4px",
-  },
-  dockHead: {
+  }),
+  dockHead: css.raw({
     flexBasis: "100%",
-    margin: 0,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text15,
-    fontWeight: 750,
-  },
+    margin: "0",
+    color: "text",
+    fontSize: "15",
+    fontWeight: "750",
+  }),
   // The rule the list draws between rows is soft enough to walk past. This one
   // is the frame's own rule, so the last order is visibly apart from Wait
   // rather than the next line under it.
-  rowSeparated: {
-    borderBlockStartWidth: borderVars["--border-width"],
+  rowSeparated: css.raw({
+    borderBlockStartWidth: { base: "1px", _firstChild: "1px" },
     borderBlockStartStyle: "solid",
-    borderBlockStartColor: colorVars["--color-border-emphasized"],
-  },
-  heading: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 750,
-  },
+    borderBlockStartColor: "rule.strong",
+  }),
+  heading: css.raw({ textStyle: "label", color: "text", fontSize: "15", fontWeight: "750" }),
   // Which tile this order acts on, when the order alone does not say.
-  target: {
+  target: css.raw({
     flex: "0 0 auto",
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
+    fontSize: "13",
     letterSpacing: "0.06em",
     fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-secondary"],
-  },
-});
+    color: "text.secondary",
+  }),
+};
 
 /** The unit whose orders these are, at the head of its menu. */
 function Attacker({ badge }: { badge: UnitBadge }) {
   return (
-    <HStack align="center" gap={2}>
+    <HStack align="center" gap="2">
       <UnitSprite badge={badge} scale={1} />
-      <Text color="inherit" type="inherit" xstyle={styles.attackerName}>
-        {badge.name}
-      </Text>
+      <span className={css(styles.attackerName)}>{badge.name}</span>
     </HStack>
   );
 }

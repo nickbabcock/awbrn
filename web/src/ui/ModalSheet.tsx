@@ -1,25 +1,13 @@
-import { Text } from "@astryxdesign/core/Text";
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
-import { Dialog } from "@astryxdesign/core/Dialog";
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import {
-  colorVars,
-  durationVars,
-  spacingVars,
-  textSizeVars,
-  typeScaleVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { use, useId, type ReactNode } from "react";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { Dialog } from "@ark-ui/react/dialog";
+import { use, type ReactNode } from "react";
+import { armyGround, armyHead, SheetArmy } from "#/ui/army.ts";
+import { BottomSheet, scrim } from "#/ui/BottomSheet.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { IconClose } from "#/ui/icons.tsx";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
+import { Layer } from "#/ui/Layer.tsx";
+import { useBackCloses } from "#/ui/useBackCloses.ts";
+import { css } from "#styled/css";
 
 /**
  * A dialog on desktop and a bottom sheet on a compact touch screen. A
@@ -56,77 +44,44 @@ export function ModalSheet({
   width?: number;
 }) {
   const isCompactTouch = useCompactTouch();
-  const titleId = useId();
-  const army = use(SheetArmy);
+  const armyCode = use(SheetArmy) ?? undefined;
+  const isDismissable = purpose === "info";
+
+  // A bottom sheet closes itself.
+  useBackCloses(isOpen && !isCompactTouch, () => onOpenChange(false));
 
   const content = (
-    <VStack
-      gap={0}
-      xstyle={[!isCompactTouch && styles.scroller, army !== null && armyGround.ground(army)]}
+    <div
+      className={css(styles.scroller, armyCode !== undefined && armyGround)}
+      data-army={armyCode}
     >
-      <HStack
-        align="center"
-        gap={3}
-        justify="between"
-        xstyle={[styles.head, army !== null && armyGround.head(army)]}
-      >
-        {head ?? (
-          <HStack align="center" gap={2} xstyle={styles.headTitle}>
-            <Heading
-              accessibilityLevel={2}
-              color="inherit"
-              id={titleId}
-              level={4}
-              xstyle={styles.title}
-            >
-              {titleContent ?? title}
-            </Heading>
-          </HStack>
-        )}
+      <div className={css(styles.head, armyCode !== undefined && armyHead)}>
+        {head ?? <h2 className={css(styles.title)}>{titleContent ?? title}</h2>}
         {hasCloseKey ? (
           <Button
-            icon={<Icon icon={IconClose} />}
+            css={css.raw({ color: "inherit" })}
+            icon={<IconClose />}
             isIconOnly
             label="Close"
             onClick={() => onOpenChange(false)}
             variant="ghost"
-            xstyle={styles.close}
           />
         ) : null}
-      </HStack>
-      <VStack gap={0} xstyle={styles.body}>
-        {children}
-      </VStack>
+      </div>
+      <div className={css({ backgroundColor: "sheet" })}>{children}</div>
       {footer ? (
-        <HStack
-          align="center"
-          gap={2}
-          justify="end"
-          wrap="wrap"
-          xstyle={[styles.footer, isFootStacked && styles.footerStacked]}
-        >
-          {footer}
-        </HStack>
+        <div className={css(styles.footer, isFootStacked && styles.footerStacked)}>{footer}</div>
       ) : null}
-    </VStack>
+    </div>
   );
 
   if (isCompactTouch) {
     return (
       <BottomSheet
-        height="hug"
+        isDismissable={isDismissable}
         isOpen={isOpen}
         label={title}
         onOpenChange={onOpenChange}
-        padding={0}
-        purpose={purpose}
-        xstyle={[
-          styles.sheetPanel,
-          Boolean(footer) && styles.sheetPanelUnderFooter,
-          army !== null && armyGround.panel(army),
-          overlayMotion.sheet,
-          !isOpen && overlayMotion.sheetLeaving,
-        ]}
       >
         {content}
       </BottomSheet>
@@ -134,19 +89,26 @@ export function ModalSheet({
   }
 
   return (
-    <Dialog
-      aria-label={head ? title : undefined}
-      aria-labelledby={head ? undefined : titleId}
-      isOpen={isOpen}
-      maxHeight={`calc(100dvh - ${spacingVars["--spacing-8"]})`}
-      onOpenChange={onOpenChange}
-      padding={0}
-      purpose={purpose}
-      width={width}
-      xstyle={[overlayMotion.dialog, isOpen && overlayMotion.dialogOpen]}
+    <Dialog.Root
+      closeOnInteractOutside={isDismissable}
+      lazyMount
+      onOpenChange={({ open }) => onOpenChange(open)}
+      open={isOpen}
+      unmountOnExit
     >
-      {content}
-    </Dialog>
+      <Layer>
+        <Dialog.Backdrop className={css(scrim)} />
+        <Dialog.Positioner className={css(styles.positioner)}>
+          <Dialog.Content
+            aria-label={title}
+            className={css(styles.dialog)}
+            style={{ inlineSize: width }}
+          >
+            {content}
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Layer>
+    </Dialog.Root>
   );
 }
 
@@ -167,123 +129,111 @@ export function MenuRow({
       disabled={isDisabled}
       onClick={onClick}
       type="button"
-      {...stylex.props(styles.row, isDisabled && styles.rowOff)}
+      className={css(styles.row, isDisabled && styles.rowOff)}
     >
-      <Stack aria-hidden="true" as="span" xstyle={styles.rowIcon}>
+      <span aria-hidden="true" className={css(styles.rowIcon)}>
         {icon}
-      </Stack>
-      <Text type="inherit">{label}</Text>
+      </span>
+      <span>{label}</span>
     </button>
   );
 }
 
-const styles = stylex.create({
-  // Astryx cuts off a dialog's content where it is taller than the dialog; a bottom sheet scrolls its own.
-  scroller: {
-    minBlockSize: 0,
-    overflowY: "auto",
-    overscrollBehavior: "contain",
-  },
+const styles = {
+  positioner: css.raw({
+    position: "fixed",
+    inset: "0",
+    zIndex: "50",
+    display: "grid",
+    placeItems: "center",
+  }),
+  dialog: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    minInlineSize: "0",
+    maxInlineSize: "calc(100vw - 32px)",
+    maxBlockSize: "calc(100dvh - 32px)",
+    backgroundColor: "sheet",
+    boxShadow: "{shadows.float}",
+    color: "text",
+    outlineStyle: "none",
+    animationDuration: { base: "120ms", _closed: "90ms" },
+    animationName: {
+      _open: "appear",
+      _closed: "vanish",
+      _reducedMotion: { _open: "none", _closed: "none" },
+    },
+    animationTimingFunction: "step",
+  }),
+  scroller: css.raw({ minBlockSize: "0", overflowY: "auto", overscrollBehavior: "contain" }),
   // The head holds still while a long body scrolls under it, so a sheet's
   // tabs and close key stay in reach.
-  head: {
+  head: css.raw({
     position: "sticky",
-    insetBlockStart: 0,
-    zIndex: 2,
-    minBlockSize: awbrnVars.sheetHead,
-    flexShrink: 0,
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInlineStart: awbrnVars.spacing4_5,
-    paddingInlineEnd: spacingVars["--spacing-1-5"],
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  // In a bottom sheet the grip sits on the ink head, so the panel is ink and
-  // the body lays paper over it.
-  sheetPanel: {
-    backgroundColor: awbrnVars.ink900,
-    [colorVars["--color-background-surface"]]: awbrnVars.ink900,
-  },
-  // Astryx pads the panel by the home-indicator inset, below the content. Under
-  // a footer that band is the foot's, so it runs to the screen's edge; the grip
-  // still paints the surface (ink).
-  sheetPanelUnderFooter: {
-    backgroundColor: awbrnVars.sheet,
-  },
-  body: {
-    backgroundColor: awbrnVars.sheet,
-    [colorVars["--color-background-surface"]]: awbrnVars.sheet,
-  },
-  headTitle: {
-    minInlineSize: 0,
-  },
-  title: {
-    minInlineSize: 0,
-    fontSize: "24px",
+    insetBlockStart: "0",
+    zIndex: "2",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "3",
+    minBlockSize: "{sizes.sheetHead}",
+    paddingBlock: "2.5",
+    paddingInlineStart: "4.5",
+    paddingInlineEnd: "1.5",
+    backgroundColor: "ink.900",
+    color: "text",
+  }),
+  title: css.raw({
+    minInlineSize: "0",
+    margin: "0",
+    color: "inherit",
+    fontSize: "24",
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.025em",
-    lineHeight: 1.15,
+    lineHeight: "1.15",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  close: {
-    color: "inherit",
-  },
-  footer: {
-    paddingBlock: `${spacingVars["--spacing-1"]} ${spacingVars["--spacing-4"]}`,
-    paddingInline: awbrnVars.spacing4_5,
-    backgroundColor: awbrnVars.sheet,
-  },
+  }),
+  footer: css.raw({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: "2",
+    paddingBlockStart: "1",
+    paddingBlockEnd: "4",
+    paddingInline: "4.5",
+    backgroundColor: "sheet",
+  }),
   // In DOM order the safe key still comes first, for the keyboard and the
   // focus it opens on.
-  footerStacked: {
-    flexDirection: "column-reverse",
-    alignItems: "stretch",
-  },
-  row: {
+  footerStacked: css.raw({ flexDirection: "column-reverse", alignItems: "stretch" }),
+  row: css.raw({
     display: "grid",
-    gridTemplateColumns: `${spacingVars["--spacing-5"]} minmax(0, 1fr) auto`,
+    gridTemplateColumns: "20px minmax(0, 1fr) auto",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     inlineSize: "100%",
-    minBlockSize: {
-      default: "48px",
-      "@media (pointer: coarse)": "56px",
-    },
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: awbrnVars.spacing4_5,
+    minBlockSize: { base: "48px", _coarse: "56px" },
+    paddingBlock: "2",
+    paddingInline: "4.5",
     borderStyle: "none",
-    backgroundColor: {
-      default: awbrnVars.sheet,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-      ":active": awbrnVars.paperWell,
-    },
+    backgroundColor: { base: "sheet", _hover: "paper.well", _active: "paper.well" },
     color: "inherit",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: {
-      default: typeScaleVars["--text-body-size"],
-      "@media (pointer: coarse)": textSizeVars["--font-size-lg"],
-    },
-    fontWeight: typeScaleVars["--text-label-weight"],
+    fontSize: { base: "15", _coarse: "18" },
+    fontWeight: "650",
     textAlign: "start",
     cursor: "pointer",
     transitionProperty: "background-color",
-    transitionDuration: {
-      default: durationVars["--duration-fast"],
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-  },
-  rowOff: {
-    backgroundColor: awbrnVars.sheet,
-    color: awbrnVars.textTertiary,
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "step",
+  }),
+  rowOff: css.raw({
+    backgroundColor: { base: "sheet", _hover: "sheet", _active: "sheet" },
+    color: "text.tertiary",
     cursor: "not-allowed",
-  },
-  rowIcon: {
-    display: "inline-grid",
-    placeItems: "center",
-    color: colorVars["--color-text-secondary"],
-  },
-});
+  }),
+  rowIcon: css.raw({ display: "inline-grid", placeItems: "center", color: "text.secondary" }),
+};

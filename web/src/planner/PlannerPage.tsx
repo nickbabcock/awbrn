@@ -1,13 +1,7 @@
-import { Card } from "@astryxdesign/core/Card";
-import { FileInput } from "@astryxdesign/core/FileInput";
-import { Grid } from "@astryxdesign/core/Grid";
-import { useAnnounce } from "@astryxdesign/core/hooks";
-import { Selector } from "@astryxdesign/core/Selector";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import * as stylex from "@stylexjs/stylex";
+import { FileInput } from "#/ui/FileInput.tsx";
+import { useAnnounce } from "#/ui/announce.ts";
+import { Select } from "#/ui/Select.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
@@ -16,7 +10,7 @@ import { EngineFailedNotice, PlannerErrorNotice } from "#/components/FailureNoti
 import { CoArt } from "#/components/CoArt.tsx";
 import { StandbyBoard } from "#/components/StandbyBoard.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
-import { armyGround } from "#/ui/armyGround.ts";
+import { armyGround, armyHead } from "#/ui/army.ts";
 import { IconCheck } from "#/ui/icons.tsx";
 import { PlannerBoard } from "./PlannerBoard.tsx";
 import { coRoster } from "#/co_roster.ts";
@@ -26,11 +20,9 @@ import {
   useReplayRunner,
 } from "#/engine/runtime_context.tsx";
 import { frontShape } from "#/play/front_shape.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { teamLabel } from "#/matches/teams.ts";
 import { takePlannerFile } from "#/planner/planner_handoff.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import {
@@ -43,7 +35,8 @@ import {
 } from "./planner_seats.ts";
 import type { PlannerLuck } from "#/engine/worker_module.ts";
 import type { MovePlannerSummary } from "#/wasm/awbrn_wasm.js";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 const NO_CO_LABEL = "No CO";
 const NO_PREVIEW_LABEL = "None";
@@ -114,8 +107,7 @@ export function PlannerPage() {
     setError(cause instanceof Error ? cause.message : fallback);
   }, []);
 
-  async function handlePlannerFileChange(files: File | File[] | null) {
-    const file = Array.isArray(files) ? files[0] : files;
+  async function handlePlannerFileChange(file: File) {
     // Only a newer file makes this read stale. A game link changed during the
     // read makes the game that was waiting stale, not the file.
     const fileChange = ++plannerFileChanges.current;
@@ -127,7 +119,6 @@ export function PlannerPage() {
     setPreviewedPlayerId("");
     setSeats({});
     setFilledFrom(null);
-    if (!file) return;
 
     try {
       const data = new Uint8Array(await file.arrayBuffer());
@@ -200,9 +191,9 @@ export function PlannerPage() {
 
   const previewSelector =
     strikeArmies.length > 0 ? (
-      <Selector
+      <Select
         label="Preview missiles of"
-        labelTooltip="The board shows where this army's missiles would land if its super power started now, on every army's turn."
+        labelTip="The board shows where this army's missiles would land if its super power started now, on every army's turn."
         onChange={(value) =>
           changePreview(
             String(strikeArmies.find((player) => player.factionName === value)?.playerId ?? ""),
@@ -348,7 +339,7 @@ export function PlannerPage() {
 
   return (
     <Page>
-      <VStack gap={6}>
+      <Stack gap="6">
         <PageHeader title="Plan a turn" />
 
         {engineFailure ? (
@@ -361,20 +352,20 @@ export function PlannerPage() {
         ) : null}
 
         <StandbyBoard runner={runner} />
-        <Grid align="start" gap={4} xstyle={styles.layout}>
+        <div className={css(styles.layout)}>
           {planner ? null : (
-            <Stack xstyle={styles.stage}>
+            <div className={css(styles.stage)}>
               <BothSides />
-            </Stack>
+            </div>
           )}
-          <VStack as="section" aria-label="Planner setup" gap={4} xstyle={styles.setup}>
-            <Card padding={4}>
-              <VStack gap={4}>
-                <VStack gap={2}>
+          <section aria-label="Planner setup" className={css(styles.setup)}>
+            <div className={css({ padding: "4", backgroundColor: "sheet" })}>
+              <Stack gap="4">
+                <Stack gap="2">
                   <TextInput
                     autoCapitalize="none"
                     enterKeyHint="go"
-                    hasAutoCorrect={false}
+                    autoCorrect="off"
                     inputMode="url"
                     label="AWBW game"
                     onChange={(link) => {
@@ -386,9 +377,9 @@ export function PlannerPage() {
                     }}
                     onEnter={() => void fillFromAwbwGame()}
                     placeholder="Game link or ID"
-                    status={
+                    error={
                       isGameLinkSent && gameLink.trim() !== "" && gameId === null
-                        ? { type: "error", message: "Enter an AWBW game link or game ID." }
+                        ? "Enter an AWBW game link or game ID."
                         : undefined
                     }
                     value={gameLink}
@@ -400,21 +391,24 @@ export function PlannerPage() {
                     label="Fill from AWBW game"
                     variant="secondary"
                   />
-                  {filledFrom ? <Text type="supporting">{filledFrom}</Text> : null}
-                </VStack>
+                  {filledFrom ? (
+                    <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+                      {filledFrom}
+                    </span>
+                  ) : null}
+                </Stack>
                 <FileInput
-                  accept=".json"
-                  changeAction={handlePlannerFileChange}
+                  extension=".json"
                   label="Planner file"
-                  onChange={(files) =>
-                    setPlannerFile(Array.isArray(files) ? (files[0] ?? null) : files)
-                  }
+                  onChange={(file) => {
+                    setPlannerFile(file);
+                    void handlePlannerFileChange(file);
+                  }}
                   value={plannerFile}
-                  width="100%"
                 />
                 {planner ? (
                   <>
-                    <VStack gap={1}>
+                    <Stack gap="1">
                       <TextInput
                         enterKeyHint="go"
                         inputMode="numeric"
@@ -422,14 +416,10 @@ export function PlannerPage() {
                         label="AWBW map ID"
                         onChange={setMapId}
                         onEnter={() => void openBoard()}
-                        status={
-                          mapId !== "" && !isMapIdValid
-                            ? { type: "error", message: "Enter a whole number." }
-                            : undefined
-                        }
+                        error={mapId !== "" && !isMapIdValid ? "Enter a whole number." : undefined}
                         value={mapId}
                       />
-                    </VStack>
+                    </Stack>
                     {previewSelector}
                     <Button
                       clickAction={openBoard}
@@ -439,11 +429,11 @@ export function PlannerPage() {
                     />
                   </>
                 ) : null}
-              </VStack>
-            </Card>
-          </VStack>
+              </Stack>
+            </div>
+          </section>
           {planner ? (
-            <Grid aria-label="Army to plan" gap={2} role="group" xstyle={styles.armies}>
+            <div aria-label="Army to plan" role="group" className={css(styles.armies)}>
               {planner.summary.players.map((player) => (
                 <ArmyRow
                   isPlanned={firstPlayerId === String(player.playerId)}
@@ -455,10 +445,10 @@ export function PlannerPage() {
                   seat={seatFor(player.playerId)}
                 />
               ))}
-            </Grid>
+            </div>
           ) : null}
-        </Grid>
-      </VStack>
+        </div>
+      </Stack>
     </Page>
   );
 }
@@ -502,22 +492,31 @@ const SIDES = [
 /** In the board's place until there is one: the two sides the page moves for. */
 function BothSides() {
   return (
-    <VStack aria-hidden="true" gap={0} xstyle={styles.sides}>
+    <div aria-hidden="true" className={css(styles.sides)}>
       {SIDES.map(({ army, co, desk, side }) => (
         <Fragment key={army}>
-          <VStack
-            xstyle={styles.side(
-              factionColorVar(army, "accent"),
-              frontShape(desk, side),
-              frontShape([3, 4, 3, 3, 2, 3], side),
+          <div
+            data-army={army}
+            className={css(
+              { display: "flex", flexDirection: "column" },
+              {
+                position: "absolute",
+                inset: "0",
+                backgroundColor: "army.accent",
+                clipPath: { base: "var(--desk)", _phone: "var(--phone)" },
+              },
             )}
+            style={{
+              "--desk": frontShape(desk, side),
+              "--phone": frontShape([3, 4, 3, 3, 2, 3], side),
+            }}
           />
-          <VStack xstyle={[styles.stand, side === "near" ? styles.standNear : styles.standFar]}>
+          <div className={css(styles.stand, side === "near" ? styles.standNear : styles.standFar)}>
             <CoArt coKey={co} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
-          </VStack>
+          </div>
         </Fragment>
       ))}
-    </VStack>
+    </div>
   );
 }
 
@@ -552,21 +551,24 @@ function ArmyRow({
   const code = player.factionCode;
   const team = teamLabel(player.team);
   return (
-    <VStack gap={0} xstyle={armyGround.ground(code)}>
+    <div
+      className={css({ display: "flex", flexDirection: "column", gap: "0" }, armyGround)}
+      data-army={code}
+    >
       <button
         aria-label={`Plan ${player.factionName}'s turn`}
         aria-pressed={isPlanned}
         onClick={onPlan}
         type="button"
-        {...stylex.props(styles.armyHead, isPlanned && armyGround.head(code))}
+        className={css(styles.armyHead, isPlanned && armyHead)}
       >
         <FactionCrest factionCode={code} size={14} />
         <b>{player.factionName}</b>
         {team ? <span>{team}</span> : null}
-        {isPlanned ? <Icon icon={IconCheck} xstyle={styles.planned} /> : null}
+        {isPlanned ? <IconCheck size={20} className={css(styles.planned)} /> : null}
       </button>
-      <VStack gap={2} padding={3}>
-        <Selector
+      <div className={css({ display: "flex", flexDirection: "column", gap: "2", padding: "3" })}>
+        <Select
           isLabelHidden
           label={`${player.factionName} CO`}
           onChange={(value) =>
@@ -576,17 +578,13 @@ function ArmyRow({
           size="sm"
           value={coRoster.find((co) => co.awbwId === seat.coId)?.displayName ?? NO_CO_LABEL}
         />
-        <HStack gap={2}>
+        <HStack gap="2">
           <TextInput
             inputMode="numeric"
             label="Funds"
             onChange={(funds) => onChange({ funds })}
             size="sm"
-            status={
-              isWholeNumber(seat.funds)
-                ? undefined
-                : { type: "error", message: "Enter a whole number." }
-            }
+            error={isWholeNumber(seat.funds) ? undefined : "Enter a whole number."}
             value={seat.funds}
           />
           <TextInput
@@ -594,80 +592,81 @@ function ArmyRow({
             label="Power stars"
             onChange={(powerStars) => onChange({ powerStars, importedCharge: undefined })}
             size="sm"
-            status={
-              isStarCount(seat.powerStars)
-                ? undefined
-                : { type: "error", message: "Enter a number of stars." }
-            }
+            error={isStarCount(seat.powerStars) ? undefined : "Enter a number of stars."}
             value={seat.powerStars}
           />
         </HStack>
         {seat.powerUses > 0 || seat.powerOn !== "none" ? (
-          <Text type="supporting">{powerHistory(seat)}</Text>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            {powerHistory(seat)}
+          </span>
         ) : null}
-      </VStack>
-    </VStack>
+      </div>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  layout: {
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr)",
-      [pageLayout.desktopMedia]: "minmax(0, 1fr) 340px",
-    },
-  },
-  stage: {
+const styles = {
+  layout: css.raw({
+    display: "grid",
+    gap: "4",
+    alignItems: "flex-start",
+    gridTemplateColumns: { base: "minmax(0, 1fr)", _desktop: "minmax(0, 1fr) 340px" },
+  }),
+  stage: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
     aspectRatio: "3 / 2",
-  },
+  }),
   // Beside the armies on a desk, and before them on a phone.
-  setup: {
-    gridColumn: { default: null, [pageLayout.desktopMedia]: "2" },
-    gridRow: { default: null, [pageLayout.desktopMedia]: "1" },
-  },
-  armies: {
+  setup: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "4",
+    gridColumn: { _desktop: "2" },
+    gridRow: { _desktop: "1" },
+  }),
+  armies: css.raw({
+    display: "grid",
+    gap: "2",
     gridTemplateColumns: "repeat(auto-fill, minmax(min(280px, 100%), 1fr))",
-  },
-  armyHead: {
+  }),
+  armyHead: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "8px",
+    gap: "2",
     minBlockSize: "44px",
-    paddingInline: "12px",
+    paddingInline: "3",
     borderStyle: "none",
-    backgroundColor: awbrnVars.paperWell,
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: "inherit",
-    fontSize: awbrnVars.text15,
+    backgroundColor: "paper.well",
+    color: "text",
+    fontSize: "15",
     textAlign: "start",
     cursor: "pointer",
     outlineColor: "currentColor",
     outlineOffset: "-4px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  planned: {
-    marginInlineStart: "auto",
-  },
-  sides: {
-    position: "absolute",
-    inset: 0,
-    overflow: "hidden",
-    backgroundColor: awbrnVars.ink800,
-  },
-  side: (color: string, desk: string, phone: string) => ({
-    position: "absolute",
-    inset: 0,
-    backgroundColor: color,
-    clipPath: { default: desk, [pageLayout.phoneMedia]: phone },
   }),
-  stand: {
+  planned: css.raw({ marginInlineStart: "auto" }),
+  sides: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
-    insetBlockStart: { default: "22%", [pageLayout.phoneMedia]: "18%" },
-    inlineSize: 0,
-    blockSize: 0,
-  },
-  standNear: { insetInlineStart: { default: "22%", [pageLayout.phoneMedia]: "24%" } },
-  standFar: { insetInlineStart: { default: "78%", [pageLayout.phoneMedia]: "76%" } },
-});
+    inset: "0",
+    overflow: "hidden",
+    backgroundColor: "ink.800",
+  }),
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: "absolute",
+    insetBlockStart: { base: "22%", _phone: "18%" },
+    inlineSize: "0",
+    blockSize: "0",
+  }),
+  standNear: css.raw({ insetInlineStart: { base: "22%", _phone: "24%" } }),
+  standFar: css.raw({ insetInlineStart: { base: "78%", _phone: "76%" } }),
+};

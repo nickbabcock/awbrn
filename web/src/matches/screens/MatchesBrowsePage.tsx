@@ -1,7 +1,4 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack } from "@astryxdesign/core/Stack";
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
@@ -9,10 +6,13 @@ import { bandList } from "#/play/FinishedBand.tsx";
 import { boutGrid } from "#/play/Bout.tsx";
 import { LobbyBout } from "#/play/LobbyBout.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { RouterButton } from "#/ui/links.tsx";
+import { Banner } from "#/ui/Banner.tsx";
+import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { IconPlus } from "#/ui/icons.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
+import { css } from "#styled/css";
+import { HStack } from "#styled/jsx";
 
 /** How many tiles the list shows before the fold. */
 const ABOVE_FOLD_TILES = 6;
@@ -35,7 +35,7 @@ export function MatchesBrowsePage() {
         <EmptySheet
           action={
             <RouterButton
-              icon={<Icon icon={IconPlus} />}
+              icon={<IconPlus />}
               label="New match"
               to="/matches/new"
               variant="secondary"
@@ -45,7 +45,7 @@ export function MatchesBrowsePage() {
           title="Nobody is waiting"
         />
       ) : (
-        <section aria-label="Open lobbies" {...stylex.props(boutGrid.grid, bandList.bleed)}>
+        <section aria-label="Open lobbies" className={css(boutGrid.grid, bandList.bleed)}>
           {lobbies.map((lobby, index) => (
             <LobbyBout
               isAboveFold={index < ABOVE_FOLD_TILES}
@@ -58,7 +58,7 @@ export function MatchesBrowsePage() {
       )}
 
       {browseQuery.isFetchNextPageError ? (
-        <ProblemBanner onRetry={handleLoadMore} title="More lobbies failed to load" />
+        <Banner onRetry={handleLoadMore} title="More lobbies failed to load" />
       ) : null}
 
       {lobbies.length > 0 && browseQuery.hasNextPage ? (
@@ -79,18 +79,13 @@ function EmptyArt() {
   const left = unitSpriteStyle("infantry", "os", 2);
   const right = unitSpriteStyle("infantry", "bm", 2);
   return (
-    <HStack as="span" aria-hidden="true" xstyle={styles.art}>
-      {/* Crops of the sprite atlas, placed by an inline style object that no
-          Astryx component takes. */}
+    <span aria-hidden="true" className={css(styles.art)}>
       {left ? <span style={left} /> : null}
       {right ? <span style={right} /> : null}
-    </HStack>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  art: {
-    display: "flex",
-    gap: "4px",
-  },
-});
+const styles = {
+  art: css.raw({ display: "flex", gap: "1" }),
+};

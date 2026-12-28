@@ -1,5 +1,3 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   frontGround,
@@ -8,8 +6,7 @@ import {
   type FrontSide,
   type FrontStop,
 } from "#/matches/components/moving_front.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
+import { css } from "#styled/css";
 
 /** How a front moves over its area. Without `stops` it stands where it is. */
 export interface FrontMotion {
@@ -68,45 +65,35 @@ export function Ground({
 
   return (
     <>
-      <Stack aria-hidden="true" ref={edge} xstyle={[styles.layer, styles.edge]} />
-      <Stack
+      <div
+        aria-hidden="true"
+        ref={edge}
+        className={css({ display: "flex", flexDirection: "column" }, styles.layer, styles.edge)}
+      />
+      <div
+        data-army={factionCode ?? undefined}
         aria-hidden="true"
         ref={rank}
-        xstyle={[
-          styles.layer,
-          styles.fill(
-            factionCode ? factionColorVar(factionCode, "dark") : awbrnVars.ink950,
-            "inherit",
-          ),
-        ]}
+        className={css({ display: "flex", flexDirection: "column" }, styles.layer, {
+          backgroundColor: { base: "army.dark", _noArmy: "ink.950" },
+          color: "inherit",
+        })}
       />
-      <Stack
+      <div
+        data-army={factionCode ?? undefined}
         ref={held}
-        xstyle={[
-          styles.layer,
-          styles.fill(
-            factionCode ? factionColorVar(factionCode, "accent") : awbrnVars.ink800,
-            factionCode ? factionColorVar(factionCode, "on") : awbrnVars.textOnInkStrong,
-          ),
-        ]}
+        className={css({ display: "flex", flexDirection: "column" }, styles.layer, {
+          backgroundColor: "army.accent",
+          color: "army.on",
+        })}
       >
         {children}
-      </Stack>
+      </div>
     </>
   );
 }
 
-const styles = stylex.create({
-  layer: {
-    position: "absolute",
-    inset: 0,
-    overflow: "hidden",
-  },
-  edge: {
-    backgroundColor: awbrnVars.mark,
-  },
-  fill: (color: string, ink: string) => ({
-    backgroundColor: color,
-    color: ink,
-  }),
-});
+const styles = {
+  layer: css.raw({ position: "absolute", inset: "0", overflow: "hidden" }),
+  edge: css.raw({ backgroundColor: "mark" }),
+};

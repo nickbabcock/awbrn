@@ -1,16 +1,11 @@
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { colorVars, radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { terrainTileStyle } from "#/components/game_sprites.ts";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionByCode } from "#/factions.ts";
 import { emptySeats, funds, type EditorProblem } from "#/maps/map_editor.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { EditorArmy, EditorStateChanged } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { HStack } from "#styled/jsx";
 
 const ROW = 40;
 const MIN_ROWS = 2;
@@ -97,20 +92,23 @@ export function ArmyLedger({
     focused.faction === faction;
 
   return (
-    <section aria-label="Armies" ref={sheetRef} {...stylex.props(styles.sheet)}>
+    <section aria-label="Armies" ref={sheetRef} className={css(styles.sheet)}>
       {state.armies.length === 0 ? null : (
-        <Stack xstyle={[styles.grid, styles.head]}>
+        <div
+          className={css({ display: "flex", flexDirection: "column" }, styles.grid, styles.head)}
+        >
           <span />
           <span />
           <span>HQ</span>
           <span>BUILD</span>
           <span>UNITS</span>
           <span>INCOME</span>
-        </Stack>
+        </div>
       )}
       <div
         ref={scrollRef}
-        {...stylex.props(styles.scroll, rows !== null && styles.rows(rows * ROW))}
+        className={css(styles.scroll, rows !== null && styles.rows)}
+        style={{ blockSize: rows === null ? undefined : rows * ROW }}
       >
         {armies.map((army) => {
           const faction = typeof army === "string" ? army : army.faction;
@@ -120,26 +118,20 @@ export function ArmyLedger({
             <div
               key={faction}
               onClick={() => onChoose(faction)}
-              {...stylex.props(styles.grid, styles.row, faction === chosen && styles.rowOn)}
-              style={{ backgroundColor: factionColorVar(faction, "wash") }}
+              className={css(styles.grid, styles.row, faction === chosen && styles.rowOn)}
+              data-army={faction}
             >
-              <span
-                {...stylex.props(
-                  figureStyles.figure,
-                  styles.seat,
-                  faction === chosen && styles.seatOn,
-                )}
-              >
+              <span className={css(styles.seat, faction === chosen && styles.seatOn)}>
                 {n > 0 ? n : ""}
               </span>
               <button
                 aria-pressed={faction === chosen}
                 title={n > 0 ? `Paint as ${name} · Shift+${n}` : `Paint as ${name}`}
                 type="button"
-                {...stylex.props(styles.who)}
+                className={css(styles.who)}
               >
                 <FactionLogo factionCode={faction} isLabelHidden size={14} />
-                <span {...stylex.props(styles.ellipsis)}>{name}</span>
+                <span className={css(styles.ellipsis)}>{name}</span>
               </button>
               {typeof army === "string" ? null : (
                 <>
@@ -172,7 +164,7 @@ export function ArmyLedger({
                     />
                   )}
                   <Figure value={army.units} />
-                  <span {...stylex.props(figureStyles.figure, styles.figure, styles.income)}>
+                  <span className={css({ textStyle: "figure" }, styles.figure, styles.income)}>
                     {funds(army.income)}
                   </span>
                 </>
@@ -181,9 +173,11 @@ export function ArmyLedger({
           );
         })}
         {empty.length > 0 ? (
-          <Stack xstyle={[styles.grid, styles.row]}>
+          <div
+            className={css({ display: "flex", flexDirection: "column" }, styles.grid, styles.row)}
+          >
             <span />
-            <HStack align="center" gap={1} xstyle={styles.emptySeats}>
+            <div className={css(styles.emptySeats)}>
               {empty.map((faction) => {
                 const name = getFactionByCode(faction)?.displayName ?? faction;
                 return (
@@ -194,36 +188,36 @@ export function ArmyLedger({
                     onClick={() => onChoose(faction)}
                     title={`Paint as ${name} · Shift+${seat(faction)}`}
                     type="button"
-                    {...stylex.props(styles.crest, faction === chosen && styles.crestOn)}
+                    className={css(styles.crest, faction === chosen && styles.crestOn)}
                   >
                     <FactionLogo factionCode={faction} isLabelHidden size={14} />
                   </button>
                 );
               })}
               <span>{empty.length} empty</span>
-            </HStack>
-          </Stack>
+            </div>
+          </div>
         ) : null}
       </div>
       {state.neutralProperties === 0 ? null : (
-        <Stack xstyle={[styles.grid, styles.neutral]}>
+        <div
+          className={css({ display: "flex", flexDirection: "column" }, styles.grid, styles.neutral)}
+        >
           <span />
-          <HStack align="center" gap={2}>
+          <HStack align="center" gap="2">
             {neutralCity === undefined ? null : (
               <span aria-hidden="true" style={terrainTileStyle(neutralCity)} />
             )}
             Neutral
-            <span {...stylex.props(figureStyles.figure, styles.neutralCount)}>
-              {state.neutralProperties}
-            </span>
+            <span className={css(styles.neutralCount)}>{state.neutralProperties}</span>
           </HStack>
           <span />
           <span />
           <span />
-          <span {...stylex.props(figureStyles.figure, styles.figure, styles.income)}>
+          <span className={css({ textStyle: "figure" }, styles.figure, styles.income)}>
             {funds(neutralIncome)}
           </span>
-        </Stack>
+        </div>
       )}
     </section>
   );
@@ -276,7 +270,7 @@ function naturalHeight(element: HTMLElement): number {
 }
 
 function Figure({ value }: { value: number }) {
-  return <span {...stylex.props(figureStyles.figure, styles.figure)}>{value}</span>;
+  return <span className={css({ textStyle: "figure" }, styles.figure)}>{value}</span>;
 }
 
 function WarnCell({
@@ -301,8 +295,8 @@ function WarnCell({
       }}
       title={label}
       type="button"
-      {...stylex.props(
-        figureStyles.figure,
+      className={css(
+        { textStyle: "figure" },
         styles.figure,
         styles.warn,
         isDashed && styles.warnDashed,
@@ -314,140 +308,111 @@ function WarnCell({
   );
 }
 
-const styles = stylex.create({
-  sheet: {
+const styles = {
+  sheet: css.raw({
     display: "flex",
     flexDirection: "column",
-    flexShrink: 0,
-    paddingBlock: "4px 2px",
+    flexShrink: "0",
+    paddingBlock: "[4px 2px]",
     overflow: "hidden",
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
-  },
-  grid: {
+    backgroundColor: "sheet",
+    boxShadow: "0 0 0 1px {colors.rule}",
+  }),
+  grid: css.raw({
     display: "grid",
     gridTemplateColumns: "14px minmax(0, 1fr) 28px 40px 38px 50px",
     alignItems: "center",
-    columnGap: "6px",
-    marginInline: "6px",
-    paddingInline: "6px 8px",
-  },
-  head: {
+    columnGap: "1.5",
+    marginInline: "1.5",
+    paddingInline: "[6px 8px]",
+  }),
+  head: css.raw({
     blockSize: "26px",
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 650,
+    color: "text.tertiary",
+    fontSize: "11",
+    fontWeight: "650",
     letterSpacing: "0.1em",
-    lineHeight: 1,
+    lineHeight: "1",
     textAlign: "end",
-  },
+  }),
   // The list snaps to whole rows and keeps what matters in view, so it
   // scrolls by wheel without a bar.
-  scroll: {
-    flexShrink: 0,
-    overflowY: "auto",
-    scrollbarWidth: "none",
-  },
-  rows: (height: number) => ({
-    blockSize: `${height}px`,
-    boxShadow: `inset 0 -1px 0 ${awbrnVars.rule}`,
-  }),
-  row: {
+  scroll: css.raw({ flexShrink: "0", overflowY: "auto", scrollbarWidth: "none" }),
+  rows: css.raw({ boxShadow: "inset 0 -1px 0 {colors.rule}" }),
+  row: css.raw({
     position: "relative",
     blockSize: "40px",
-    borderRadius: radiusVars["--radius-element"],
+    backgroundColor: "army.wash",
     cursor: "pointer",
-  },
-  rowOn: {
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
-  },
-  seat: {
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.text12,
-    textAlign: "end",
-  },
-  seatOn: {
-    color: colorVars["--color-text-primary"],
-    fontWeight: 700,
-  },
-  who: {
+  }),
+  rowOn: css.raw({ boxShadow: "inset 0 0 0 2px {colors.mark}" }),
+  seat: css.raw({ textStyle: "figure", color: "text.tertiary", fontSize: "12", textAlign: "end" }),
+  seatOn: css.raw({ color: "text", fontWeight: "700" }),
+  who: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "8px",
-    minInlineSize: 0,
-    padding: 0,
+    gap: "2",
+    minInlineSize: "0",
+    padding: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
-    color: colorVars["--color-text-primary"],
+    color: "text",
     cursor: "pointer",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
+    fontSize: "15",
+    fontWeight: "650",
     textAlign: "start",
-  },
-  ellipsis: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  figure: {
+  }),
+  ellipsis: css.raw({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
+  figure: css.raw({
     justifySelf: "end",
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
+    color: "text",
+    fontSize: "13.5",
+    fontWeight: "600",
     textAlign: "end",
-  },
-  income: {
-    color: colorVars["--color-text-secondary"],
-  },
-  warn: {
-    paddingBlock: "3px",
-    paddingInline: "6px",
+  }),
+  income: css.raw({ color: "text.secondary" }),
+  warn: css.raw({
+    paddingBlock: "[3px]",
+    paddingInline: "1.5",
     borderStyle: "none",
     backgroundColor: "transparent",
-    boxShadow: `inset 0 0 0 1.5px ${awbrnVars.warn}`,
-    color: awbrnVars.warn,
+    boxShadow: "inset 0 0 0 1.5px {colors.warn}",
+    color: "warn",
     cursor: "pointer",
-  },
-  warnDashed: {
+  }),
+  warnDashed: css.raw({
     boxShadow: "none",
-    outline: `1.5px dashed ${awbrnVars.warn}`,
+    outline: "1.5px dashed {colors.warn}",
     outlineOffset: "-1.5px",
-  },
-  warnActed: {
-    outline: `2px solid ${awbrnVars.mark}`,
-    outlineOffset: "2px",
-  },
-  emptySeats: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
-  },
-  crest: {
+  }),
+  warnActed: css.raw({ outline: "2px solid {colors.mark}", outlineOffset: "2px" }),
+  emptySeats: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "1",
+    color: "text.secondary",
+    fontSize: "15",
+    fontWeight: "650",
+  }),
+  crest: css.raw({
     display: "grid",
     placeItems: "center",
     inlineSize: "24px",
     blockSize: "24px",
-    padding: 0,
+    padding: "0",
     borderStyle: "none",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-    },
+    backgroundColor: { base: "transparent", _hover: "paper.well" },
     cursor: "pointer",
-  },
-  crestOn: {
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
-  },
-  neutral: {
+  }),
+  crestOn: css.raw({
+    backgroundColor: { base: "sheet", _hover: "sheet" },
+    boxShadow: "inset 0 0 0 2px {colors.mark}",
+  }),
+  neutral: css.raw({
     blockSize: "32px",
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text14,
-    fontWeight: 600,
-  },
-  neutralCount: {
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.text12_5,
-  },
-});
+    color: "text.secondary",
+    fontSize: "14",
+    fontWeight: "600",
+  }),
+  neutralCount: css.raw({ textStyle: "figure", color: "text.tertiary", fontSize: "12.5" }),
+};

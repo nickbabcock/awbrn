@@ -1,9 +1,3 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { CoArt } from "#/components/CoArt.tsx";
 import { PortraitSprite } from "#/components/CoFace.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
@@ -20,13 +14,13 @@ import {
   type ActivatablePowerLevel,
 } from "#/replay/power_meter.ts";
 import { STAR } from "#/play/star.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { SheetArmy } from "#/ui/armyGround.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
+import { SheetArmy } from "#/ui/army.ts";
 import { IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { Stack, VisuallyHidden } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 export interface ArmyClock {
   /** `6:42`, `5d 11h`. */
@@ -84,14 +78,12 @@ export function teamName(entry: PlayerRosterEntry): string | null {
 function Star({
   fill,
   gain,
-  gainColor,
   isReached,
   size,
 }: {
   fill: number;
   /** How far an aimed attack is sure to bring it, from 0 to 1. */
   gain: number;
-  gainColor: string;
   /** One of the stars of a power the attack is sure to fill. */
   isReached: boolean;
   size: number;
@@ -102,25 +94,26 @@ function Star({
       height={size}
       viewBox="0 0 16 16"
       width={size}
-      {...stylex.props(starStyles.star)}
+      className={css(starStyles.star)}
     >
       {gain > fill ? (
         <path
           d={STAR}
-          {...stylex.props(starStyles.gain(gainColor), starStyles.filled(`${(1 - gain) * 100}%`))}
+          className={css({ fill: "army.accent" })}
+          style={{ clipPath: `inset(0 ${(1 - gain) * 100}% 0 0)` }}
         />
       ) : null}
       <path
         d={STAR}
         fill="none"
         strokeWidth={isReached ? 2.4 : 1.3}
-        {...stylex.props(isReached ? starStyles.reached(gainColor) : starStyles.edge)}
+        className={css(isReached ? { stroke: "army.accent" } : starStyles.edge)}
       />
       {fill > 0 ? (
         <path
           d={STAR}
           fill="currentColor"
-          {...stylex.props(fill < 1 && starStyles.filled(`${(1 - fill) * 100}%`))}
+          style={{ clipPath: `inset(0 ${(1 - fill) * 100}% 0 0)` }}
         />
       ) : null}
     </svg>
@@ -152,44 +145,45 @@ export function PowerStars({
   const copStars = meter.cop?.stars ?? 0;
   const total = Math.max(copStars, meter.scop?.stars ?? 0);
   const after = meter.charged + (entry.activePower ? 0 : (gain?.low ?? 0) / meter.starCharge);
-  const gainColor = factionColorVar(entry.displayFactionCode, "accent");
   const isFilled = (to: number) => gain !== undefined && meter.charged < to && after >= to;
   const stars = (from: number, to: number) => (
-    <HStack as="span" xstyle={starStyles.group}>
+    <span className={css(starStyles.group)}>
       {Array.from({ length: to - from }, (_, index) => (
         <Star
           fill={Math.min(Math.max(meter.charged - from - index, 0), 1)}
           gain={Math.min(Math.max(after - from - index, 0), 1)}
-          gainColor={gainColor}
           isReached={isFilled(to)}
           key={from + index}
           size={size}
         />
       ))}
-    </HStack>
+    </span>
   );
   if (level !== undefined) {
     const cost = meter[level]?.stars ?? 0;
     return (
-      <HStack aria-label={`${cost} stars`} as="span" role="img" xstyle={starStyles.meter}>
+      <span
+        aria-label={`${cost} stars`}
+        role="img"
+        className={css({ display: "flex" }, starStyles.meter)}
+      >
         {stars(0, cost)}
-      </HStack>
+      </span>
     );
   }
   return (
-    <HStack
-      as="span"
+    <span
       aria-label="CO power"
       aria-valuemax={meter.totalStars}
       aria-valuemin={0}
       aria-valuenow={Math.round(meter.charged * 10) / 10}
       aria-valuetext={`${formatStars(meter.charged)}/${meter.totalStars} stars${meter.level === "charging" ? "" : ", power ready"}`}
       role="meter"
-      xstyle={starStyles.meter}
+      className={css({ display: "flex" }, starStyles.meter)}
     >
       {copStars > 0 ? stars(0, copStars) : null}
       {total > copStars && !(isShort && copStars > 0) ? stars(copStars, total) : null}
-    </HStack>
+    </span>
   );
 }
 
@@ -201,29 +195,29 @@ export function formatStars(charged: number): string {
 /** A commander's face from the portrait sheet, on the army's color. */
 export function ArmyFace({
   entry,
-  xstyle,
+  css: cssProp,
 }: {
   entry: PlayerRosterEntry;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const portrait = getCoPortrait(entry.coKey);
   return (
-    <HStack
+    <span
+      data-army={entry.displayFactionCode}
       aria-hidden="true"
-      as="span"
-      xstyle={[
+      className={css(
         faceStyles.face,
-        faceStyles.ground(factionColorVar(entry.displayFactionCode, "accent")),
+        { backgroundColor: "army.accent" },
         entry.eliminated && faceStyles.out,
-        xstyle,
-      ]}
+        cssProp,
+      )}
     >
       {portrait ? (
         <PortraitSprite portrait={portrait} scale={1} />
       ) : (
         <FactionLogo factionCode={entry.displayFactionCode} isLabelHidden size={28} />
       )}
-    </HStack>
+    </span>
   );
 }
 
@@ -299,19 +293,19 @@ export function ArmySheet({
             <PlayerLink
               onClick={() => onOpenChange(false)}
               userId={view.army.userId}
-              xstyle={sheetStyles.nameLink}
+              css={sheetStyles.nameLink}
             >
               {view.army.name}
-              <Icon icon={IconNext} size="sm" />
+              <IconNext size={16} />
             </PlayerLink>
           ) : undefined
         }
       >
-        <Stack xstyle={[sheetStyles.who, sheetStyles.stand(factionColorVar(code, "soft"))]}>
+        <div data-army={code} className={css(sheetStyles.who, { backgroundColor: "army.soft" })}>
           <CoArt coKey={entry.coKey} facing="left" isOut={entry.eliminated} x="76%" y={14} />
-          <b {...stylex.props(sheetStyles.co)}>{coName(entry)}</b>
+          <b className={css(sheetStyles.co)}>{coName(entry)}</b>
           {team || entry.eliminated ? (
-            <Text color="inherit" type="inherit" xstyle={sheetStyles.state}>
+            <span className={css(sheetStyles.state)}>
               {[
                 team,
                 entry.eliminated ? outMark(view.fall) : null,
@@ -319,16 +313,16 @@ export function ArmySheet({
               ]
                 .filter(Boolean)
                 .join(" · ")}
-            </Text>
+            </span>
           ) : null}
           {/* What the viewer is not told, as somebody watching a fogged match
               is told none, leaves no empty row in its place. */}
           {figures.length > 0 ? (
-            <dl {...stylex.props(sheetStyles.stats)}>
+            <dl className={css(sheetStyles.stats)}>
               {figures.map(({ label, value }) => (
                 <Stack as="span" key={label}>
-                  <dt {...stylex.props(sheetStyles.statLabel)}>{label}</dt>
-                  <dd {...stylex.props(figureStyles.figure, sheetStyles.statValue)}>{value}</dd>
+                  <dt className={css(sheetStyles.statLabel)}>{label}</dt>
+                  <dd className={css(sheetStyles.statValue)}>{value}</dd>
                 </Stack>
               ))}
             </dl>
@@ -339,9 +333,9 @@ export function ArmySheet({
             onChange={view.onFactionChange}
             size={16}
           />
-        </Stack>
+        </div>
         {readPowerMeter(entry) === null ? null : (
-          <VStack gap={0} xstyle={sheetStyles.powers}>
+          <div className={css(sheetStyles.powers)}>
             {(["cop", "scop"] as const).map((level) => (
               <PowerRow
                 entry={entry}
@@ -357,7 +351,7 @@ export function ArmySheet({
                 }
               />
             ))}
-          </VStack>
+          </div>
         )}
       </ModalSheet>
     </SheetArmy>
@@ -381,9 +375,9 @@ function PowerRow({
   const words = (
     <>
       <PowerStars entry={entry} level={level} size={20} />
-      <b {...stylex.props(sheetStyles.powerName)}>{powerName(entry, level)}</b>
+      <b className={css(sheetStyles.powerName)}>{powerName(entry, level)}</b>
       {isOn ? <VisuallyHidden> in effect</VisuallyHidden> : null}
-      <span {...stylex.props(sheetStyles.powerEffect)}>{coPower(entry, level)?.effect}</span>
+      <span className={css(sheetStyles.powerEffect)}>{coPower(entry, level)?.effect}</span>
     </>
   );
   return onPress ? (
@@ -391,163 +385,111 @@ function PowerRow({
       aria-label={activateLabel(entry, level)}
       onClick={onPress}
       type="button"
-      {...stylex.props(sheetStyles.power, sheetStyles.powerReady)}
+      className={css(sheetStyles.power, sheetStyles.powerReady)}
     >
       {words}
     </button>
   ) : (
-    <Stack
-      xstyle={[
+    <div
+      data-army={code}
+      className={css(
+        { display: "flex", flexDirection: "column" },
         sheetStyles.power,
-        isOn && sheetStyles.powerOn(factionColorVar(code, "accent"), factionColorVar(code, "on")),
-      ]}
+        isOn && { backgroundColor: "army.accent", color: "army.on" },
+      )}
     >
       {words}
-    </Stack>
+    </div>
   );
 }
 
-const starStyles = stylex.create({
+const starStyles = {
   // A row narrower than its stars draws them smaller.
-  meter: {
-    display: "inline-flex",
-    maxInlineSize: "100%",
-    minInlineSize: 0,
-    gap: spacingVars["--spacing-1-5"],
-  },
-  star: {
-    flexShrink: 1,
-    minInlineSize: 0,
-    blockSize: "auto",
-  },
-  group: {
-    display: "inline-flex",
-    minInlineSize: 0,
-    gap: "1px",
-  },
-  edge: {
-    opacity: 0.8,
-    stroke: "currentColor",
-  },
-  gain: (color: string) => ({
-    fill: color,
-  }),
-  reached: (color: string) => ({
-    stroke: color,
-  }),
-  filled: (right: string) => ({
-    clipPath: `inset(0 ${right} 0 0)`,
-  }),
-});
+  meter: css.raw({ display: "inline-flex", maxInlineSize: "100%", minInlineSize: "0", gap: "1.5" }),
+  star: css.raw({ flexShrink: "1", minInlineSize: "0", blockSize: "auto" }),
+  group: css.raw({ display: "inline-flex", minInlineSize: "0", gap: "[1px]" }),
+  edge: css.raw({ opacity: "0.8", stroke: "currentColor" }),
+};
 
-const faceStyles = stylex.create({
-  face: {
+const faceStyles = {
+  face: css.raw({
     display: "inline-grid",
-    flexShrink: 0,
+    flexShrink: "0",
     placeItems: "center",
     overflow: "hidden",
-  },
-  ground: (color: string) => ({
-    backgroundColor: color,
   }),
-  out: {
-    filter: "grayscale(1)",
-    opacity: 0.6,
-  },
-});
+  out: css.raw({ filter: "grayscale(1)", opacity: "0.6" }),
+};
 
-const sheetStyles = stylex.create({
+const sheetStyles = {
   // The name, a chevron, and a 44px target.
-  nameLink: {
+  nameLink: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-1"],
+    gap: "1",
     maxInlineSize: "100%",
     minBlockSize: "44px",
-    color: "inherit",
+    color: { base: "inherit", _hover: "inherit" },
     textDecorationColor: "currentColor",
     outlineColor: "currentColor",
-  },
+  }),
   // The commander stands at the end; what is said of them keeps clear.
-  who: {
+  who: css.raw({
     position: "relative",
     display: "flex",
     flexDirection: "column",
     alignItems: "flex-start",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     minBlockSize: "210px",
     overflow: "hidden",
-    paddingBlock: awbrnVars.spacing4_5,
-    paddingInlineStart: awbrnVars.spacing4_5,
-    paddingInlineEnd: "48%",
-  },
-  stand: (ground: string) => ({ backgroundColor: ground }),
-  co: {
-    fontSize: "20px",
-    fontStretch: "112%",
-    fontWeight: 900,
-    lineHeight: 1.1,
-  },
-  state: {
-    fontSize: awbrnVars.text14,
-    fontWeight: 700,
-  },
-  stats: {
+    paddingBlock: "4.5",
+    paddingInlineStart: "4.5",
+    paddingInlineEnd: "[48%]",
+  }),
+  co: css.raw({ fontSize: "20", fontStretch: "112%", fontWeight: "900", lineHeight: "1.1" }),
+  state: css.raw({ fontSize: "14", fontWeight: "700" }),
+  stats: css.raw({
     display: "grid",
     gridTemplateColumns: "auto auto",
-    gap: `${spacingVars["--spacing-3"]} ${spacingVars["--spacing-5"]}`,
-    margin: 0,
+    gap: "[{spacing.3} {spacing.5}]",
+    margin: "0",
     marginBlockEnd: "auto",
-  },
-  statLabel: {
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text12,
-    fontWeight: 650,
-  },
-  statValue: {
-    margin: 0,
-    fontSize: "30px",
+  }),
+  statLabel: css.raw({ color: "text.secondary", fontSize: "12", fontWeight: "650" }),
+  statValue: css.raw({
+    textStyle: "figure",
+    margin: "0",
+    fontSize: "[30px]",
     fontStretch: "62%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  powers: {
-    paddingBlock: spacingVars["--spacing-2"],
-  },
-  power: {
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  powers: css.raw({ display: "flex", flexDirection: "column", gap: "0", paddingBlock: "2" }),
+  power: css.raw({
     display: "grid",
     justifyItems: "start",
-    gap: spacingVars["--spacing-1"],
+    gap: "1",
     inlineSize: "100%",
-    paddingBlock: spacingVars["--spacing-3"],
-    paddingInline: awbrnVars.spacing4_5,
+    paddingBlock: "3",
+    paddingInline: "4.5",
     borderStyle: "none",
     backgroundColor: "transparent",
     color: "inherit",
-    fontFamily: "inherit",
     textAlign: "start",
-  },
-  powerReady: {
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
-    color: awbrnVars.textOnInkStrong,
-    cursor: "pointer",
-    outlineColor: awbrnVars.mark,
-    outlineOffset: "-6px",
-  },
-  powerOn: (ground: string, text: string) => ({
-    backgroundColor: ground,
-    color: text,
   }),
-  powerName: {
-    fontSize: "18px",
+  powerReady: css.raw({
+    backgroundColor: "ink.900",
+    boxShadow: "inset 0 0 0 2px {colors.mark}",
+    color: "text",
+    cursor: "pointer",
+    outlineColor: "mark",
+    outlineOffset: "-6px",
+  }),
+  powerName: css.raw({
+    fontSize: "18",
     fontStretch: "112%",
-    fontWeight: 900,
-    lineHeight: 1.15,
-  },
-  powerEffect: {
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
-    lineHeight: 1.35,
-  },
-});
+    fontWeight: "900",
+    lineHeight: "1.15",
+  }),
+  powerEffect: css.raw({ fontSize: "13.5", fontWeight: "600", lineHeight: "1.35" }),
+};

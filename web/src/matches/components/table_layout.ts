@@ -3,7 +3,7 @@
  * opens at. The page measures the table; this decides the rest.
  */
 
-import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
+import { BOARD_LINE_PX } from "./board_line.ts";
 import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 
 /** `fill`: the box is the whole table, and the engine picks the opening. */

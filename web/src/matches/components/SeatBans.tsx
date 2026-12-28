@@ -3,26 +3,20 @@
  * and the COs' read-back (one line per distinct list).
  */
 
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
 import { coTierBands, type CoTierList } from "#/co_tiers.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronUp } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import type { BanDraft } from "../ban_lists.ts";
 import { banLines, setBans, type SeatBanLists } from "../co_bans.ts";
 import { sidesOf, slotsOn, teamLetter } from "../teams.ts";
 import { TeamTag } from "./Teams.tsx";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /** Faces a read-back line shows before its `+N` key. */
 const LINE_FACES = { desktop: 4, phone: 3 };
@@ -124,7 +118,7 @@ export function useBanScope<T>({
     label: string,
     onPress: () => void,
     body: ReactNode,
-    xstyle?: stylex.StyleXStyles,
+    cssProp?: SystemStyleObject,
   ) {
     return (
       <button
@@ -136,10 +130,10 @@ export function useBanScope<T>({
         role="radio"
         tabIndex={isOn ? 0 : -1}
         type="button"
-        {...stylex.props(
+        className={css(
           scopeChipStyles.chip,
           isQuiet && styles.chipQuiet,
-          xstyle,
+          cssProp,
           isOn && scopeChipStyles.chipOn,
           isChipLocked && styles.chipLocked,
         )}
@@ -161,7 +155,9 @@ export function useBanScope<T>({
         () => setScope({ kind: "side", team }),
         <>
           <TeamTag isDecorative team={team} />
-          <HStack as="span" xstyle={[styles.crests, styles.phoneHidden]}>
+          <span
+            className={css(styles.crests, { display: { base: "inline-flex", _phone: "none" } })}
+          >
             {slots.map((slot) => (
               <FactionLogo
                 factionCode={factionCodes[slot] ?? "os"}
@@ -170,7 +166,7 @@ export function useBanScope<T>({
                 size={14}
               />
             ))}
-          </HStack>
+          </span>
         </>,
       );
     }),
@@ -183,14 +179,10 @@ export function useBanScope<T>({
         `Seat ${slot + 1}${name ? `, ${name}` : ""}`,
         () => setScope({ kind: "seat", slot }),
         <>
-          <Text color="inherit" type="inherit" xstyle={figureStyles.figure}>
-            {slot + 1}
-          </Text>
+          <span className={css({ textStyle: "figure" })}>{slot + 1}</span>
           <FactionLogo factionCode={factionCodes[slot] ?? "os"} isLabelHidden size={14} />
           {name && !isQuiet ? (
-            <Text color="inherit" type="inherit" xstyle={[styles.chipName, styles.phoneHidden]}>
-              {name}
-            </Text>
+            <span className={css(styles.chipName, styles.phoneHidden)}>{name}</span>
           ) : null}
         </>,
         scope.kind === "side" && target !== "all" && target.includes(slot)
@@ -206,14 +198,14 @@ export function useBanScope<T>({
     /** What the target itself bans: every seat of it, for a side. */
     banned,
     chips: (
-      <HStack
+      <div
         aria-label="Banned for"
         onKeyDown={onRadioGroupKeyDown}
         role="radiogroup"
-        xstyle={[scopeChipStyles.chips, !isSticky && styles.chips]}
+        className={css(scopeChipStyles.chips, !isSticky && styles.chips)}
       >
         {chips}
-      </HStack>
+      </div>
     ),
     hasTarget,
     /** Bans only some of the target's seats hold: a corner mark, and those seats in words. */
@@ -240,7 +232,7 @@ export function BanEditor({
 }) {
   const { all, banned, chips, hasTarget, marks, target } = useBanScope({ draft, ...seats });
   return (
-    <VStack xstyle={styles.editor}>
+    <div className={css(styles.editor)}>
       {chips}
       <TierPicker
         bannedCoIds={banned}
@@ -252,7 +244,7 @@ export function BanEditor({
         partialMarks={marks}
         tierList={tierList}
       />
-    </VStack>
+    </div>
   );
 }
 
@@ -283,22 +275,22 @@ function HoldersMark({
 }) {
   if (side !== null) {
     return (
-      <HStack as="span" xstyle={styles.sideMark}>
+      <span className={css(styles.sideMark)}>
         <TeamTag isDecorative team={side} />
-      </HStack>
+      </span>
     );
   }
   if (holders.length === 1) {
     return (
-      <HStack as="span" xstyle={styles.badge}>
+      <span className={css({ display: "flex" }, styles.badge)}>
         <FactionLogo factionCode={factionCodes[holders[0]!] ?? "os"} isLabelHidden size={14} />
-      </HStack>
+      </span>
     );
   }
   return (
-    <HStack as="span" xstyle={[styles.badge, figureStyles.figure]}>
+    <span className={css({ display: "flex" }, styles.badge, { textStyle: "figure" })}>
       {holders.length}
-    </HStack>
+    </span>
   );
 }
 
@@ -325,7 +317,7 @@ export function BanLines({
   const [openLine, setOpenLine] = useState<number | null>(null);
   const lines = banLines(lists, teams, factionCodes.length, tierOrder(tierList));
   return (
-    <VStack aria-label="Banned, by seat" role="list" xstyle={styles.lines}>
+    <div aria-label="Banned, by seat" role="list" className={css(styles.lines)}>
       {lines.map((line, index) => {
         const isOpen = openLine === index;
         const isWholeSide =
@@ -335,17 +327,17 @@ export function BanLines({
         const shown = isOpen ? line.coIds : line.coIds.slice(0, LINE_FACES.desktop);
         const more = (count: number) => line.coIds.length - count;
         return (
-          <HStack
+          <div
             key={index}
             role="listitem"
-            xstyle={[styles.line, isOpen && styles.lineOpen, isMine && styles.lineMine]}
+            className={css(styles.line, isOpen && styles.lineOpen, isMine && styles.lineMine)}
           >
-            <HStack aria-label={label} as="span" role="img" xstyle={styles.lineLabel}>
+            <span aria-label={label} role="img" className={css(styles.lineLabel)}>
               {line.team !== null ? (
                 <TeamTag isDecorative isMine={line.team === viewerTeam} team={line.team} />
               ) : null}
               {isWholeSide ? null : (
-                <HStack as="span" xstyle={styles.crests}>
+                <span className={css(styles.crests)}>
                   {line.slots.map((slot) => (
                     <FactionLogo
                       factionCode={factionCodes[slot] ?? "os"}
@@ -354,12 +346,12 @@ export function BanLines({
                       size={14}
                     />
                   ))}
-                </HStack>
+                </span>
               )}
-            </HStack>
-            <HStack as="span" xstyle={[styles.lineFaces, isOpen && styles.lineFacesOpen]}>
+            </span>
+            <span className={css(styles.lineFaces, isOpen && styles.lineFacesOpen)}>
               {line.coIds.length === 0 ? (
-                <Text color="secondary">None</Text>
+                <span className={css({ textStyle: "body", color: "text.secondary" })}>None</span>
               ) : (
                 shown.map((coId, position) => {
                   const co = getCoById(coId);
@@ -367,26 +359,29 @@ export function BanLines({
                     <CoFace
                       coKey={co.key}
                       key={coId}
-                      xstyle={[
+                      css={css.raw(
                         styles.lineFace,
                         position === line.allStart && position > 0 && styles.allGap,
-                        !isOpen && position === LINE_FACES.phone && styles.phoneHidden,
-                      ]}
+                        !isOpen &&
+                          position === LINE_FACES.phone && {
+                            display: { base: "inline-grid", _phone: "none" },
+                          },
+                      )}
                     />
                   ) : null;
                 })
               )}
-            </HStack>
-            <HStack as="span" xstyle={styles.moreCell}>
+            </span>
+            <span className={css(styles.moreCell)}>
               {isOpen ? (
                 <button
                   aria-expanded="true"
                   aria-label="Show fewer"
                   onClick={() => setOpenLine(null)}
                   type="button"
-                  {...stylex.props(styles.more)}
+                  className={css(styles.more)}
                 >
-                  <Icon icon={IconChevronUp} size="sm" />
+                  <IconChevronUp size={16} />
                 </button>
               ) : (
                 <>
@@ -395,7 +390,7 @@ export function BanLines({
                       count={more(LINE_FACES.desktop)}
                       onOpen={() => setOpenLine(index)}
                       total={line.coIds.length}
-                      xstyle={styles.phoneHidden}
+                      css={{ display: { base: "inline-grid", _phone: "none" } }}
                     />
                   ) : null}
                   {more(LINE_FACES.phone) > 0 ? (
@@ -403,16 +398,16 @@ export function BanLines({
                       count={more(LINE_FACES.phone)}
                       onOpen={() => setOpenLine(index)}
                       total={line.coIds.length}
-                      xstyle={styles.desktopHidden}
+                      css={styles.desktopHidden}
                     />
                   ) : null}
                 </>
               )}
-            </HStack>
-          </HStack>
+            </span>
+          </div>
         );
       })}
-    </VStack>
+    </div>
   );
 }
 
@@ -420,12 +415,12 @@ function MoreKey({
   count,
   onOpen,
   total,
-  xstyle,
+  css: cssProp,
 }: {
   count: number;
   onOpen: () => void;
   total: number;
-  xstyle: stylex.StyleXStyles;
+  css: SystemStyleObject;
 }) {
   return (
     <button
@@ -433,204 +428,138 @@ function MoreKey({
       aria-label={`Show all ${total} bans`}
       onClick={onOpen}
       type="button"
-      {...stylex.props(styles.more, figureStyles.figure, xstyle)}
+      className={css(styles.more, { textStyle: "figure" }, cssProp)}
     >
       +{count}
     </button>
   );
 }
 
-const scopeChipStyles = stylex.create({
+const scopeChipStyles = {
   // The chips hold still under the sheet's head while the tiers scroll.
-  chips: {
+  chips: css.raw({
+    display: "flex",
     position: "sticky",
-    insetBlockStart: awbrnVars.sheetHead,
-    zIndex: 1,
+    insetBlockStart: "{sizes.sheetHead}",
+    zIndex: "1",
     flexWrap: "wrap",
-    gap: {
-      default: "8px",
-      [pageLayout.phoneMedia]: "4px",
-    },
-    paddingBlock: "14px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    borderBlockEndColor: awbrnVars.rule,
+    gap: { base: "2", _phone: "1" },
+    paddingBlock: "3.5",
+    paddingInline: { base: "5", _phone: "4" },
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-  },
-  chip: {
+    backgroundColor: "sheet",
+  }),
+  chip: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "6px",
+    gap: "1.5",
     justifyContent: "center",
-    minBlockSize: {
-      default: "34px",
-      [pageLayout.phoneMedia]: "44px",
-    },
-    minInlineSize: {
-      default: null,
-      [pageLayout.phoneMedia]: "44px",
-    },
-    paddingInline: {
-      default: "12px",
-      [pageLayout.phoneMedia]: "8px",
-    },
-    borderColor: awbrnVars.ruleStrong,
+    minBlockSize: { base: "34px", _phone: "44px" },
+    minInlineSize: { _phone: "44px" },
+    paddingInline: { base: "3", _phone: "2" },
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: {
-      default: awbrnVars.sheet,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-    },
-    color: colorVars["--color-text-primary"],
+    backgroundColor: { base: "sheet", _hover: "paper" },
+    color: "text",
     font: "inherit",
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
+    fontSize: "13.5",
+    fontWeight: "650",
     cursor: "pointer",
-  },
-  chipOn: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: {
-      default: awbrnVars.mark,
-      ":hover": awbrnVars.mark,
-    },
-    color: awbrnVars.onMark,
-  },
-});
+  }),
+  chipOn: css.raw({
+    borderColor: "mark",
+    backgroundColor: { base: "mark", _hover: "mark" },
+    color: "mark.on",
+  }),
+};
 
-const styles = stylex.create({
-  editor: {
-    display: "grid",
-  },
+const styles = {
+  editor: css.raw({ display: "grid" }),
   // The briefing under them is what holds still here.
-  chips: {
-    position: "static",
-  },
-  chipQuiet: {
-    borderColor: awbrnVars.rule,
-  },
-  chipReach: {
-    backgroundColor: awbrnVars.markWash,
-  },
+  chips: css.raw({ position: "static" }),
+  chipQuiet: css.raw({ borderColor: "rule" }),
+  chipReach: css.raw({ backgroundColor: { base: "mark.wash", _hover: "mark.wash" } }),
   // Locked, in the one look every locked thing in the ban editor takes.
-  chipLocked: {
+  chipLocked: css.raw({
     borderColor: "transparent",
-    backgroundColor: {
-      default: awbrnVars.paperWell,
-      ":hover": awbrnVars.paperWell,
-    },
-    color: awbrnVars.textTertiary,
+    backgroundColor: { base: "paper.well", _hover: "paper.well" },
+    color: "text.tertiary",
     cursor: "default",
-  },
-  chipName: {
+  }),
+  chipName: css.raw({
     maxInlineSize: "120px",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  crests: {
+  }),
+  crests: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "3px",
-  },
-  badge: {
+    gap: "[3px]",
+  }),
+  badge: css.raw({
     display: "inline-grid",
     placeItems: "center",
     minInlineSize: "20px",
     blockSize: "20px",
-    paddingInline: "3px",
-    borderColor: awbrnVars.ruleStrong,
+    paddingInline: "[3px]",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text12,
-  },
-  sideMark: {
-    boxShadow: `0 0 0 2px ${awbrnVars.textOnInkStrong}`,
-  },
-  lines: {
+    backgroundColor: "sheet",
+    color: "text.secondary",
+    fontSize: "12",
+  }),
+  sideMark: css.raw({ display: "flex", boxShadow: "0 0 0 2px {colors.text}" }),
+  lines: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "auto minmax(0, 1fr) 40px",
-    columnGap: "12px",
-    rowGap: "4px",
-    padding: "6px",
-    backgroundColor: awbrnVars.paper,
-  },
-  line: {
+    columnGap: "3",
+    rowGap: "1",
+    padding: "1.5",
+    backgroundColor: "paper",
+  }),
+  line: css.raw({
     display: "grid",
     gridColumn: "1 / -1",
     gridTemplateColumns: "subgrid",
     alignItems: "center",
-    minBlockSize: {
-      default: "40px",
-      [pageLayout.phoneMedia]: "48px",
-    },
-    paddingInline: "6px",
-  },
-  lineOpen: {
-    alignItems: "start",
-    paddingBlock: "4px",
-  },
-  lineMine: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  lineLabel: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-  },
-  lineFaces: {
+    minBlockSize: { base: "40px", _phone: "48px" },
+    paddingInline: "1.5",
+  }),
+  lineOpen: css.raw({ alignItems: "start", paddingBlock: "1" }),
+  lineMine: css.raw({ backgroundColor: "mark.wash" }),
+  lineLabel: css.raw({ display: "inline-flex", alignItems: "center", gap: "1.5" }),
+  lineFaces: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "4px",
-    minInlineSize: 0,
+    gap: "1",
+    minInlineSize: "0",
     overflow: "hidden",
-  },
-  lineFacesOpen: {
-    flexWrap: "wrap",
-  },
-  lineFace: {
-    flexShrink: 0,
-  },
-  allGap: {
-    marginInlineStart: "8px",
-  },
-  moreCell: {
-    display: "flex",
-    justifyContent: "flex-end",
-  },
-  more: {
+  }),
+  lineFacesOpen: css.raw({ flexWrap: "wrap" }),
+  lineFace: css.raw({ flexShrink: "0" }),
+  allGap: css.raw({ marginInlineStart: "2" }),
+  moreCell: css.raw({ display: "flex", justifyContent: "flex-end" }),
+  more: css.raw({
     display: "inline-grid",
     placeItems: "center",
     inlineSize: "40px",
-    blockSize: {
-      default: "32px",
-      [pageLayout.phoneMedia]: "44px",
-    },
-    padding: 0,
-    borderColor: awbrnVars.ruleStrong,
+    blockSize: { base: "32px", _phone: "44px" },
+    padding: "0",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
+    backgroundColor: "sheet",
+    color: "text",
+    fontSize: "13",
+    fontWeight: "650",
     cursor: "pointer",
-  },
-  phoneHidden: {
-    display: {
-      default: null,
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  desktopHidden: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "inline-grid",
-    },
-  },
-});
+  }),
+  phoneHidden: css.raw({ display: { _phone: "none" } }),
+  desktopHidden: css.raw({ display: { base: "none", _phone: "inline-grid" } }),
+};
