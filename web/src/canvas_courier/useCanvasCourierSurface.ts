@@ -10,7 +10,7 @@ export function useCanvasCourierSurface({
   host: CanvasCourierHost;
   canvasClassName: string;
 }) {
-  const surfaceRef = useRef<HTMLElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {

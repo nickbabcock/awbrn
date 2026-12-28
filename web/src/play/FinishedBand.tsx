@@ -1,9 +1,5 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import * as stylex from "@stylexjs/stylex";
 import { CoArt } from "#/components/CoArt.tsx";
 import { MapCrop } from "#/maps/components/MapCrop.tsx";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
@@ -17,12 +13,10 @@ import type { MatchHistoryEntry } from "#/matches/schemas.ts";
 import { armyWords } from "#/play/FrontLine.tsx";
 import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { LocalDay } from "#/ui/LocalDay.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { rowLinkStyles } from "#/ui/rowLink.ts";
+import { linkedRow, rowLink } from "#/ui/rowLink.ts";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /**
  * A finished match as a band of the enemy's ground. All of it is the way to
@@ -47,16 +41,15 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
   const rating = isHotseat ? null : ratingMove(own[0]);
   const isCrowd = enemies.length > 1;
   return (
-    <HStack
-      xstyle={[
-        rowLinkStyles.row,
-        styles.band,
-        styles.ground(code ? factionColorVar(code, "wash") : awbrnVars.ink800),
-      ]}
+    <div
+      data-army={code ?? undefined}
+      className={css({ display: "flex" }, linkedRow, styles.band, {
+        backgroundColor: { base: "army.wash", _hover: "army.wash", _active: "army.wash" },
+      })}
     >
       <MapStrip entry={entry} />
-      <VStack gap={0} xstyle={styles.words}>
-        <Heading level={3} xstyle={[styles.result, !isWin && styles.notWon]}>
+      <div className={css(styles.words)}>
+        <h3 className={css(styles.result, !isWin && styles.notWon)}>
           <Link
             aria-label={[
               enemies.length > 0
@@ -66,22 +59,23 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
             ].join(", ")}
             params={{ matchId: entry.matchId }}
             to="/matches/$matchId"
-            {...stylex.props(rowLinkStyles.stretch, styles.replay)}
+            className={css(rowLink, styles.replay)}
+            data-row-link=""
           >
             {label}
           </Link>
-        </Heading>
+        </h3>
         {enemies.length === 0 ? null : (
-          <b {...stylex.props(styles.against, isCrowd && styles.crowd)}>
+          <b className={css(styles.against, isCrowd && styles.crowd)}>
             against
             {enemies.map((seat, index) => (
-              <span key={seat.slotIndex} {...stylex.props(styles.opponent)}>
+              <span key={seat.slotIndex} className={css(styles.opponent)}>
                 {seat.userId ? (
                   <PlayerLink reach={isCrowd ? "line" : "target"} userId={seat.userId}>
-                    <span {...stylex.props(styles.name)}>{seat.userName}</span>
+                    <span className={css(styles.name)}>{seat.userName}</span>
                   </PlayerLink>
                 ) : (
-                  <span {...stylex.props(styles.name)}>{seat.userName}</span>
+                  <span className={css(styles.name)}>{seat.userName}</span>
                 )}
                 {index < enemies.length - 1 ? "," : null}
               </span>
@@ -89,29 +83,28 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
             <VisuallyHidden>{armyWords(enemy)}</VisuallyHidden>
           </b>
         )}
-        <span {...stylex.props(styles.quiet)}>
+        <span className={css(styles.quiet)}>
           {reason ? `${formatSeatResultReason(null, reason)}, ` : null}
           {entry.mapName}, <LocalDay at={entry.completedAt} />
         </span>
-      </VStack>
+      </div>
       {rating ? (
-        <HStack as="span" xstyle={styles.rating}>
+        <span className={css(styles.rating)}>
           <VisuallyHidden>Rating </VisuallyHidden>
-          <b {...stylex.props(figureStyles.figure, styles.after)}>{rating.after}</b>
-          <b {...stylex.props(figureStyles.figure)}>{rating.change}</b>
-        </HStack>
+          <b className={css(styles.after)}>{rating.after}</b>
+          <b className={css({ textStyle: "figure" })}>{rating.change}</b>
+        </span>
       ) : null}
-      <Stack aria-hidden="true" as="span" xstyle={styles.stand}>
-        <Stack
-          as="span"
-          xstyle={[
-            styles.steps,
-            styles.ground(code ? factionColorVar(code, "accent") : awbrnVars.ink600),
-          ]}
+      <span aria-hidden="true" className={css(styles.stand)}>
+        <span
+          data-army={code ?? undefined}
+          className={css(styles.steps, {
+            backgroundColor: { base: "army.accent", _noArmy: "ink.600" },
+          })}
         />
         <CoArt coKey={enemy.coKey} facing="left" x="58%" y={6} />
-      </Stack>
-    </HStack>
+      </span>
+    </div>
   );
 }
 
@@ -125,127 +118,120 @@ function ratingMove(seat: MatchHistoryEntry["seats"][number] | undefined) {
 function MapStrip({ entry }: { entry: MatchHistoryEntry }) {
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(entry.mapId, entry.mapRevision));
   return (
-    <Stack aria-hidden="true" as="span" xstyle={styles.map}>
+    <span aria-hidden="true" className={css(styles.map)}>
       {map ? <MapCrop map={map} /> : null}
-    </Stack>
+    </span>
   );
 }
 
-const PHONE = pageLayout.phoneMedia;
-
-export const bandList = stylex.create({
-  list: {
+export const bandList = {
+  list: css.raw({
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
-    gap: "3px",
-    margin: 0,
-    padding: 0,
+    gap: "[3px]",
+    margin: "0",
+    padding: "0",
     listStyle: "none",
-  },
+  }),
   // On a phone, edge to edge past the page's gutter.
-  bleed: {
-    marginInline: { default: 0, [pageLayout.phoneMedia]: `calc(-1 * ${pageLayout.gutterPhone})` },
-  },
-});
+  bleed: css.raw({ marginInline: { base: "0", _phone: "[calc(-1 * 16px)]" } }),
+};
 
-const styles = stylex.create({
+const styles = {
   // Its pictures lie at its back (z -1), under its focus ring and the replay link.
-  band: {
+  band: css.raw({
     isolation: "isolate",
     alignItems: "stretch",
-    minBlockSize: { default: "112px", [PHONE]: "104px" },
+    minBlockSize: { base: "112px", _phone: "104px" },
     overflow: "hidden",
-    color: awbrnVars.textOnInkStrong,
-  },
-  ground: (color: string) => ({ backgroundColor: color }),
-  map: {
+    color: "text",
+  }),
+  map: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
-    zIndex: -1,
-    flexShrink: 0,
-    inlineSize: { default: "240px", [PHONE]: "76px" },
+    zIndex: "-1",
+    flexShrink: "0",
+    inlineSize: { base: "240px", _phone: "76px" },
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink700,
-  },
-  words: {
-    flexGrow: 1,
+    backgroundColor: "ink.700",
+  }),
+  words: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
     justifyContent: "center",
-    gap: "4px",
-    minInlineSize: 0,
-    paddingBlock: "8px",
-    paddingInline: { default: "20px", [PHONE]: "12px" },
-  },
-  result: {
+    gap: "1",
+    minInlineSize: "0",
+    paddingBlock: "2",
+    paddingInline: { base: "5", _phone: "3" },
+  }),
+  result: css.raw({
     color: "inherit",
-    fontSize: { default: "34px", [PHONE]: "26px" },
+    fontSize: { base: "[34px]", _phone: "26" },
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.03em",
-    lineHeight: 1,
-  },
-  notWon: {
-    color: awbrnVars.textOnInk,
-  },
-  replay: {
-    color: "inherit",
-    textDecoration: "none",
-  },
-  against: {
+    lineHeight: "1",
+  }),
+  notWon: css.raw({ color: "text.body" }),
+  replay: css.raw({ color: "inherit", textDecoration: "none" }),
+  against: css.raw({
     display: "flex",
-    columnGap: "4px",
+    columnGap: "1",
     // An upright phone gives a long name the line under "against".
-    flexWrap: { default: "nowrap", [pageLayout.uprightPhoneMedia]: "wrap" },
-    fontSize: awbrnVars.text15,
-    lineHeight: 1.25,
-  },
+    flexWrap: { base: "nowrap", _upright: "wrap" },
+    fontSize: "15",
+    lineHeight: "1.25",
+  }),
   // Several names wrap, each line tall enough to press one of them.
-  crowd: {
-    flexWrap: "wrap",
-    lineHeight: "32px",
-  },
-  opponent: {
-    display: "flex",
-    minInlineSize: 0,
-  },
-  name: {
+  crowd: css.raw({ flexWrap: { base: "wrap", _upright: "wrap" }, lineHeight: "32px" }),
+  opponent: css.raw({ display: "flex", minInlineSize: "0" }),
+  name: css.raw({
     display: "block",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  quiet: {
+  }),
+  quiet: css.raw({
     overflow: "hidden",
-    lineHeight: 1.25,
+    lineHeight: "1.25",
     textOverflow: "ellipsis",
-    color: awbrnVars.textOnInk,
-    fontSize: awbrnVars.text14,
-    fontWeight: 550,
+    color: "text.body",
+    fontSize: "14",
+    fontWeight: "550",
     // A phone breaks the line before it cuts the date.
-    whiteSpace: { default: "nowrap", [PHONE]: "normal" },
-  },
-  rating: {
+    whiteSpace: { base: "nowrap", _phone: "normal" },
+  }),
+  rating: css.raw({
     display: "grid",
     alignContent: "center",
     justifyItems: "end",
-    flexShrink: 0,
-    paddingInlineEnd: { default: "20px", [PHONE]: "8px" },
-    fontSize: awbrnVars.text15,
-  },
-  after: {
-    fontSize: { default: "30px", [PHONE]: "22px" },
+    flexShrink: "0",
+    paddingInlineEnd: { base: "5", _phone: "2" },
+    fontSize: "15",
+  }),
+  after: css.raw({
+    textStyle: "figure",
+    fontSize: { base: "[30px]", _phone: "22" },
     fontStretch: "66%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
   // The army's ground, taken in steps of a tile.
-  stand: {
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "relative",
-    zIndex: -1,
-    flexShrink: 0,
-    inlineSize: { default: "160px", [PHONE]: "96px" },
-  },
-  steps: {
+    zIndex: "-1",
+    flexShrink: "0",
+    inlineSize: { base: "160px", _phone: "96px" },
+  }),
+  steps: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
+    inset: "0",
     clipPath: "polygon(32px 0, 100% 0, 100% 100%, 0 100%, 0 64px, 16px 64px, 16px 32px, 32px 32px)",
-  },
-});
+  }),
+};

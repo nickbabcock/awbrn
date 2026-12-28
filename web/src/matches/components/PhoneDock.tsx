@@ -1,7 +1,3 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import {
   activateLabel,
@@ -13,12 +9,11 @@ import {
 } from "#/matches/components/Armies.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconClose } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
 
 /** The ground a phone's keys stand on: your army's, or ink for somebody watching. */
 export function PhoneDock({
@@ -29,16 +24,15 @@ export function PhoneDock({
   factionCode: string | null;
 }) {
   return (
-    <VStack
-      gap={0}
-      xstyle={[
+    <div
+      data-army={factionCode}
+      className={css(
         styles.dock,
-        factionCode !== null &&
-          styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
-      ]}
+        factionCode !== null && { backgroundColor: "army.wash", color: "army.text" },
+      )}
     >
       {children}
-    </VStack>
+    </div>
   );
 }
 
@@ -57,9 +51,9 @@ export function DockSlots({
 }) {
   return (
     <>
-      {end === null ? null : <Stack xstyle={styles.end}>{end}</Stack>}
-      {middle === null ? null : <Stack xstyle={styles.middle}>{middle}</Stack>}
-      <Stack xstyle={styles.main}>{main}</Stack>
+      {end === null ? null : <div className={css(styles.end)}>{end}</div>}
+      {middle === null ? null : <div className={css(styles.middle)}>{middle}</div>}
+      <div className={css(styles.main)}>{main}</div>
     </>
   );
 }
@@ -68,12 +62,12 @@ export function DockSlots({
 export function DockStopKey({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Button
-      icon={<Icon icon={IconClose} size="lg" />}
+      icon={<IconClose size={24} />}
       isIconOnly
       label={label}
       onClick={onPress}
       variant="secondary"
-      xstyle={[matchKeyStyles.floating, styles.key]}
+      css={css.raw(matchKeyStyles.floating, styles.key)}
     />
   );
 }
@@ -97,17 +91,14 @@ export function DockPowerKey({
     const name = powerName(entry, entry.activePower);
     return (
       <Button
+        data-army={entry.displayFactionCode}
         label={`${name} in effect`}
         onClick={onOpen}
         variant="secondary"
-        xstyle={[
-          styles.key,
-          styles.powerOn,
-          styles.ground(
-            factionColorVar(entry.displayFactionCode, "accent"),
-            factionColorVar(entry.displayFactionCode, "on"),
-          ),
-        ]}
+        css={css.raw(styles.key, styles.powerOn, {
+          backgroundColor: { base: "army.accent", _hover: "army.accent", _active: "army.accent" },
+          color: "army.on",
+        })}
       >
         {name}
       </Button>
@@ -121,12 +112,12 @@ export function DockPowerKey({
       }
       onClick={isReady ? onArm : onOpen}
       variant="secondary"
-      xstyle={[styles.key, styles.power, isReady && styles.powerReady]}
+      css={css.raw(styles.key, styles.power, isReady && styles.powerReady)}
     >
-      <VStack align="center" as="span" gap={1}>
+      <Stack align="center" gap="1" as="span">
         <PowerStars entry={entry} isShort size={isReady ? 16 : 20} />
-        {isReady ? <span {...stylex.props(styles.powerWord)}>Power</span> : null}
-      </VStack>
+        {isReady ? <span className={css(styles.powerWord)}>Power</span> : null}
+      </Stack>
     </Button>
   );
 }
@@ -140,81 +131,77 @@ export function ArmedPower({
   level: ActivatablePowerLevel;
 }) {
   return (
-    <VStack gap={1} role="status" xstyle={styles.armed}>
-      <b {...stylex.props(styles.armedName)}>{powerName(entry, level)}</b>
-      <Text color="inherit" type="inherit">
-        {coPower(entry, level)?.effect}
-      </Text>
-    </VStack>
+    <div role="status" className={css(styles.armed)}>
+      <b className={css(styles.armedName)}>{powerName(entry, level)}</b>
+      <span>{coPower(entry, level)?.effect}</span>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  dock: {
+const styles = {
+  dock: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInk,
-  },
-  ground: (ground: string, text: string) => ({
-    backgroundColor: ground,
-    color: text,
+    backgroundColor: "ink.900",
+    color: "text.body",
   }),
-  end: {
-    flexShrink: 0,
-    inlineSize: "104px",
-  },
-  middle: {
-    flexShrink: 0,
-    inlineSize: { default: "72px", [pageLayout.sidewaysMedia]: "48px" },
-  },
-  main: {
-    flexGrow: 1,
-    minInlineSize: 0,
+  end: css.raw({ display: "flex", flexDirection: "column", flexShrink: "0", inlineSize: "104px" }),
+  middle: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexShrink: "0",
+    inlineSize: { base: "72px", _sideways: "48px" },
+  }),
+  main: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
+    minInlineSize: "0",
     justifyContent: "center",
-  },
-  key: {
+  }),
+  key: css.raw({
     inlineSize: "100%",
-    minInlineSize: 0,
-    blockSize: "56px",
-    paddingInline: 0,
-    borderRadius: 0,
-  },
-  power: {
+    minInlineSize: "0",
+    blockSize: { base: "56px", _coarse: "56px" },
+    paddingInline: "0",
+  }),
+  power: css.raw({
     borderColor: "transparent",
-    backgroundColor: "transparent",
+    backgroundColor: { base: "transparent", _hover: "transparent", _active: "transparent" },
     color: "inherit",
-  },
-  powerReady: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  powerOn: {
+  }),
+  powerReady: css.raw({
+    borderColor: "mark",
+    backgroundColor: { base: "ink.900", _hover: "ink.900", _active: "ink.900" },
+    color: "text",
+  }),
+  powerOn: css.raw({
     borderColor: "transparent",
-    fontSize: "14px",
+    fontSize: "14",
     fontStretch: "75%",
-    fontWeight: 900,
-    lineHeight: 1.05,
+    fontWeight: "900",
+    lineHeight: "1.05",
     whiteSpace: "normal",
-  },
-  powerWord: {
-    fontSize: "13px",
-    fontWeight: 700,
-    lineHeight: 1,
-  },
-  armed: {
-    paddingBlockStart: "10px",
-    paddingInline: "14px",
-    color: awbrnVars.textOnInkStrong,
-    fontSize: "15px",
-    fontWeight: 600,
-    lineHeight: 1.3,
-  },
-  armedName: {
-    fontSize: "24px",
+  }),
+  powerWord: css.raw({ fontSize: "13", fontWeight: "700", lineHeight: "1" }),
+  armed: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "1",
+    paddingBlockStart: "2.5",
+    paddingInline: "3.5",
+    color: "text",
+    fontSize: "15",
+    fontWeight: "600",
+    lineHeight: "1.3",
+  }),
+  armedName: css.raw({
+    fontSize: "24",
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.01em",
-    lineHeight: 1.05,
-  },
-});
+    lineHeight: "1.05",
+  }),
+};

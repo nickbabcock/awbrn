@@ -1,6 +1,5 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
+import { css } from "#styled/css";
 
 /**
  * A picture of a map, drawn at a whole multiple of its own pixels.
@@ -33,24 +32,23 @@ export function MapPicture({
   src: string;
 }) {
   return (
-    <Stack direction="horizontal" xstyle={styles.hugging}>
-      {/* A raw image: it must take a whole multiple of its own pixels, which no Astryx image component draws. */}
+    <div className={css(styles.hugging)}>
+      {/* It takes a whole multiple of its own pixels. */}
       <span
-        {...stylex.props(
-          styles.overlaid,
-          styles.width(wholeScaleWidth("100%", sourceWidth, maxScale)),
-        )}
+        className={css(styles.overlaid)}
+        style={{ inlineSize: wholeScaleWidth("100%", sourceWidth, maxScale) }}
       >
         <img
           alt={alt}
           height={sourceHeight}
           src={src}
           width={sourceWidth}
-          {...stylex.props(styles.picture, styles.width("100%"))}
+          className={css(styles.picture)}
+          style={{ inlineSize: "100%" }}
         />
         {overlay}
       </span>
-    </Stack>
+    </div>
   );
 }
 
@@ -68,25 +66,18 @@ export function wholeScaleWidth(room: string, sourceWidth: number, maxScale?: nu
   return maxScale === undefined ? whole : `min(${maxScale * sourceWidth}px, ${whole})`;
 }
 
-const styles = stylex.create({
-  hugging: {
+const styles = {
+  hugging: css.raw({
     alignItems: "center",
     display: "flex",
     justifyContent: "center",
     width: "100%",
-  },
-  overlaid: {
-    position: "relative",
+  }),
+  overlaid: css.raw({ position: "relative", display: "block", flexShrink: "0" }),
+  picture: css.raw({
     display: "block",
-    flexShrink: 0,
-  },
-  picture: {
-    display: "block",
-    flexShrink: 0,
+    flexShrink: "0",
     blockSize: "auto",
     imageRendering: "pixelated",
-  },
-  width: (width: string) => ({
-    inlineSize: width,
   }),
-});
+};

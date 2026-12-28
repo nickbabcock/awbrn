@@ -1,10 +1,6 @@
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Icon } from "@astryxdesign/core/Icon";
-import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { useAnnounce } from "#/ui/announce.ts";
+import { useMediaQuery } from "#/ui/useMediaQuery.ts";
 import {
   memo,
   useCallback,
@@ -180,8 +176,7 @@ import {
 } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { Dismissal, Tile } from "#/wasm/awbrn_wasm.js";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { SheetArmy } from "#/ui/armyGround.ts";
+import { SheetArmy } from "#/ui/army.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import {
@@ -202,6 +197,8 @@ import {
 } from "#/matches/components/BoardAnnouncer.tsx";
 import { matchHeadline, sayFor } from "#/matches/match_headline.ts";
 import { matchMapName } from "#/matches/match_map_name.ts";
+import { css } from "#styled/css";
+import { HStack, Stack, VisuallyHidden } from "#styled/jsx";
 
 export function MatchActivePage({
   joinSlug = null,
@@ -291,7 +288,7 @@ export function MatchActivePage({
   // A watcher, or one account in several seats, has no turn of its own.
   const ownSlot = isHotseat ? null : (viewerSlotIndex ?? null);
   const sayAction = useSeenActionAnnouncer();
-  const announceReview = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   // An action is said by the name its army is called by, as the line's own
   // prefix names it: its player's, or in hotseat its own. The session says
   // it, and what it says of a reading, from the socket's frame, so each
@@ -308,7 +305,7 @@ export function MatchActivePage({
   const onReviewSaying = useEffectEvent((saying: ReviewSaying) => {
     const state = matchSession.getState();
     const words = reviewSaying(saying, state, armies, ownSlot, !isScrubberFocused());
-    if (words !== null) announceReview(words);
+    if (words !== null) announce(words);
   });
   // The server lets only a signed-in viewer onto the match, so a signed-out
   // one is asked to sign in rather than shown a connection that cannot open.
@@ -686,7 +683,7 @@ function SessionReviewRow({
   if (!canStepBack) return null;
   return (
     <MenuRow
-      icon={<Icon icon={IconReplay} size="sm" />}
+      icon={<IconReplay size={16} />}
       isDisabled={isOffline}
       label="Review earlier moments"
       onClick={() => {
@@ -1177,13 +1174,13 @@ function ActiveMatchScreen({
   ).filter(Boolean);
   const notice =
     notices.length > 0 ? (
-      <VStack gap={0}>{notices}</VStack>
+      <Stack gap="0">{notices}</Stack>
     ) : isImmersiveNotice ? (
-      <ImmersiveNoticeLine xstyle={styles.line} />
+      <ImmersiveNoticeLine css={styles.line} />
     ) : alertsOffer.isOffering ? (
-      <Stack xstyle={styles.line}>
+      <div className={css({ display: "flex", flexDirection: "column" }, styles.line)}>
         <TurnAlertsOffer onDismiss={alertsOffer.dismiss} />
-      </Stack>
+      </div>
     ) : null;
 
   const ownerOfFaction = (code: string) => {
@@ -1425,7 +1422,7 @@ function ActiveMatchScreen({
             <WholeMapKey isWide={!isReviewing} runner={runner} />
           </SessionFlankReviewKeys>
         ) : (
-          <HStack gap={1.5}>
+          <HStack gap="1.5">
             {calculatorKey}
             <WholeMapKey isWide runner={runner} />
           </HStack>
@@ -1437,13 +1434,13 @@ function ActiveMatchScreen({
           {/* Every watcher is told so, in fog or not: the server sends its
               notice only for a match in fog. */}
           {viewerSlotIndex === null ? <VisuallyHidden>Watching</VisuallyHidden> : null}
-          <HStack gap={0} xstyle={styles.tools}>
+          <div className={css(styles.tools)}>
             {connection === "reconnecting" ? (
               <InkIconKey
                 icon={IconRefresh}
                 label="Reconnect"
                 onPress={reconnect}
-                xstyle={matchKeyStyles.bare}
+                css={matchKeyStyles.bare}
               />
             ) : null}
             {isFullscreenEnabled ? fullscreenKey : null}
@@ -1451,9 +1448,9 @@ function ActiveMatchScreen({
               icon={IconMore}
               label="Match menu"
               onPress={() => setIsMatchMenuOpen(true)}
-              xstyle={matchKeyStyles.bare}
+              css={matchKeyStyles.bare}
             />
-          </HStack>
+          </div>
         </>
       }
       gain={gainOf(flanks.far)}
@@ -1685,7 +1682,7 @@ function ActiveMatchScreen({
               />
             ) : null}
             <MenuRow
-              icon={<Icon icon={IconCalculator} size="sm" />}
+              icon={<IconCalculator size={16} />}
               label="Calculator"
               onClick={() => {
                 setIsMatchMenuOpen(false);
@@ -1694,7 +1691,7 @@ function ActiveMatchScreen({
             />
             {isFullscreenEnabled ? (
               <MenuRow
-                icon={<Icon icon={IconFullScreen} size="sm" />}
+                icon={<IconFullScreen size={16} />}
                 label={isFullscreen ? "Exit full screen" : "Full screen"}
                 onClick={() => {
                   setIsMatchMenuOpen(false);
@@ -1706,7 +1703,7 @@ function ActiveMatchScreen({
           </>
         ) : (
           <MenuRow
-            icon={<Icon icon={IconKeyboard} size="sm" />}
+            icon={<IconKeyboard size={16} />}
             label="Keys"
             onClick={() => {
               setIsMatchMenuOpen(false);
@@ -1761,14 +1758,12 @@ function withOpeningFunds(
   });
 }
 
-const styles = stylex.create({
-  line: {
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-3"],
+const styles = {
+  line: css.raw({
+    paddingBlock: "1",
+    paddingInline: "3",
     minBlockSize: "44px",
-    backgroundColor: awbrnVars.ink900,
-  },
-  tools: {
-    marginInlineStart: "auto",
-  },
-});
+    backgroundColor: "ink.900",
+  }),
+  tools: css.raw({ display: "flex", gap: "0", marginInlineStart: "auto" }),
+};

@@ -1,80 +1,42 @@
-import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { Skeleton } from "#/ui/Skeleton.tsx";
 import { useQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { MapPicture } from "#/maps/components/MapPicture.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { FrontLine, type FrontArmy } from "#/play/FrontLine.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 /** The parts match setup (a lobby and a ranked pairing) is built from. */
-export const setupStyles = stylex.create({
-  grid: {
+export const setupStyles = {
+  grid: css.raw({
     display: "grid",
-    gridTemplateColumns: {
-      default: "380px minmax(0, 1fr)",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
+    gridTemplateColumns: { base: "380px minmax(0, 1fr)", _belowRail: "minmax(0, 1fr)" },
     alignItems: "start",
-    gap: {
-      default: spacingVars["--spacing-6"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
-    },
-  },
-  side: {
-    display: {
-      default: "flex",
-      [pageLayout.phoneMedia]: "contents",
-    },
+    gap: { base: "6", _phone: "4" },
+  }),
+  side: css.raw({
+    display: { base: "flex", _phone: "contents" },
     flexDirection: "column",
-    gap: spacingVars["--spacing-6"],
-    minInlineSize: 0,
-  },
+    gap: "6",
+    minInlineSize: "0",
+  }),
   // On a phone the side column dissolves, so the picker comes before the map.
-  picker: {
-    order: {
-      default: null,
-      [pageLayout.phoneMedia]: 2,
-    },
-    minInlineSize: 0,
-  },
-  after: {
-    order: {
-      default: null,
-      [pageLayout.phoneMedia]: 3,
-    },
-  },
-  phoneHidden: {
-    display: {
-      default: null,
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  dockKey: {
-    flexGrow: 1,
-    flexBasis: 0,
-    minBlockSize: "52px",
-  },
-  dockKeyMain: {
-    flexGrow: 1.4,
-  },
+  picker: css.raw({ order: { _phone: "2" }, minInlineSize: "0" }),
+  after: css.raw({ order: { _phone: "3" } }),
+  phoneHidden: css.raw({ display: { base: "flex", _phone: "none" } }),
+  dockKey: css.raw({ flexGrow: "1", flexBasis: "0", minBlockSize: "52px" }),
+  dockKeyMain: css.raw({ flexGrow: "1.4" }),
   // Ready before a commander is chosen: a secondary key on the paper well,
   // drawn at full strength rather than as a faded filled key.
-  waitingKey: {
-    backgroundColor: awbrnVars.paperWell,
-    borderColor: awbrnVars.ruleStrong,
-    color: colorVars["--color-text-secondary"],
-    boxShadow: "none",
-    opacity: {
-      default: null,
-      ":is([aria-disabled='true'])": 1,
-    },
-  },
-});
+  waitingKey: css.raw({
+    backgroundColor: { base: "paper.well", _hover: "paper.well", _active: "paper.well" },
+    borderColor: "rule.strong",
+    color: "text.secondary",
+    boxShadow: { base: "none", _active: "none" },
+    opacity: { _disabled: "1" },
+  }),
+};
 
 /**
  * The head of a match being set up: its map between the viewer's army and the
@@ -106,16 +68,14 @@ export function SetupStage({
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(mapId, revision));
   return (
     <header>
-      <HStack align="center" justify="between" xstyle={styles.bar}>
-        {back}
-      </HStack>
+      <div className={css(styles.bar)}>{back}</div>
       <FrontLine
         call={
           keys || line ? (
-            <HStack align="center" gap={3} xstyle={styles.call}>
-              {line ? <VStack xstyle={styles.line}>{line}</VStack> : null}
+            <div className={css(styles.call)}>
+              {line ? <div className={css(styles.line)}>{line}</div> : null}
               {keys}
-            </HStack>
+            </div>
           ) : undefined
         }
         far={far}
@@ -127,9 +87,7 @@ export function SetupStage({
         near={near}
         title={title}
       />
-      <HStack align="center" wrap="wrap" xstyle={styles.facts}>
-        {facts}
-      </HStack>
+      <div className={css(styles.facts)}>{facts}</div>
     </header>
   );
 }
@@ -145,12 +103,12 @@ export function BattlefieldPicture({
   revision: number;
 }) {
   const { data: map } = useQuery(mapCatalogEntryQueryOptions(mapId, revision));
-  if (!map) return <Skeleton height={280} radius="none" width="100%" />;
+  if (!map) return <Skeleton height={280} />;
   const picture = mapScreenshotSize("full", map.width, map.height);
   // The full picture has one row above the board, for the tall sprites.
   const rows = map.height + 1;
   return (
-    <VStack xstyle={styles.well}>
+    <div className={css(styles.well)}>
       <MapPicture
         alt={`The battlefield of ${map.name}, ${map.width} by ${map.height}`}
         maxScale={1}
@@ -169,7 +127,7 @@ export function BattlefieldPicture({
         sourceWidth={picture.width}
         src={map.screenshot.full}
       />
-    </VStack>
+    </div>
   );
 }
 
@@ -180,70 +138,61 @@ function TileCursor({ left, top }: { left: string; top: string }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 32 32"
-      {...stylex.props(styles.cursor, styles.cursorAt(left, top))}
+      className={css(styles.cursor)}
+      style={{ insetInlineStart: left, insetBlockStart: top }}
     >
-      <path d={corners} {...stylex.props(styles.cursorEdge)} />
-      <path d={corners} {...stylex.props(styles.cursorMark)} />
+      <path d={corners} className={css(styles.cursorEdge)} />
+      <path d={corners} className={css(styles.cursorMark)} />
     </svg>
   );
 }
 
-const styles = stylex.create({
-  cursor: {
+const styles = {
+  cursor: css.raw({
     position: "absolute",
     inlineSize: "32px",
     blockSize: "32px",
     transform: "translate(-50%, -50%)",
     overflow: "visible",
-  },
-  cursorEdge: {
-    fill: "none",
-    stroke: awbrnVars.ink950,
-    strokeWidth: 5,
-  },
-  cursorMark: {
-    fill: "none",
-    stroke: awbrnVars.textOnInkStrong,
-    strokeWidth: 3,
-  },
-  cursorAt: (left: string, top: string) => ({
-    insetInlineStart: left,
-    insetBlockStart: top,
   }),
-  bar: {
-    boxSizing: "border-box",
-    "--back-margin": 0,
-    minBlockSize: "52px",
-    paddingInline: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
-      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
-    },
-  },
-  call: {
+  cursorEdge: css.raw({ fill: "[none]", stroke: "ink.950", strokeWidth: "5" }),
+  cursorMark: css.raw({ fill: "[none]", stroke: "text", strokeWidth: "3" }),
+
+  bar: css.raw({
     display: "flex",
-  },
-  line: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    fontSize: awbrnVars.text17,
-    fontWeight: 800,
-  },
-  facts: {
-    columnGap: "14px",
-    paddingBlockStart: "12px",
-    paddingInline: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
-      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
-    },
-    fontSize: { default: awbrnVars.text16, [pageLayout.phoneMedia]: awbrnVars.text14 },
-    fontWeight: 700,
-    lineHeight: 1.3,
-  },
-  well: {
+    alignItems: "center",
+    justifyContent: "space-between",
+    boxSizing: "border-box",
+    "--back-margin": "0",
+    minBlockSize: "52px",
+    paddingInline: { base: "[max(32px, env(safe-area-inset-left, 0px))]", _phone: "4" },
+  }),
+  call: css.raw({ alignItems: "center", gap: "3", display: "flex" }),
+  line: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: "1",
+    minInlineSize: "0",
+    fontSize: "17",
+    fontWeight: "800",
+  }),
+  facts: css.raw({
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: "3.5",
+    paddingBlockStart: "3",
+    paddingInline: { base: "[max(32px, env(safe-area-inset-left, 0px))]", _phone: "4" },
+    fontSize: { base: "16", _phone: "14" },
+    fontWeight: "700",
+    lineHeight: "1.3",
+  }),
+  well: css.raw({
+    flexDirection: "column",
     display: "grid",
     placeItems: "center",
-    padding: spacingVars["--spacing-4"],
+    padding: "4",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink900,
-  },
-});
+    backgroundColor: "ink.900",
+  }),
+};

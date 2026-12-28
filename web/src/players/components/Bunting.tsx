@@ -1,13 +1,3 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import {
-  borderVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import {
   useEffect,
   useRef,
@@ -17,9 +7,7 @@ import {
   type Ref,
 } from "react";
 import { formatRating, rankedPoolCopy } from "#/matchmaking/ranked_display.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { Figure, figureStyles } from "#/ui/Figure.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { Figure } from "#/ui/Figure.tsx";
 import {
   markSummary,
   nearestMark,
@@ -28,7 +16,9 @@ import {
   type BuntingRow,
   type FlagBand,
 } from "../bunting.ts";
-import { buntingSizes } from "./bunting.stylex.ts";
+import { buntingSizes } from "./buntingSizes.ts";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /* The plot's sizes are the design's fixed pixels: `buntingSizes`, and the flag widths here. */
 
@@ -57,8 +47,8 @@ export function Bunting({ layout }: { layout: BuntingLayout }) {
   const isScrolling = layout.scrollWidth > 1;
 
   return (
-    <VStack gap={0} xstyle={styles.bunting}>
-      <Stack xstyle={[styles.track, isScrolling && styles.scroller]}>
+    <div className={css(styles.bunting)}>
+      <div className={css(styles.track, isScrolling && styles.scroller)}>
         {layout.rows.map((row) => (
           <BuntingRowView
             density={density}
@@ -68,33 +58,32 @@ export function Bunting({ layout }: { layout: BuntingLayout }) {
             row={row}
           />
         ))}
-        <Stack
+        <div
           aria-hidden="true"
-          xstyle={[styles.axis, isScrolling && styles.scrollColumns(layout.scrollWidth)]}
+          className={css(styles.axis, isScrolling && styles.scrollColumns)}
+          style={{ "--scroll": layout.scrollWidth }}
         >
-          <Stack as="span" xstyle={[styles.axisSpacer, isScrolling && styles.pinned]} />
-          <Stack as="span" xstyle={[styles.axisLabels, isSlack && styles.slackWidth]}>
+          <span className={css(styles.axisSpacer, isScrolling && styles.pinned)} />
+          <span className={css(styles.axisLabels, isSlack && styles.slackWidth)}>
             {layout.axis.map((label) => (
-              <Stack
-                as="span"
+              <span
                 key={label.season}
-                xstyle={[
-                  figureStyles.figure,
-                  styles.axisLabel,
-                  styles.at(label.x),
-                  label.isAlternate && styles.notPhone,
-                ]}
+                className={css(styles.axisLabel, label.isAlternate && styles.notPhone)}
+                style={{
+                  insetInlineStart: `${label.x}%`,
+                  insetBlockStart: 0,
+                }}
               >
                 S{label.season}
-              </Stack>
+              </span>
             ))}
-          </Stack>
-        </Stack>
-      </Stack>
+          </span>
+        </div>
+      </div>
       {layout.rows.map((row) => (
         <SeasonTable key={row.pool} row={row} />
       ))}
-    </VStack>
+    </div>
   );
 }
 
@@ -155,26 +144,26 @@ function BuntingRowView({
   }
 
   return (
-    <Stack xstyle={[styles.row, isScrolling && styles.scrollColumns(layout.scrollWidth)]}>
-      <HStack as="span" xstyle={[styles.head, isScrolling && [styles.pinned, styles.pinnedHead]]}>
-        <b {...stylex.props(styles.pool)}>{poolName}</b>
-        <HStack as="span" xstyle={styles.stand}>
+    <div
+      className={css(styles.row, isScrolling && styles.scrollColumns)}
+      style={{ "--scroll": layout.scrollWidth }}
+    >
+      <span className={css(styles.head, isScrolling && [styles.pinned, styles.pinnedHead])}>
+        <b className={css(styles.pool)}>{poolName}</b>
+        <span className={css(styles.stand)}>
           {row.place !== null ? (
             <Figure size="lg">#{row.place}</Figure>
           ) : (
-            <Text color="inherit" type="inherit" xstyle={styles.unranked}>
-              Unranked
-            </Text>
+            <span className={css(styles.unranked)}>Unranked</span>
           )}
           {row.rating !== null ? (
-            <Figure tone="secondary" xstyle={styles.rating}>
+            <Figure tone="secondary" css={{ fontSize: "13", lineHeight: "1" }}>
               {formatRating(row.rating, row.isProvisional)}
             </Figure>
           ) : null}
-        </HStack>
-      </HStack>
-      <Stack
-        as="span"
+        </span>
+      </span>
+      <span
         aria-label={`${poolName} by season`}
         onBlur={() => setSelected(null)}
         onFocus={() => {
@@ -196,38 +185,48 @@ function BuntingRowView({
         }}
         role="group"
         tabIndex={0}
-        xstyle={[
+        className={css(
           styles.plot,
           row.isUnrated && styles.plotUnrated,
           isScrolling && styles.plotScrolls,
-        ]}
+        )}
       >
-        <Stack as="span" ref={plotRef} xstyle={[styles.inner, row.isUnrated && styles.innerSlack]}>
+        <span ref={plotRef} className={css(styles.inner, row.isUnrated && styles.innerSlack)}>
           {layout.washFrom !== null && !row.isUnrated ? (
-            <Stack as="span" xstyle={[styles.wash, washStart(layout.washFrom, density)]} />
+            <span className={css(styles.wash)} style={washStart(layout.washFrom, density)} />
           ) : null}
           <svg
             aria-hidden="true"
             preserveAspectRatio="none"
             viewBox="0 0 1000 100"
-            {...stylex.props(styles.svg)}
+            className={css(styles.svg)}
           >
-            {row.aheadPath ? <path d={row.aheadPath} {...stylex.props(styles.ahead)} /> : null}
+            {row.aheadPath ? <path d={row.aheadPath} className={css(styles.ahead)} /> : null}
             <path
               d={row.stringPath}
-              {...stylex.props(row.isUnrated ? styles.slack : styles.string)}
+              className={css(row.isUnrated ? styles.slack : styles.string)}
             />
           </svg>
-          <Stack as="span" xstyle={[styles.pin, styles.at(row.pin.x, row.pin.y)]} />
+          <span
+            className={css(styles.pin)}
+            style={{
+              insetInlineStart: `${row.pin.x}%`,
+              insetBlockStart: `${row.pin.y}%`,
+            }}
+          />
           {row.peak ? (
-            <Stack as="span" xstyle={[styles.peak, styles.at(row.peak.x, row.peak.y)]}>
+            <span
+              className={css(styles.peak)}
+              style={{
+                insetInlineStart: `${row.peak.x}%`,
+                insetBlockStart: `${row.peak.y}%`,
+              }}
+            >
               {/* Its own season's chip says the season; the figure would sit under it. */}
               {mark?.season !== row.peak.season ? (
-                <Stack as="span" xstyle={[figureStyles.figure, styles.peakFigure]}>
-                  {row.peak.rating}
-                </Stack>
+                <span className={css(styles.peakFigure)}>{row.peak.rating}</span>
               ) : null}
-            </Stack>
+            </span>
           ) : null}
           {row.marks.map((entry, index) => (
             <Mark
@@ -239,12 +238,12 @@ function BuntingRowView({
             />
           ))}
           {mark ? <SeasonChip mark={mark} /> : null}
-        </Stack>
+        </span>
         <VisuallyHidden aria-live="polite">
           {mark && !isHovered ? `Season ${mark.season}: ${markSummary(mark, formatRating)}` : ""}
         </VisuallyHidden>
-      </Stack>
-    </Stack>
+      </span>
+    </div>
   );
 }
 
@@ -261,10 +260,13 @@ function Mark({
 }) {
   if (mark.kind === "hook") {
     return (
-      <Stack
-        as="span"
+      <span
         ref={markRef}
-        xstyle={[styles.hook, styles.at(mark.x, mark.y), isSelected && styles.selected]}
+        className={css(styles.hook, isSelected && styles.selected)}
+        style={{
+          insetInlineStart: `${mark.x}%`,
+          insetBlockStart: `${mark.y}%`,
+        }}
       />
     );
   }
@@ -281,40 +283,45 @@ function Mark({
   const tone = mark.kind === "unraised" ? "unraised" : mark.isGold ? "gold" : mark.band;
 
   return (
-    <Stack
-      as="span"
+    <span
       ref={markRef}
-      xstyle={[
+      className={css(
         styles.flag,
-        styles.at(mark.x, mark.y),
-        styles.flagSize(desktop, phone, length / 22),
+        styles.flagSize,
         mark.isOpen && styles.batten,
         isSelected && styles.selected,
-      ]}
+      )}
+      style={{
+        insetInlineStart: `${mark.x}%`,
+        insetBlockStart: `${mark.y}%`,
+        "--desktop": desktop,
+        "--phone": phone,
+        "--ratio": length / 22,
+      }}
     >
-      <svg aria-hidden="true" viewBox={`0 0 22 ${length}`} {...stylex.props(styles.flagSvg)}>
-        <path d={flagPath(mark.band, mark.isProvisional)} {...stylex.props(fills[tone])} />
+      <svg aria-hidden="true" viewBox={`0 0 22 ${length}`} className={css(styles.flagSvg)}>
+        <path d={flagPath(mark.band, mark.isProvisional)} className={css(fills[tone])} />
       </svg>
       {mark.kind === "flag" ? (
-        <Stack
-          as="span"
-          xstyle={[
+        <span
+          className={css(
             styles.numeral,
             numerals[tone],
-            styles.numeralBox(
-              (desktop * numeralTop) / 22,
-              (phone * numeralTop) / 22,
-              (desktop * numeralHeight) / 22,
-              (phone * numeralHeight) / 22,
-            ),
+            styles.numeralBox,
             density === 1 && styles.numeralDense,
             isWide && styles.numeralWide,
-          ]}
+          )}
+          style={{
+            "--desktop-top": (desktop * numeralTop) / 22,
+            "--phone-top": (phone * numeralTop) / 22,
+            "--desktop": (desktop * numeralHeight) / 22,
+            "--phone": (phone * numeralHeight) / 22,
+          }}
         >
           {mark.place}
-        </Stack>
+        </span>
       ) : null}
-    </Stack>
+    </span>
   );
 }
 
@@ -322,12 +329,17 @@ function Mark({
 function SeasonChip({ mark }: { mark: BuntingMark }) {
   const anchor = mark.x < 28 ? styles.chipStart : mark.x > 72 ? styles.chipEnd : styles.chipCenter;
   return (
-    <Stack as="span" aria-hidden="true" xstyle={[styles.chip, styles.at(mark.x), anchor]}>
-      <Text color="inherit" type="inherit" xstyle={styles.chipSeason}>
-        Season {mark.season}
-      </Text>
-      <Figure xstyle={styles.chipFigures}>{markSummary(mark, formatRating)}</Figure>
-    </Stack>
+    <span
+      aria-hidden="true"
+      className={css(styles.chip, anchor)}
+      style={{
+        insetInlineStart: `${mark.x}%`,
+        insetBlockStart: 0,
+      }}
+    >
+      <span className={css(styles.chipSeason)}>Season {mark.season}</span>
+      <Figure css={styles.chipFigures}>{markSummary(mark, formatRating)}</Figure>
+    </span>
   );
 }
 
@@ -367,450 +379,360 @@ function SeasonTable({ row }: { row: BuntingRow }) {
 
 /** The open season's wash starts just past the last closed season's flag. */
 function washStart(x: number, density: 0 | 1) {
-  return styles.washFrom(
-    `calc(${x}% + ${FLAG_WIDTH.desktop[density] / 2 + 4}px)`,
-    `calc(${x}% + ${FLAG_WIDTH.phone[density] / 2 + 4}px)`,
-  );
+  return {
+    "--desktop": `calc(${x}% + ${FLAG_WIDTH.desktop[density] / 2 + 4}px)`,
+    "--phone": `calc(${x}% + ${FLAG_WIDTH.phone[density] / 2 + 4}px)`,
+  };
 }
 
-const inset = {
-  default: buntingSizes.plotInset,
-  [pageLayout.phoneMedia]: buntingSizes.plotInsetPhone,
-} as const;
-const outset = {
-  default: `calc(-1 * ${buntingSizes.plotInset})`,
-  [pageLayout.phoneMedia]: `calc(-1 * ${buntingSizes.plotInsetPhone})`,
-} as const;
-
-const styles = stylex.create({
-  bunting: {
+const styles = {
+  bunting: css.raw({
+    flexDirection: "column",
+    gap: "0",
     display: "grid",
-    paddingBlockEnd: {
-      default: awbrnVars.spacing3_5,
-      [pageLayout.phoneMedia]: spacingVars["--spacing-3"],
-    },
-    paddingInline: {
-      default: spacingVars["--spacing-5"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
-    },
-  },
-  track: {
-    display: "grid",
-  },
+    paddingBlockEnd: { base: "3.5", _phone: "3" },
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  track: css.raw({ display: "grid" }),
   // Past twelve seasons the rows scroll together under their pinned heads. A
   // right-to-left scroller opens at its end, on the current season, before
   // any script runs; the rows in it read left to right (`scrollColumns`).
-  scroller: {
+  scroller: css.raw({
     direction: "rtl",
     overflowX: "auto",
     overflowY: "hidden",
     containerType: "inline-size",
-    paddingBlockStart: buntingSizes.chipRoom,
-    marginBlockStart: `calc(-1 * ${buntingSizes.chipRoom})`,
-  },
+    paddingBlockStart: `[${buntingSizes.chipRoom}]`,
+    marginBlockStart: `[calc(-1 * ${buntingSizes.chipRoom})]`,
+  }),
   /** `width`: the plot over the width in view (`BuntingLayout.scrollWidth`). */
-  scrollColumns: (width: number) => ({
+  scrollColumns: css.raw({
     direction: "ltr",
     gridTemplateColumns: {
-      default: `${buntingSizes.headWidth} calc((100cqi - ${buntingSizes.headWidth} - ${spacingVars["--spacing-4"]}) * ${width})`,
-      [pageLayout.phoneMedia]: `calc(100cqi * ${width})`,
+      base: `${buntingSizes.headWidth} calc((100cqi - ${buntingSizes.headWidth} - {spacing.4}) * var(--scroll))`,
+      _phone: "calc(100cqi * var(--scroll))",
     },
   }),
   // Pinned at the start; on a desktop it also covers the gap beside it.
-  pinned: {
+  pinned: css.raw({
     position: "sticky",
-    insetInlineStart: 0,
-    zIndex: 3,
+    insetInlineStart: "0",
+    zIndex: "3",
     alignSelf: "stretch",
-    marginInlineEnd: {
-      default: `calc(-1 * ${spacingVars["--spacing-4"]})`,
-      [pageLayout.phoneMedia]: 0,
-    },
-    paddingInlineEnd: {
-      default: spacingVars["--spacing-4"],
-      [pageLayout.phoneMedia]: 0,
-    },
-    backgroundColor: awbrnVars.sheet,
-  },
+    marginInlineEnd: { base: "[calc(-1 * {spacing.4})]", _phone: "0" },
+    paddingInlineEnd: { base: "4", _phone: "0" },
+    backgroundColor: "sheet",
+  }),
   // A phone's head holds the width in view, so its figure stays at the right.
-  pinnedHead: {
-    alignContent: "center",
-    inlineSize: {
-      default: null,
-      [pageLayout.phoneMedia]: "100cqi",
-    },
-  },
-  row: {
+  pinnedHead: css.raw({ alignContent: "center", inlineSize: { _phone: "100cqi" } }),
+  row: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: {
-      default: `${buntingSizes.headWidth} minmax(0, 1fr)`,
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+      base: `${buntingSizes.headWidth} minmax(0, 1fr)`,
+      _phone: "minmax(0, 1fr)",
     },
     alignItems: "center",
-    gap: {
-      default: spacingVars["--spacing-4"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-1"],
-    },
-    paddingBlock: {
-      default: spacingVars["--spacing-2"],
-      [pageLayout.phoneMedia]: `${spacingVars["--spacing-2"]} ${spacingVars["--spacing-1"]}`,
-    },
-    borderBlockStartColor: awbrnVars.rule,
+    gap: { base: "4", _phone: "1" },
+    paddingBlock: { base: "2", _phone: "[{spacing.2} {spacing.1}]" },
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-  },
-  head: {
-    display: {
-      default: "grid",
-      [pageLayout.phoneMedia]: "flex",
-    },
+    borderBlockStartWidth: "1px",
+  }),
+  head: css.raw({
+    display: { base: "grid", _phone: "flex" },
     alignItems: "baseline",
     justifyContent: "space-between",
-    gap: {
-      default: spacingVars["--spacing-1-5"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-3"],
-    },
-    minInlineSize: 0,
-  },
-  pool: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
-    lineHeight: 1.2,
-  },
-  stand: {
-    display: "flex",
-    alignItems: "baseline",
-    gap: spacingVars["--spacing-2"],
-    whiteSpace: "nowrap",
-  },
-  rating: {
-    fontSize: awbrnVars.text13,
-    lineHeight: 1,
-  },
-  unranked: {
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
-  },
-  plot: {
+    gap: { base: "1.5", _phone: "3" },
+    minInlineSize: "0",
+  }),
+  pool: css.raw({ fontSize: "15", fontWeight: "700", lineHeight: "1.2" }),
+  stand: css.raw({ display: "flex", alignItems: "baseline", gap: "2", whiteSpace: "nowrap" }),
+  rating: css.raw({ fontSize: "13", lineHeight: "1" }),
+  unranked: css.raw({ fontSize: "15", fontWeight: "650" }),
+  plot: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "block",
-    blockSize: {
-      default: buntingSizes.plotHeight,
-      [pageLayout.phoneMedia]: buntingSizes.plotHeightPhone,
-    },
-    borderRadius: radiusVars["--radius-inner"],
+    blockSize: { base: buntingSizes.plotHeight, _phone: buntingSizes.plotHeightPhone },
     // A sideways drag picks seasons; an upward one still scrolls the page.
     touchAction: "pan-y",
-    outlineColor: awbrnVars.mark,
-    outlineOffset: focusVars["--focus-outline-offset"],
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
-    outlineWidth: focusVars["--focus-outline-width"],
-  },
+    outlineColor: "mark",
+    outlineOffset: "2px",
+    outlineStyle: { base: "none", _focusVisible: "solid" },
+    outlineWidth: "2px",
+  }),
   // A sideways drag scrolls a plot too long to show whole; a tap still picks.
-  plotScrolls: {
-    touchAction: "pan-x pan-y",
-  },
-  plotUnrated: {
-    blockSize: {
-      default: buntingSizes.unratedHeight,
-      [pageLayout.phoneMedia]: buntingSizes.unratedHeightPhone,
-    },
-  },
-  inner: {
+  plotScrolls: css.raw({ touchAction: "[pan-x pan-y]" }),
+  plotUnrated: css.raw({
+    blockSize: { base: buntingSizes.unratedHeight, _phone: buntingSizes.unratedHeightPhone },
+  }),
+  inner: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetBlock: 0,
-    insetInline: inset,
-  },
+    insetBlock: "0",
+    insetInline: { base: buntingSizes.plotInset, _phone: buntingSizes.plotInsetPhone },
+  }),
   // A slack string hangs 1.5 seasons wide: beside the head on a desktop, at
   // the right under the head's figure on a phone.
-  innerSlack: {
-    insetInlineStart: {
-      default: buntingSizes.plotInset,
-      [pageLayout.phoneMedia]: "auto",
-    },
-    insetInlineEnd: {
-      default: "auto",
-      [pageLayout.phoneMedia]: buntingSizes.plotInsetPhone,
-    },
+  innerSlack: css.raw({
+    insetInlineStart: { base: buntingSizes.plotInset, _phone: "auto" },
+    insetInlineEnd: { base: "auto", _phone: buntingSizes.plotInsetPhone },
     inlineSize: {
-      default: `min(calc(100% - 2 * ${buntingSizes.plotInset}), ${buntingSizes.unratedWidth})`,
-      [pageLayout.phoneMedia]: `min(calc(100% - 2 * ${buntingSizes.plotInsetPhone}), ${buntingSizes.unratedWidth})`,
-    },
-  },
-  wash: {
-    position: "absolute",
-    insetBlock: buntingSizes.washInset,
-    insetInlineEnd: outset,
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.paperWell,
-  },
-  washFrom: (desktop: string, phone: string) => ({
-    insetInlineStart: {
-      default: desktop,
-      [pageLayout.phoneMedia]: phone,
+      base: `min(calc(100% - 2 * ${buntingSizes.plotInset}), ${buntingSizes.unratedWidth})`,
+      _phone: `min(calc(100% - 2 * ${buntingSizes.plotInsetPhone}), ${buntingSizes.unratedWidth})`,
     },
   }),
-  svg: {
+  wash: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
+    insetBlock: buntingSizes.washInset,
+    insetInlineStart: { base: "var(--desktop)", _phone: "var(--phone)" },
+    insetInlineEnd: {
+      base: `calc(-1 * ${buntingSizes.plotInset})`,
+      _phone: `calc(-1 * ${buntingSizes.plotInsetPhone})`,
+    },
+    backgroundColor: "paper.well",
+  }),
+  svg: css.raw({
+    position: "absolute",
+    inset: "0",
     inlineSize: "100%",
     blockSize: "100%",
     overflow: "visible",
-  },
-  string: {
-    fill: "none",
-    stroke: awbrnVars.ink300,
-    strokeWidth: 1.5,
+  }),
+  string: css.raw({
+    fill: "[none]",
+    stroke: "ink.300",
+    strokeWidth: "1.5",
     strokeLinejoin: "round",
     strokeLinecap: "round",
     vectorEffect: "non-scaling-stroke",
-  },
-  ahead: {
-    fill: "none",
-    stroke: awbrnVars.ink300,
-    strokeWidth: 1.5,
+  }),
+  ahead: css.raw({
+    fill: "[none]",
+    stroke: "ink.300",
+    strokeWidth: "1.5",
     strokeDasharray: "1 4",
     strokeLinecap: "round",
     vectorEffect: "non-scaling-stroke",
-  },
-  slack: {
-    fill: "none",
-    stroke: awbrnVars.ink300,
-    strokeWidth: 1.5,
+  }),
+  slack: css.raw({
+    fill: "[none]",
+    stroke: "ink.300",
+    strokeWidth: "1.5",
     strokeDasharray: "3 3",
     vectorEffect: "non-scaling-stroke",
-  },
-  at: (x: number, y?: number) => ({
-    insetInlineStart: `${x}%`,
-    insetBlockStart: y === undefined ? 0 : `${y}%`,
   }),
+
   // The first rating, filled, so it never reads as the empty no-games hook.
-  pin: {
+  pin: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     inlineSize: buntingSizes.mark,
     blockSize: buntingSizes.mark,
     borderRadius: "50%",
-    backgroundColor: awbrnVars.ink600,
+    backgroundColor: "ink.600",
     transform: "translate(-50%, -50%)",
-  },
-  peak: {
+  }),
+  peak: css.raw({
+    flexDirection: "column",
     position: "absolute",
-    zIndex: 1,
-    display: {
-      default: "block",
-      [pageLayout.phoneMedia]: "none",
-    },
-    "::before": {
+    zIndex: "1",
+    display: { base: "block", _phone: "none" },
+    _before: {
       content: '""',
       position: "absolute",
       insetInlineStart: `calc(${buntingSizes.mark} / -2)`,
       insetBlockEnd: buntingSizes.caretGap,
       inlineSize: buntingSizes.mark,
       blockSize: buntingSizes.caretHeight,
-      backgroundColor: awbrnVars.mark,
+      backgroundColor: "mark",
       clipPath: "polygon(0 0, 100% 0, 50% 100%)",
     },
-  },
-  peakFigure: {
+  }),
+  peakFigure: css.raw({
+    textStyle: "figure",
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetInlineStart: 0,
+    insetInlineStart: "0",
     insetBlockEnd: buntingSizes.peakFigureLift,
     transform: "translateX(-50%)",
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 450,
-    lineHeight: 1,
-  },
-  hook: {
+    color: "text.tertiary",
+    fontSize: "11",
+    fontWeight: "450",
+    lineHeight: "1",
+  }),
+  hook: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     inlineSize: buntingSizes.mark,
     blockSize: buntingSizes.mark,
     borderRadius: "50%",
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 ${buntingSizes.stroke} ${awbrnVars.ink600}`,
+    backgroundColor: "sheet",
+    boxShadow: `inset 0 0 0 ${buntingSizes.stroke} {colors.ink.600}`,
     transform: `translate(-50%, ${buntingSizes.batten})`,
-    "::before": {
+    _before: {
       content: '""',
       position: "absolute",
       insetInlineStart: `calc((${buntingSizes.mark} - ${buntingSizes.stroke}) / 2)`,
       insetBlockStart: `calc(-1 * ${buntingSizes.batten})`,
       inlineSize: buntingSizes.stroke,
       blockSize: buntingSizes.batten,
-      backgroundColor: awbrnVars.ink600,
-    },
-  },
-  flag: {
-    position: "absolute",
-    transform: `translate(-50%, calc(-1 * ${buntingSizes.flagLift}))`,
-  },
-  flagSize: (desktop: number, phone: number, ratio: number) => ({
-    inlineSize: {
-      default: `${desktop}px`,
-      [pageLayout.phoneMedia]: `${phone}px`,
-    },
-    blockSize: {
-      default: `${desktop * ratio}px`,
-      [pageLayout.phoneMedia]: `${phone * ratio}px`,
+      backgroundColor: "ink.600",
     },
   }),
-  flagSvg: {
+  flag: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: "absolute",
+    transform: `translate(-50%, calc(-1 * ${buntingSizes.flagLift}))`,
+  }),
+  flagSize: css.raw({
+    inlineSize: { base: "[calc(var(--desktop) * 1px)]", _phone: "[calc(var(--phone) * 1px)]" },
+    blockSize: {
+      base: "[calc(var(--desktop) * var(--ratio) * 1px)]",
+      _phone: "[calc(var(--phone) * var(--ratio) * 1px)]",
+    },
+  }),
+  flagSvg: css.raw({
     display: "block",
     inlineSize: "100%",
     blockSize: "100%",
     overflow: "visible",
-  },
+  }),
   // The open season's flag still flies: a blue batten across its hoist.
-  batten: {
-    "::before": {
+  batten: css.raw({
+    _before: {
       content: '""',
       position: "absolute",
-      zIndex: 1,
+      zIndex: "1",
       insetInline: `calc(-1 * ${buntingSizes.battenOverhang})`,
       insetBlockStart: `calc(-1 * ${buntingSizes.flagLift})`,
       blockSize: buntingSizes.batten,
       borderRadius: `calc(${buntingSizes.batten} / 2)`,
-      backgroundColor: awbrnVars.mark,
+      backgroundColor: "mark",
     },
-  },
-  selected: {
-    borderRadius: radiusVars["--radius-inner"],
-    outlineColor: awbrnVars.mark,
+  }),
+  selected: css.raw({
+    outlineColor: "mark",
     outlineOffset: buntingSizes.selectedOffset,
     outlineStyle: "solid",
-    outlineWidth: focusVars["--focus-outline-width"],
-  },
-  numeral: {
+    outlineWidth: "2px",
+  }),
+  numeral: css.raw({
+    flexDirection: "column",
     position: "absolute",
     insetInline: `calc(-1 * ${buntingSizes.numeralBleed})`,
     display: "grid",
     placeItems: "center",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text14,
+    fontSize: "14",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 850,
-    lineHeight: 1,
-  },
-  numeralBox: (desktopTop: number, phoneTop: number, desktop: number, phone: number) => ({
-    insetBlockStart: {
-      default: `${desktopTop}px`,
-      [pageLayout.phoneMedia]: `${phoneTop}px`,
-    },
-    blockSize: {
-      default: `${desktop}px`,
-      [pageLayout.phoneMedia]: `${phone}px`,
-    },
+    fontWeight: "850",
+    lineHeight: "1",
   }),
-  numeralDense: {
-    fontSize: {
-      default: awbrnVars.text14,
-      [pageLayout.phoneMedia]: awbrnVars.text13,
+  numeralBox: css.raw({
+    insetBlockStart: {
+      base: "[calc(var(--desktop-top) * 1px)]",
+      _phone: "[calc(var(--phone-top) * 1px)]",
     },
-  },
-  numeralWide: {
-    fontSize: awbrnVars.textMicro,
-  },
-  chip: {
+    blockSize: { base: "[calc(var(--desktop) * 1px)]", _phone: "[calc(var(--phone) * 1px)]" },
+  }),
+  numeralDense: css.raw({ fontSize: { base: "14", _phone: "13" } }),
+  numeralWide: css.raw({ fontSize: { base: "11", _phone: "11" } }),
+  chip: css.raw({
+    flexDirection: "column",
     position: "absolute",
-    zIndex: 2,
+    zIndex: "2",
     display: "inline-grid",
-    gap: buntingSizes.chipGap,
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: awbrnVars.spacing2_5,
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
-    color: awbrnVars.textOnInkStrong,
+    gap: `[${buntingSizes.chipGap}]`,
+    paddingBlock: "2",
+    paddingInline: "2.5",
+    backgroundColor: "ink.900",
+    boxShadow: "inset 0 0 0 1px {colors.rule.strong}",
+    color: "text",
     whiteSpace: "nowrap",
     pointerEvents: "none",
-  },
-  chipCenter: {
-    transform: `translate(-50%, calc(-100% - ${buntingSizes.chipLift}))`,
-  },
-  chipStart: {
+  }),
+  chipCenter: css.raw({ transform: `translate(-50%, calc(-100% - ${buntingSizes.chipLift}))` }),
+  chipStart: css.raw({
     transform: `translate(calc(-1 * ${buntingSizes.chipEdge}), calc(-100% - ${buntingSizes.chipLift}))`,
-  },
-  chipEnd: {
+  }),
+  chipEnd: css.raw({
     transform: `translate(calc(-100% + ${buntingSizes.chipEdge}), calc(-100% - ${buntingSizes.chipLift}))`,
-  },
-  chipSeason: {
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-  },
-  chipFigures: {
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text12,
-    fontWeight: 400,
-  },
-  axis: {
+  }),
+  chipSeason: css.raw({ fontSize: "13", fontWeight: "650" }),
+  chipFigures: css.raw({ color: "text.secondary", fontSize: "12", fontWeight: "400" }),
+  axis: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: {
-      default: `${buntingSizes.headWidth} minmax(0, 1fr)`,
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+      base: `${buntingSizes.headWidth} minmax(0, 1fr)`,
+      _phone: "minmax(0, 1fr)",
     },
-    gap: spacingVars["--spacing-4"],
-    paddingBlockStart: spacingVars["--spacing-2"],
-    borderBlockStartColor: awbrnVars.rule,
+    gap: "4",
+    paddingBlockStart: "2",
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-  },
-  axisSpacer: {
-    display: {
-      default: "block",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  axisLabels: {
+    borderBlockStartWidth: "1px",
+  }),
+  axisSpacer: css.raw({ flexDirection: "column", display: { base: "block", _phone: "none" } }),
+  axisLabels: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "block",
     blockSize: buntingSizes.axisHeight,
-    marginInline: inset,
-  },
-  slackWidth: {
-    maxInlineSize: buntingSizes.unratedWidth,
-    marginInlineStart: {
-      default: buntingSizes.plotInset,
-      [pageLayout.phoneMedia]: "auto",
+    marginInline: {
+      base: `[${buntingSizes.plotInset}]`,
+      _phone: `[${buntingSizes.plotInsetPhone}]`,
     },
-  },
-  axisLabel: {
+  }),
+  slackWidth: css.raw({
+    maxInlineSize: buntingSizes.unratedWidth,
+    marginInlineStart: { base: `[${buntingSizes.plotInset}]`, _phone: "auto" },
+  }),
+  axisLabel: css.raw({
+    textStyle: "figure",
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
     transform: "translateX(-50%)",
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.textMicro,
-    lineHeight: 1,
-  },
-  notPhone: {
-    display: {
-      default: null,
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-});
+    color: "text.tertiary",
+    fontSize: "11",
+    lineHeight: "1",
+  }),
+  notPhone: css.raw({ display: { base: "flex", _phone: "none" } }),
+};
 
-const fills = stylex.create({
-  pod: { fill: awbrnVars.mark },
-  gold: { fill: awbrnVars.gold },
-  mid: { fill: awbrnVars.ink300 },
-  low: {
-    fill: awbrnVars.ink200,
-    stroke: awbrnVars.ink600,
-    strokeWidth: 1.5,
+const fills = {
+  pod: css.raw({ fill: "mark" }),
+  gold: css.raw({ fill: "gold" }),
+  mid: css.raw({ fill: "ink.300" }),
+  low: css.raw({
+    fill: "ink.200",
+    stroke: "ink.600",
+    strokeWidth: "1.5",
     vectorEffect: "non-scaling-stroke",
-  },
-  unraised: {
-    fill: awbrnVars.sheet,
-    stroke: awbrnVars.ink300,
-    strokeWidth: 1.5,
+  }),
+  unraised: css.raw({
+    fill: "sheet",
+    stroke: "ink.300",
+    strokeWidth: "1.5",
     strokeDasharray: "3 2",
     vectorEffect: "non-scaling-stroke",
-  },
-});
+  }),
+};
 
-const numerals = stylex.create({
-  pod: { color: awbrnVars.onMark },
-  gold: { color: awbrnVars.ink950 },
-  mid: { color: awbrnVars.ink950 },
-  low: { color: awbrnVars.ink800 },
-  unraised: {},
-});
+const numerals = {
+  pod: css.raw({ color: "mark.on" }),
+  gold: css.raw({ color: "ink.950" }),
+  mid: css.raw({ color: "ink.950" }),
+  low: css.raw({ color: "ink.800" }),
+  unraised: css.raw({}),
+};

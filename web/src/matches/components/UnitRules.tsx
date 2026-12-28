@@ -3,25 +3,12 @@
  * of the Lab rule.
  */
 
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { terrainSpriteStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconChevronDown, IconChevronUp, IconLock } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import {
   isBannedForEverySeat,
@@ -35,6 +22,9 @@ import {
 } from "../unit_rules.ts";
 import { useBanScope } from "./SeatBans.tsx";
 import { TeamTag } from "./Teams.tsx";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
+import type { SystemStyleObject } from "#styled/types";
 
 /** The rule's one phrase, everywhere it is said. */
 export const LAB_RULE = "Needs your own Lab";
@@ -44,23 +34,22 @@ export function UnitSprite({
   factionCode,
   isLabeled = false,
   kind,
-  xstyle,
+  css: cssProp,
 }: {
   factionCode: string;
   /** Named for assistive tech and the pointer; otherwise decorative. */
   isLabeled?: boolean;
   kind: UnitKind;
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   return (
-    // Raw span: an inline atlas crop, which no Astryx component takes.
     <span
       aria-hidden={isLabeled ? undefined : "true"}
       aria-label={isLabeled ? unitName(kind) : undefined}
       role={isLabeled ? "img" : undefined}
       style={unitSpriteStyle(kind, factionCode, 2) ?? undefined}
       title={isLabeled ? unitName(kind) : undefined}
-      {...stylex.props(styles.sprite, xstyle)}
+      className={css(styles.sprite, cssProp)}
     />
   );
 }
@@ -73,9 +62,9 @@ export function LabTag({ id, isLocked = false }: { id?: string; isLocked?: boole
       id={id}
       role="img"
       title={LAB_RULE}
-      {...stylex.props(styles.tag, isLocked && styles.tagLocked)}
+      className={css(styles.tag, isLocked && styles.tagLocked)}
     >
-      {isLocked ? <Icon icon={IconLock} size="xsm" xstyle={styles.tagLock} /> : null}
+      {isLocked ? <IconLock size={12} className={css(styles.tagLock)} /> : null}
       Lab
     </span>
   );
@@ -91,25 +80,25 @@ function UnitBoard({
   groupKey?: (name: string, kinds: UnitKind[]) => ReactNode;
 }) {
   return (
-    <VStack xstyle={styles.groups}>
+    <div className={css(styles.groups)}>
       {unitGroups.map(({ group, name }) => {
         const kinds = unitCatalog
           .filter((entry) => entry.group === group)
           .map((entry) => entry.kind);
         return (
-          <VStack aria-label={name} key={group} role="group" xstyle={styles.group}>
+          <div aria-label={name} key={group} role="group" className={css(styles.group)}>
             {groupKey ? (
               groupKey(name, kinds)
             ) : (
-              <b aria-hidden="true" {...stylex.props(styles.groupName, styles.groupHead)}>
+              <b aria-hidden="true" className={css(styles.groupName, styles.groupHead)}>
                 {name}
               </b>
             )}
-            <HStack xstyle={styles.cells}>{kinds.map(cell)}</HStack>
-          </VStack>
+            <div className={css(styles.cells)}>{kinds.map(cell)}</div>
+          </div>
         );
       })}
-    </VStack>
+    </div>
   );
 }
 
@@ -146,35 +135,31 @@ function UnitCell({
       aria-pressed={isPressed}
       onClick={isDisabled ? undefined : onPress}
       type="button"
-      {...stylex.props(
+      className={css(
         styles.key,
         styles.cell,
         isListed && styles.cellListed,
         isDisabled && styles.cellLocked,
       )}
     >
-      <span {...stylex.props(styles.art)}>
+      <span className={css(styles.art)}>
         <UnitSprite
           factionCode={factionCode}
           kind={kind}
-          xstyle={isBanned && styles.spriteBanned}
+          css={css.raw(isBanned && styles.spriteBanned)}
         />
         {isBanned ? <BannedBar /> : null}
       </span>
-      <Text
-        color="inherit"
-        type="inherit"
-        xstyle={[styles.cellName, isBanned && styles.cellNameBanned]}
-      >
+      <span className={css(styles.cellName, isBanned && styles.cellNameBanned)}>
         {unitName(kind)}
-      </Text>
+      </span>
       {isLab ? (
-        <span aria-hidden="true" {...stylex.props(styles.cellMark, styles.cellLab)}>
+        <span aria-hidden="true" className={css(styles.cellMark, styles.cellLab)}>
           Lab
         </span>
       ) : null}
       {corner ? (
-        <span aria-hidden="true" {...stylex.props(styles.cellMark, styles.cellCorner)}>
+        <span aria-hidden="true" className={css(styles.cellMark, styles.cellCorner)}>
           {corner}
         </span>
       ) : null}
@@ -214,7 +199,7 @@ export function UnitBanEditor({
   const set = (kinds: readonly UnitKind[], isBanned: boolean) =>
     onChange(setUnitBans(rules, target, kinds, isBanned));
   return (
-    <VStack xstyle={styles.editor}>
+    <div className={css(styles.editor)}>
       {chips}
       <UnitBoard
         cell={(kind) => {
@@ -224,7 +209,7 @@ export function UnitBanEditor({
           const isLab = rules.labUnits.includes(kind);
           return (
             <UnitCell
-              corner={isInherited ? <span {...stylex.props(styles.cellAll)}>All</span> : mark?.mark}
+              corner={isInherited ? <span className={css(styles.cellAll)}>All</span> : mark?.mark}
               factionCode={army}
               isBanned={isBanned}
               isDisabled={isInherited || !hasTarget}
@@ -251,15 +236,15 @@ export function UnitBanEditor({
               disabled={!hasTarget || own.length === 0}
               onClick={() => set(own, !isBanned)}
               type="button"
-              {...stylex.props(styles.key, styles.groupKey)}
+              className={css(styles.key, styles.groupKey)}
             >
-              <b {...stylex.props(styles.groupName)}>{name}</b>
+              <b className={css(styles.groupName)}>{name}</b>
               {word}
             </button>
           );
         }}
       />
-    </VStack>
+    </div>
   );
 }
 
@@ -274,17 +259,15 @@ export function LabUnitEditor({
   rules: UnitRules;
 }) {
   return (
-    <VStack xstyle={styles.editor}>
-      <HStack xstyle={styles.labHead}>
+    <div className={css(styles.editor)}>
+      <div className={css(styles.labHead)}>
         <span
           aria-hidden="true"
           style={terrainSpriteStyle(LAB_SPRITE_INDEX, 2)}
-          {...stylex.props(styles.sprite)}
+          className={css(styles.sprite)}
         />
-        <Text color="inherit" type="inherit" xstyle={styles.labRule}>
-          {LAB_RULE}
-        </Text>
-      </HStack>
+        <span className={css(styles.labRule)}>{LAB_RULE}</span>
+      </div>
       <UnitBoard
         cell={(kind) => {
           const isLab = rules.labUnits.includes(kind);
@@ -303,7 +286,7 @@ export function LabUnitEditor({
           );
         }}
       />
-    </VStack>
+    </div>
   );
 }
 
@@ -313,7 +296,7 @@ function BannedBar({ isSmall = false }: { isSmall?: boolean }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 40 40"
-      {...stylex.props(styles.bar, isSmall && styles.barSmall)}
+      className={css(styles.bar, isSmall && styles.barSmall)}
     >
       <path d="M4 36 36 4" />
     </svg>
@@ -322,7 +305,7 @@ function BannedBar({ isSmall = false }: { isSmall?: boolean }) {
 
 /** The read-back's well: a Paper grid whose rows share three columns (label, items, the row's key). */
 export function RuleWell({ children }: { children: ReactNode }) {
-  return <VStack xstyle={styles.well}>{children}</VStack>;
+  return <div className={css(styles.well)}>{children}</div>;
 }
 
 /** How many `size`px items, `gap` apart, the measured box holds; null until measured. */
@@ -377,9 +360,9 @@ function RuleRow({
       aria-label={`Show fewer, ${name}`}
       onClick={() => setIsOpen(false)}
       type="button"
-      {...stylex.props(styles.rowKey)}
+      className={css(styles.rowKey)}
     >
-      <Icon icon={IconChevronUp} size="sm" />
+      <IconChevronUp size={16} />
     </button>
   ) : hasKey ? (
     <button
@@ -387,29 +370,27 @@ function RuleRow({
       aria-label={`${named === undefined ? `Show all ${items.length}` : "Show names"}, ${name}`}
       onClick={() => setIsOpen(true)}
       type="button"
-      {...stylex.props(styles.rowKey, more > 0 && figureStyles.figure)}
+      className={css(styles.rowKey, more > 0 && { textStyle: "figure" })}
     >
-      {more > 0 ? `+${more}` : <Icon icon={IconChevronDown} size="sm" />}
+      {more > 0 ? `+${more}` : <IconChevronDown size={16} />}
     </button>
   ) : null;
 
   return (
     <>
-      <HStack xstyle={[styles.row, !isOpen && note !== undefined && styles.rowNoted]}>
-        <span aria-label={name} role="img" {...stylex.props(styles.rowLabel)}>
+      <div className={css(styles.row, !isOpen && note !== undefined && styles.rowNoted)}>
+        <span aria-label={name} role="img" className={css(styles.rowLabel)}>
           {label}
         </span>
-        <VStack xstyle={styles.rowBody}>
+        <div className={css(styles.rowBody)}>
           {isNamedOpen ? (
             note ? (
-              <Text color="inherit" type="inherit" xstyle={styles.note}>
-                {note}
-              </Text>
+              <span className={css(styles.note)}>{note}</span>
             ) : null
           ) : (
             <span
               ref={itemsRef}
-              {...stylex.props(
+              className={css(
                 styles.items,
                 isOpen && styles.itemsOpen,
                 gap === 4 && styles.itemsTight,
@@ -418,16 +399,10 @@ function RuleRow({
               {isOpen ? items : shown}
             </span>
           )}
-          {!isOpen && note ? (
-            <Text color="inherit" type="inherit" xstyle={styles.note}>
-              {note}
-            </Text>
-          ) : null}
-        </VStack>
-        <HStack as="span" xstyle={styles.keyCell}>
-          {opener}
-        </HStack>
-      </HStack>
+          {!isOpen && note ? <span className={css(styles.note)}>{note}</span> : null}
+        </div>
+        <span className={css(styles.keyCell)}>{opener}</span>
+      </div>
       {isNamedOpen ? named : null}
     </>
   );
@@ -440,7 +415,7 @@ export function CoRow({ coIds, label }: { coIds: readonly number[]; label: strin
     <RuleRow
       itemSize={40}
       items={cos.map((co) => (
-        <CoFace coKey={co.key} key={co.key} xstyle={styles.sprite} />
+        <CoFace coKey={co.key} key={co.key} css={styles.sprite} />
       ))}
       label={label}
       name={label}
@@ -464,12 +439,12 @@ export function UnitRow({
   name: string;
 }) {
   const sprite = (kind: UnitKind, isLabeled: boolean) => (
-    <span key={kind} {...stylex.props(styles.rowUnit)}>
+    <span key={kind} className={css(styles.rowUnit)}>
       <UnitSprite
         factionCode={factionCode}
         isLabeled={isLabeled}
         kind={kind}
-        xstyle={!isLab && styles.spriteBanned}
+        css={css.raw(!isLab && styles.spriteBanned)}
       />
       {isLab ? null : <BannedBar isSmall />}
     </span>
@@ -481,13 +456,11 @@ export function UnitRow({
       label={label}
       name={name}
       named={
-        <ul {...stylex.props(styles.named)}>
+        <ul className={css(styles.named)}>
           {kinds.map((kind) => (
-            <li key={kind} {...stylex.props(styles.namedItem)}>
+            <li key={kind} className={css(styles.namedItem)}>
               {sprite(kind, false)}
-              <Text color="inherit" type="inherit" xstyle={styles.namedName}>
-                {unitName(kind)}
-              </Text>
+              <span className={css(styles.namedName)}>{unitName(kind)}</span>
             </li>
           ))}
         </ul>
@@ -512,12 +485,12 @@ export function SeatsLabel({
   viewerTeam: number | null;
 }) {
   return (
-    <span {...stylex.props(styles.seats)}>
+    <span className={css(styles.seats)}>
       {team !== null ? <TeamTag isDecorative isMine={team === viewerTeam} team={team} /> : null}
       {isWholeSide
         ? null
         : slots.map((slot) => (
-            <span key={slot} {...stylex.props(figureStyles.figure, styles.seat)}>
+            <span key={slot} className={css({ textStyle: "figure" }, styles.seat)}>
               {slot + 1}
               <FactionLogo factionCode={factionCodes[slot] ?? "os"} isLabelHidden size={14} />
             </span>
@@ -540,32 +513,35 @@ const READOUT_SPRITES = 8;
  * The Lab line of a Lab tile's readout. It follows whether the reader owns
  * any Lab, not who owns this one.
  */
-export function LabLine({ lab, xstyle }: { lab: LabReadout; xstyle?: stylex.StyleXStyles }) {
+export function LabLine({ lab, css: cssProp }: { lab: LabReadout; css?: SystemStyleObject }) {
   const isOver = lab.units.length > READOUT_SPRITES;
   const shown = isOver ? lab.units.slice(0, READOUT_SPRITES - 1) : lab.units;
   const cells = shown.length + (isOver ? 1 : 0);
   // Balanced rows of at most four: five is three over two.
   const columns = cells <= 4 ? cells : Math.ceil(cells / 2);
   return (
-    <VStack xstyle={[styles.labLine, xstyle]}>
+    <div className={css(styles.labLine, cssProp)}>
       <LabTag isLocked={!lab.ownsLab} />
-      <span {...stylex.props(styles.labSprites, styles.labColumns(columns))}>
+      <span
+        className={css(styles.labSprites)}
+        style={{ gridTemplateColumns: `repeat(${columns}, 32px)` }}
+      >
         {shown.map((kind) => (
           <UnitSprite
             factionCode={lab.factionCode}
             isLabeled
             key={kind}
             kind={kind}
-            xstyle={!lab.ownsLab && styles.spriteLocked}
+            css={css.raw(!lab.ownsLab && styles.spriteLocked)}
           />
         ))}
         {isOver ? (
-          <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.labMore]}>
+          <span className={css({ textStyle: "figure" }, styles.labMore)}>
             +{lab.units.length - shown.length}
-          </Text>
+          </span>
         ) : null}
       </span>
-    </VStack>
+    </div>
   );
 }
 
@@ -578,20 +554,20 @@ export function LabKey({ lab, onOpen }: { lab: LabReadout; onOpen: () => void })
       aria-label={`Lab units${lab.ownsLab ? "" : `, ${LAB_RULE.toLowerCase()}`}`}
       onClick={onOpen}
       type="button"
-      {...stylex.props(styles.labKey)}
+      className={css(styles.labKey)}
     >
       <LabTag isLocked={!lab.ownsLab} />
       {first ? (
         <UnitSprite
           factionCode={lab.factionCode}
           kind={first}
-          xstyle={!lab.ownsLab && styles.spriteLocked}
+          css={css.raw(!lab.ownsLab && styles.spriteLocked)}
         />
       ) : null}
       {lab.units.length > 1 ? (
-        <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.labMore]}>
+        <span className={css({ textStyle: "figure" }, styles.labMore)}>
           +{lab.units.length - 1}
-        </Text>
+        </span>
       ) : null}
     </button>
   );
@@ -600,444 +576,308 @@ export function LabKey({ lab, onOpen }: { lab: LabReadout; onOpen: () => void })
 /** The Lab units sheet's body: a plain list to read, never a place to build. */
 export function LabUnitsList({ lab }: { lab: LabReadout }) {
   return (
-    <VStack xstyle={styles.labList}>
+    <div className={css(styles.labList)}>
       {unitGroups.map(({ group, name }) => {
         const entries = unitCatalog.filter(
           (entry) => entry.group === group && lab.units.includes(entry.kind),
         );
         if (entries.length === 0) return null;
         return (
-          <VStack aria-label={name} key={group} role="group">
-            <Text color="inherit" type="inherit" xstyle={styles.labGroup}>
-              {name}
-            </Text>
+          <Stack aria-label={name} key={group} role="group">
+            <span className={css(styles.labGroup)}>{name}</span>
             {entries.map((entry) => (
-              <HStack
+              <div
                 key={entry.kind}
-                xstyle={[styles.labItem, !lab.ownsLab && styles.labItemLocked]}
+                className={css(styles.labItem, !lab.ownsLab && styles.labItemLocked)}
               >
                 <UnitSprite
                   factionCode={lab.factionCode}
                   kind={entry.kind}
-                  xstyle={!lab.ownsLab && styles.spriteLocked}
+                  css={css.raw(!lab.ownsLab && styles.spriteLocked)}
                 />
-                <Text color="inherit" type="inherit" xstyle={styles.labName}>
-                  {entry.name}
-                </Text>
-                <Text color="inherit" type="inherit" xstyle={figureStyles.figure}>
+                <span className={css(styles.labName)}>{entry.name}</span>
+                <span className={css({ textStyle: "figure" })}>
                   {entry.cost.toLocaleString("en-US")}
-                </Text>
-              </HStack>
+                </span>
+              </div>
             ))}
-          </VStack>
+          </Stack>
         );
       })}
-    </VStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  labLine: {
+const styles = {
+  labLine: css.raw({
+    display: "flex",
+    flexDirection: "column",
     alignItems: "start",
-    gap: "8px",
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-2"],
-  },
-  labSprites: {
+    gap: "2",
+    paddingBlock: "2",
+    paddingInline: "2",
+  }),
+  labSprites: css.raw({
     display: "grid",
     alignItems: "center",
     justifyItems: "center",
-    gap: "6px",
-  },
-  labColumns: (columns: number) => ({
-    gridTemplateColumns: `repeat(${columns}, 32px)`,
+    gap: "1.5",
   }),
-  labMore: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-  },
-  spriteLocked: {
-    filter: "grayscale(1) opacity(0.55)",
-  },
+
+  labMore: css.raw({ color: "text.secondary", fontSize: "13", fontWeight: "650" }),
+  spriteLocked: css.raw({ filter: "grayscale(1) opacity(0.55)" }),
   // A 36px box with a 44px target.
-  labKey: {
+  labKey: css.raw({
     position: "relative",
     display: "inline-flex",
     alignItems: "center",
-    gap: "6px",
-    flexShrink: 0,
+    gap: "1.5",
+    flexShrink: "0",
     blockSize: "36px",
-    paddingInline: "6px",
-    borderColor: awbrnVars.ruleStrong,
+    paddingInline: "1.5",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
+    backgroundColor: "sheet",
+    color: "text",
     font: "inherit",
     cursor: "pointer",
     overflow: "visible",
-    "::before": {
-      content: '""',
-      position: "absolute",
-      inset: "-5px -1px",
-    },
-  },
-  labList: {
+    _before: { content: '""', position: "absolute", inset: "-5px -1px" },
+  }),
+  labList: css.raw({
+    flexDirection: "column",
     display: "grid",
-    gap: "8px",
-    paddingBlock: "12px 20px",
-    paddingInline: "16px",
-    backgroundColor: awbrnVars.paper,
-  },
-  labGroup: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 700,
-  },
-  labItem: {
-    alignItems: "center",
-    gap: "10px",
-    minBlockSize: "42px",
-  },
-  labItemLocked: {
-    color: awbrnVars.textTertiary,
-  },
-  labName: {
-    flexGrow: 1,
-    fontWeight: 650,
-  },
-  sprite: {
-    display: "block",
-    flexShrink: 0,
-  },
-  tag: {
+    gap: "2",
+    paddingBlock: "[12px 20px]",
+    paddingInline: "4",
+    backgroundColor: "paper",
+  }),
+  labGroup: css.raw({ color: "text.secondary", fontSize: "13", fontWeight: "700" }),
+  labItem: css.raw({ display: "flex", alignItems: "center", gap: "2.5", minBlockSize: "42px" }),
+  labItemLocked: css.raw({ color: "text.tertiary" }),
+  labName: css.raw({ flexGrow: "1", fontWeight: "650" }),
+  sprite: css.raw({ display: "block", flexShrink: "0" }),
+  tag: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "3px",
-    flexShrink: 0,
+    gap: "[3px]",
+    flexShrink: "0",
     blockSize: "20px",
-    paddingInline: "6px",
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text12,
-    fontWeight: 750,
-    lineHeight: 1,
+    paddingInline: "1.5",
+    backgroundColor: "sheet",
+    boxShadow: "inset 0 0 0 1px {colors.rule.strong}",
+    color: "text",
+    fontSize: "12",
+    fontWeight: "750",
+    lineHeight: "1",
     whiteSpace: "nowrap",
-  },
-  tagLocked: {
-    paddingInlineStart: "5px",
-    backgroundColor: awbrnVars.paperWell,
+  }),
+  tagLocked: css.raw({
+    paddingInlineStart: "[5px]",
+    backgroundColor: "paper.well",
     boxShadow: "none",
-    color: colorVars["--color-text-secondary"],
-  },
-  tagLock: {
-    inlineSize: "12px",
-    blockSize: "12px",
-  },
-  editor: {
+    color: "text.secondary",
+  }),
+  tagLock: css.raw({ inlineSize: "12px", blockSize: "12px" }),
+  editor: css.raw({ display: "grid" }),
+  groups: css.raw({
+    flexDirection: "column",
     display: "grid",
-  },
-  groups: {
+    paddingBlock: "[4px 12px]",
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  group: css.raw({
+    flexDirection: "column",
     display: "grid",
-    paddingBlock: "4px 12px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-  },
-  group: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "76px minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
-    },
+    gridTemplateColumns: { base: "76px minmax(0, 1fr)", _phone: "minmax(0, 1fr)" },
     alignItems: "start",
-    gap: {
-      default: spacingVars["--spacing-3"],
-      [pageLayout.phoneMedia]: spacingVars["--spacing-1-5"],
-    },
-    paddingBlock: "12px",
-    borderBlockStartColor: awbrnVars.rule,
+    gap: { base: "3", _phone: "1.5" },
+    paddingBlock: "3",
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
-    borderBlockStartWidth: {
-      default: "1px",
-      ":first-child": 0,
-    },
-  },
-  key: {
+    borderBlockStartWidth: { base: "1px", _firstChild: "0" },
+  }),
+  key: css.raw({
     borderStyle: "none",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
-    },
-    color: colorVars["--color-text-primary"],
+    backgroundColor: { base: "transparent", _hover: "paper", _active: "paper" },
+    color: "text",
     font: "inherit",
-    outline: {
-      default: null,
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
-    outlineOffset: { default: null, ":focus-visible": "2px" },
+    outline: { _focusVisible: "2px solid {colors.mark}" },
+    outlineOffset: { _focusVisible: "2px" },
     cursor: "pointer",
-  },
-  groupKey: {
+  }),
+  groupKey: css.raw({
     display: "inline-flex",
-    flexDirection: { default: "column", [pageLayout.phoneMedia]: "row" },
+    flexDirection: { base: "column", _phone: "row" },
     alignItems: "center",
     justifyContent: "center",
-    justifySelf: { default: "stretch", [pageLayout.phoneMedia]: "start" },
-    columnGap: "10px",
-    minBlockSize: { default: "64px", [pageLayout.phoneMedia]: "44px" },
-    paddingInline: { default: 0, [pageLayout.phoneMedia]: "12px" },
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.ruleStrong}`,
-    color: { default: colorVars["--color-text-primary"], ":disabled": awbrnVars.textTertiary },
-    cursor: { default: "pointer", ":disabled": "default" },
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text12,
-    fontWeight: 750,
+    justifySelf: { base: "stretch", _phone: "start" },
+    columnGap: "2.5",
+    minBlockSize: { base: "64px", _phone: "44px" },
+    paddingInline: { base: "0", _phone: "3" },
+    boxShadow: "inset 0 0 0 2px {colors.rule.strong}",
+    color: { base: "text", _disabled: "text.tertiary" },
+    cursor: { base: "pointer", _disabled: "default" },
+    fontSize: "12",
+    fontWeight: "750",
     lineHeight: "16px",
-  },
-  groupName: {
-    fontSize: "22px",
-    fontStretch: "62%",
-    fontWeight: 820,
-    lineHeight: "26px",
-  },
-  groupHead: {
-    paddingBlockStart: { default: "20px", [pageLayout.phoneMedia]: 0 },
-  },
-  cells: {
-    display: {
-      default: "flex",
-      [pageLayout.phoneMedia]: "grid",
-    },
+  }),
+  groupName: css.raw({ fontSize: "22", fontStretch: "62%", fontWeight: "820", lineHeight: "26px" }),
+  groupHead: css.raw({ paddingBlockStart: { base: "5", _phone: "0" } }),
+  cells: css.raw({
+    display: { base: "flex", _phone: "grid" },
     flexWrap: "wrap",
-    gridTemplateColumns: {
-      default: null,
-      [pageLayout.phoneMedia]: "repeat(4, minmax(0, 1fr))",
-    },
-    gap: "4px",
-    rowGap: "10px",
-  },
-  cell: {
+    gridTemplateColumns: { _phone: "repeat(4, minmax(0, 1fr))" },
+    gap: "1",
+    rowGap: "2.5",
+  }),
+  cell: css.raw({
     position: "relative",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    gap: "4px",
-    inlineSize: {
-      default: "80px",
-      [pageLayout.phoneMedia]: "auto",
-    },
-    minInlineSize: 0,
-    paddingBlock: "12px 6px",
-    paddingInline: 0,
-  },
-  cellLocked: {
-    backgroundColor: { default: "transparent", ":hover": "transparent" },
+    gap: "1",
+    inlineSize: { base: "80px", _phone: "auto" },
+    minInlineSize: "0",
+    paddingBlock: "[12px 6px]",
+    paddingInline: "0",
+  }),
+  cellLocked: css.raw({
+    backgroundColor: { base: "transparent", _hover: "transparent", _active: "transparent" },
     cursor: "default",
-  },
-  cellListed: {
-    backgroundColor: { default: awbrnVars.mark, ":hover": awbrnVars.mark },
-    color: awbrnVars.onMark,
-  },
-  art: {
+  }),
+  cellListed: css.raw({
+    backgroundColor: { base: "mark", _hover: "mark", _active: "mark" },
+    color: "mark.on",
+  }),
+  art: css.raw({
     position: "relative",
     display: "grid",
     placeItems: "center",
     inlineSize: "48px",
     blockSize: "40px",
-  },
-  spriteBanned: {
-    filter: "grayscale(1)",
-    opacity: 0.7,
-  },
-  bar: {
+  }),
+  spriteBanned: css.raw({ filter: "grayscale(1)", opacity: "0.7" }),
+  bar: css.raw({
     position: "absolute",
-    inset: 0,
+    inset: "0",
     margin: "auto",
     inlineSize: "40px",
     blockSize: "40px",
-    fill: "none",
-    stroke: awbrnVars.textOnInkStrong,
-    strokeWidth: 3,
-  },
-  barSmall: {
-    inlineSize: "32px",
-    blockSize: "32px",
-  },
-  cellName: {
+    fill: "[none]",
+    stroke: "text",
+    strokeWidth: "3",
+  }),
+  barSmall: css.raw({ inlineSize: "32px", blockSize: "32px" }),
+  cellName: css.raw({
     maxInlineSize: "100%",
     overflow: "hidden",
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 700,
-    lineHeight: 1.3,
+    fontSize: "12.5",
+    fontWeight: "700",
+    lineHeight: "1.3",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  cellNameBanned: {
-    color: awbrnVars.textTertiary,
-  },
-  cellMark: {
+  }),
+  cellNameBanned: css.raw({ color: "text.tertiary" }),
+  cellMark: css.raw({
     position: "absolute",
-    insetBlockStart: 0,
-    fontSize: awbrnVars.text12,
-    fontWeight: 750,
+    insetBlockStart: "0",
+    fontSize: "12",
+    fontWeight: "750",
     lineHeight: "20px",
-  },
+  }),
   // In from the edges on a desk, so two cells' marks do not run together.
-  cellLab: {
-    insetInlineStart: { default: "6px", [pageLayout.phoneMedia]: 0 },
-    paddingInline: "4px",
-    backgroundColor: awbrnVars.ink950,
-  },
-  cellCorner: {
-    insetInlineEnd: { default: "6px", [pageLayout.phoneMedia]: 0 },
-  },
-  cellAll: {
-    display: "block",
-    paddingInline: "4px",
-    backgroundColor: awbrnVars.ink950,
-  },
-  labHead: {
+  cellLab: css.raw({
+    insetInlineStart: { base: "6px", _phone: "0" },
+    paddingInline: "1",
+    backgroundColor: "ink.950",
+  }),
+  cellCorner: css.raw({ insetInlineEnd: { base: "6px", _phone: "0" } }),
+  cellAll: css.raw({ display: "block", paddingInline: "1", backgroundColor: "ink.950" }),
+  labHead: css.raw({
+    display: "flex",
     alignItems: "end",
-    gap: "12px",
-    paddingBlock: "4px 14px",
-    paddingInline: { default: "20px", [pageLayout.phoneMedia]: "16px" },
-    borderBlockEndColor: awbrnVars.rule,
+    gap: "3",
+    paddingBlock: "[4px 14px]",
+    paddingInline: { base: "5", _phone: "4" },
+    borderBlockEndColor: "rule",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
-  },
-  labRule: {
-    paddingBlockEnd: "5px",
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
-  },
-  rowUnit: {
-    position: "relative",
-    display: "block",
-    flexShrink: 0,
-  },
-  seats: {
-    display: "inline-flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "6px",
-  },
-  seat: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-  },
-  well: {
+  }),
+  labRule: css.raw({ paddingBlockEnd: "[5px]", fontSize: "15", fontWeight: "650" }),
+  rowUnit: css.raw({ position: "relative", display: "block", flexShrink: "0" }),
+  seats: css.raw({ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "1.5" }),
+  seat: css.raw({ display: "inline-flex", alignItems: "center", gap: "1" }),
+  well: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: {
-      default: "fit-content(40%) minmax(0, 1fr) 40px",
-      [pageLayout.phoneMedia]: "fit-content(40%) minmax(0, 1fr) 36px",
+      base: "fit-content(40%) minmax(0, 1fr) 40px",
+      _phone: "fit-content(40%) minmax(0, 1fr) 36px",
     },
-    columnGap: "10px",
-    rowGap: "4px",
-    paddingBlock: "8px",
-    paddingInline: "12px 10px",
-    backgroundColor: awbrnVars.paper,
-  },
-  row: {
+    columnGap: "2.5",
+    rowGap: "1",
+    paddingBlock: "2",
+    paddingInline: "[12px 10px]",
+    backgroundColor: "paper",
+  }),
+  row: css.raw({
     display: "grid",
     gridColumn: "1 / -1",
     gridTemplateColumns: "subgrid",
     alignItems: "center",
     minBlockSize: "40px",
-  },
-  rowNoted: {
-    paddingBlock: "4px",
-  },
-  rowLabel: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-  },
-  rowBody: {
-    display: "grid",
-    gap: "6px",
-    minInlineSize: 0,
-  },
-  items: {
+  }),
+  rowNoted: css.raw({ paddingBlock: "1" }),
+  rowLabel: css.raw({ color: "text.secondary", fontSize: "13.5", fontWeight: "650" }),
+  rowBody: css.raw({ display: "grid", gap: "1.5", minInlineSize: "0" }),
+  items: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "6px",
-    minInlineSize: 0,
+    gap: "1.5",
+    minInlineSize: "0",
     overflow: "hidden",
-  },
-  itemsTight: {
-    gap: "4px",
-  },
-  itemsOpen: {
-    flexWrap: "wrap",
-  },
-  note: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-  },
-  keyCell: {
-    display: "flex",
-    justifyContent: "flex-end",
-  },
+  }),
+  itemsTight: css.raw({ gap: "1" }),
+  itemsOpen: css.raw({ flexWrap: "wrap" }),
+  note: css.raw({ color: "text.secondary", fontSize: "13.5", fontWeight: "650" }),
+  keyCell: css.raw({ display: "flex", justifyContent: "flex-end" }),
   // On a phone the box stays 36px and its hit area reaches 44px.
-  rowKey: {
+  rowKey: css.raw({
     position: "relative",
     display: "inline-grid",
     placeItems: "center",
-    inlineSize: {
-      default: "40px",
-      [pageLayout.phoneMedia]: "36px",
-    },
-    blockSize: {
-      default: "32px",
-      [pageLayout.phoneMedia]: "36px",
-    },
-    padding: 0,
-    borderColor: awbrnVars.ruleStrong,
+    inlineSize: { base: "40px", _phone: "36px" },
+    blockSize: { base: "32px", _phone: "36px" },
+    padding: "0",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
+    backgroundColor: "sheet",
+    color: "text",
+    fontSize: "13",
+    fontWeight: "650",
     cursor: "pointer",
-    "::before": {
-      content: '""',
-      position: "absolute",
-      inset: {
-        default: 0,
-        [pageLayout.phoneMedia]: "-4px",
-      },
-    },
-  },
-  named: {
+    _before: { content: '""', position: "absolute", inset: { base: "0", _phone: "-4px" } },
+  }),
+  named: css.raw({
     display: "grid",
     gridColumn: "1 / -1",
     gridTemplateColumns: "repeat(auto-fill, minmax(124px, 1fr))",
-    gap: "2px 10px",
-    margin: 0,
-    padding: 0,
+    gap: "[2px 10px]",
+    margin: "0",
+    padding: "0",
     listStyle: "none",
-  },
-  namedItem: {
+  }),
+  namedItem: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "8px",
+    gap: "2",
     minBlockSize: "40px",
-    minInlineSize: 0,
-    fontSize: awbrnVars.text14,
-    fontWeight: 650,
-  },
-  namedName: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-});
+    minInlineSize: "0",
+    fontSize: "14",
+    fontWeight: "650",
+  }),
+  namedName: css.raw({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
+};

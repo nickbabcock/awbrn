@@ -1,5 +1,5 @@
-import * as stylex from "@stylexjs/stylex";
 import { getCoFullArt } from "./co_full_art.ts";
+import { css } from "#styled/css";
 
 /** The pictures are drawn at this whole scale, which `standingHeight` measures at too. */
 const SCALE = 2;
@@ -36,30 +36,21 @@ export function CoArt({
       key={art.url}
       src={art.url}
       width={art.width * SCALE}
-      {...stylex.props(
-        styles.art,
-        styles.at(`calc(${x} - ${headX * SCALE}px)`, `${y - art.head.y * SCALE}px`),
-        facing === "right" && styles.flipped,
-        isOut && styles.out,
-      )}
+      className={css(styles.art, facing === "right" && styles.flipped, isOut && styles.out)}
+      style={{ left: `calc(${x} - ${headX * SCALE}px)`, top: `${y - art.head.y * SCALE}px` }}
     />
   );
 }
 
-const styles = stylex.create({
-  art: {
+const styles = {
+  art: css.raw({
     position: "absolute",
     maxInlineSize: "none",
     imageRendering: "pixelated",
     pointerEvents: "none",
     userSelect: "none",
-  },
-  at: (left: string, top: string) => ({ left, top }),
-  flipped: {
-    transform: "scaleX(-1)",
-  },
-  out: {
-    filter: "grayscale(1)",
-    opacity: 0.6,
-  },
-});
+  }),
+
+  flipped: css.raw({ transform: "scaleX(-1)" }),
+  out: css.raw({ filter: "grayscale(1)", opacity: "0.6" }),
+};

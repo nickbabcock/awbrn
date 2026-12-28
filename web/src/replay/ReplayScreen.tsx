@@ -1,8 +1,4 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { useMediaQuery } from "#/ui/useMediaQuery.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLeaving } from "#/matches/components/useLeaving.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
@@ -24,7 +20,6 @@ import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
 import { lastStanding, pickFlanks } from "#/matches/components/flanks.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
@@ -55,7 +50,6 @@ import {
   WaitCell,
 } from "#/matches/components/MatchFrame.tsx";
 import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import {
   IconCalculator,
   IconDownload,
@@ -67,6 +61,8 @@ import {
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 /**
  * A replay, read back: a finished match at its own address, or an archive
@@ -345,7 +341,7 @@ export function ReplayScreen({
       viewerTeam={viewerTeam}
     >
       {viewpoint ? (
-        <section aria-label="Viewpoint" {...stylex.props(styles.viewpoint)}>
+        <section aria-label="Viewpoint" className={css(styles.viewpoint)}>
           {viewpoint}
         </section>
       ) : null}
@@ -355,7 +351,7 @@ export function ReplayScreen({
     <ArmySide
       foot={
         isPhone ? null : (
-          <HStack gap={1.5}>
+          <HStack gap="1.5">
             <InkIconKey
               icon={IconCalculator}
               isDisabled={isCalculatorOpen}
@@ -367,7 +363,7 @@ export function ReplayScreen({
         )
       }
       head={
-        <HStack gap={0} xstyle={styles.tools}>
+        <div className={css(styles.tools)}>
           {archiveKey}
           {isFullscreenEnabled ? (
             <FullscreenKey
@@ -381,17 +377,17 @@ export function ReplayScreen({
               icon={IconMore}
               label="Replay menu"
               onPress={() => setIsMenuOpen(true)}
-              xstyle={matchKeyStyles.bare}
+              css={matchKeyStyles.bare}
             />
           ) : (
             <InkIconKey
               icon={IconKeyboard}
               label="Keys"
               onPress={openKeysHelp}
-              xstyle={matchKeyStyles.bare}
+              css={matchKeyStyles.bare}
             />
           )}
-        </HStack>
+        </div>
       }
       isLit={flanks.far ? isLit(flanks.far) : undefined}
       isTimed={false}
@@ -427,7 +423,7 @@ export function ReplayScreen({
           mode === "side" ? null : review ? (
             <PhoneDock factionCode={null}>
               {viewpoint ? (
-                <section aria-label="Viewpoint" {...stylex.props(styles.phoneViewpoint)}>
+                <section aria-label="Viewpoint" className={css(styles.phoneViewpoint)}>
                   {viewpoint}
                 </section>
               ) : null}
@@ -504,7 +500,7 @@ export function ReplayScreen({
             layout={layout}
             floating={calculator}
             notice={
-              notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine xstyle={styles.line} /> : null)
+              notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine css={styles.line} /> : null)
             }
             tableRef={tableRef}
             waiting={notice ? null : "Loading the replay"}
@@ -514,13 +510,13 @@ export function ReplayScreen({
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
         {/* Held sideways, neither army's side has room for these. */}
         {mode === "side" && viewpoint ? (
-          <section aria-label="Viewpoint" {...stylex.props(styles.menuViewpoint)}>
+          <section aria-label="Viewpoint" className={css(styles.menuViewpoint)}>
             {viewpoint}
           </section>
         ) : null}
         {mode === "side" && log ? (
           <MenuRow
-            icon={<Icon icon={IconLog} size="sm" />}
+            icon={<IconLog size={16} />}
             label="The day's log"
             onClick={() => {
               setIsMenuOpen(false);
@@ -530,7 +526,7 @@ export function ReplayScreen({
         ) : null}
         {downloadHref ? (
           <MenuRow
-            icon={<Icon icon={IconDownload} size="sm" />}
+            icon={<IconDownload size={16} />}
             label="Download the replay"
             onClick={() => {
               setIsMenuOpen(false);
@@ -540,7 +536,7 @@ export function ReplayScreen({
         ) : null}
         {isPhone ? null : (
           <MenuRow
-            icon={<Icon icon={IconKeyboard} size="sm" />}
+            icon={<IconKeyboard size={16} />}
             label="Keys"
             onClick={() => {
               setIsMenuOpen(false);
@@ -550,7 +546,7 @@ export function ReplayScreen({
         )}
         {isPhone ? (
           <MenuRow
-            icon={<Icon icon={IconCalculator} size="sm" />}
+            icon={<IconCalculator size={16} />}
             label="Calculator"
             onClick={() => {
               setIsMenuOpen(false);
@@ -560,7 +556,7 @@ export function ReplayScreen({
         ) : null}
         {isPhone && isFullscreenEnabled ? (
           <MenuRow
-            icon={<Icon icon={IconFullScreen} size="sm" />}
+            icon={<IconFullScreen size={16} />}
             label={isFullscreen ? "Exit full screen" : "Full screen"}
             onClick={() => {
               setIsMenuOpen(false);
@@ -594,25 +590,14 @@ export function ReplayScreen({
   );
 }
 
-const styles = stylex.create({
-  tools: {
-    marginInlineStart: "auto",
-  },
-  line: {
-    minBlockSize: "44px",
-    paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: awbrnVars.ink900,
-  },
-  viewpoint: {
-    display: { default: "grid", [flankSize.side]: "none" },
+const styles = {
+  tools: css.raw({ display: "flex", gap: "0", marginInlineStart: "auto" }),
+  line: css.raw({ minBlockSize: "44px", paddingInline: "3", backgroundColor: "ink.900" }),
+  viewpoint: css.raw({
+    display: { base: "grid", _flankSide: "none" },
     gridTemplateColumns: "minmax(0, 1fr)",
-    gap: spacingVars["--spacing-1"],
-  },
-  menuViewpoint: {
-    padding: spacingVars["--spacing-3"],
-  },
-  phoneViewpoint: {
-    paddingBlockStart: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-  },
-});
+    gap: "1",
+  }),
+  menuViewpoint: css.raw({ padding: "3" }),
+  phoneViewpoint: css.raw({ paddingBlockStart: "2", paddingInline: "3" }),
+};

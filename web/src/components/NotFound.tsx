@@ -1,10 +1,10 @@
-import * as stylex from "@stylexjs/stylex";
 import { useRouterState } from "@tanstack/react-router";
-import { HStack } from "@astryxdesign/core/Stack";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { FrontLine } from "#/play/FrontLine.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { sectionForPath } from "#/ui/site_sections.ts";
+import { css } from "#styled/css";
+import { HStack } from "#styled/jsx";
 
 /** Sonja looks into the fog. */
 export function NotFound({
@@ -21,7 +21,7 @@ export function NotFound({
   return (
     <FrontLine
       call={
-        <HStack align="center" gap={4} justify="between" wrap="wrap">
+        <HStack align="center" justify="space-between" gap="4" wrap="wrap">
           {description ? <span>{description}</span> : null}
           <RouterButton
             data-go=""
@@ -29,7 +29,7 @@ export function NotFound({
             size="lg"
             to={to}
             variant="primary"
-            xstyle={description ? null : styles.alone}
+            css={css.raw(description ? null : styles.alone)}
           />
         </HStack>
       }
@@ -53,6 +53,6 @@ export function SectionNotFound({ description, title }: { description?: string; 
   );
 }
 
-const styles = stylex.create({
-  alone: { flexGrow: 1 },
-});
+const styles = {
+  alone: css.raw({ flexGrow: "1" }),
+};

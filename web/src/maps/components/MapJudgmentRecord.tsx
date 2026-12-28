@@ -4,13 +4,8 @@
  * empty: the medal already says a map was never ranked.
  */
 
-import { Heading } from "@astryxdesign/core/Heading";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { Stack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { Token } from "@astryxdesign/core/Token";
-import { colorVars, typeScaleVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Skeleton } from "#/ui/Skeleton.tsx";
+import { Tag } from "#/ui/Tag.tsx";
 import { useQueries } from "@tanstack/react-query";
 import type { Actor } from "#/auth/actor.ts";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
@@ -23,11 +18,11 @@ import {
 } from "#/maps/schemas.ts";
 import { moderationLogQueryOptions } from "#/moderation/moderation.queries.ts";
 import type { ModerationLogEntry } from "#/moderation/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { LocalDay } from "#/ui/LocalDay.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetBody, SheetHead } from "#/ui/Sheet.tsx";
+import { css } from "#styled/css";
+import { oneLine } from "#/ui/clip.ts";
 
 const RECORD_LIMIT = 10;
 
@@ -70,13 +65,13 @@ export function MapJudgmentRecord({ actor, map }: { actor: Actor | null; map: Ma
   return (
     <Sheet aria-labelledby="map-record">
       <SheetHead>
-        <Heading accessibilityLevel={2} id="map-record" level={3}>
+        <h2 className={css({ textStyle: "h3" })} id="map-record">
           Record
-        </Heading>
+        </h2>
       </SheetHead>
       {isFailed ? (
         <SheetBody>
-          <ProblemBanner
+          <Banner
             onRetry={() => Promise.all(queries.map((query) => query.refetch()))}
             title="Record failed to load"
           />
@@ -86,11 +81,11 @@ export function MapJudgmentRecord({ actor, map }: { actor: Actor | null; map: Ma
           <Skeleton height={52} />
         </SheetBody>
       ) : (
-        <Stack as="ol" xstyle={styles.list}>
+        <ol className={css(styles.list)}>
           {entries.map((entry) => (
             <RecordEntry entry={entry} key={entry.id} />
           ))}
-        </Stack>
+        </ol>
       )}
     </Sheet>
   );
@@ -100,26 +95,22 @@ function RecordEntry({ entry }: { entry: ModerationLogEntry }) {
   const isDated = !Number.isNaN(Date.parse(entry.createdAt));
 
   return (
-    <Stack as="li" xstyle={styles.entry}>
-      <Stack xstyle={styles.body}>
-        <Stack direction="horizontal" wrap="wrap" xstyle={styles.what}>
+    <li className={css(styles.entry)}>
+      <div className={css(styles.body)}>
+        <div className={css(styles.what)}>
           <Change entry={entry} />
-        </Stack>
-        {entry.reason ? (
-          <Text as="p" color="inherit" display="block" type="inherit" xstyle={styles.reason}>
-            &ldquo;{entry.reason}&rdquo;
-          </Text>
-        ) : null}
-        <Text color="inherit" maxLines={1} type="inherit" xstyle={styles.who}>
+        </div>
+        {entry.reason ? <p className={css(styles.reason)}>&ldquo;{entry.reason}&rdquo;</p> : null}
+        <span className={css(styles.who, oneLine)}>
           {entry.actorName}
           {isDated ? (
             <>
               , <LocalDay at={entry.createdAt} />
             </>
           ) : null}
-        </Text>
-      </Stack>
-    </Stack>
+        </span>
+      </div>
+    </li>
   );
 }
 
@@ -152,7 +143,7 @@ function Change({ entry }: { entry: ModerationLogEntry }) {
     return (
       <>
         {after.map((tag) => (
-          <Token key={tag} label={MAP_TAG_LABELS[tag as MapTag] ?? tag} size="sm" />
+          <Tag key={tag}>{MAP_TAG_LABELS[tag as MapTag] ?? tag}</Tag>
         ))}
       </>
     );
@@ -170,44 +161,37 @@ function asRank(value: unknown): MapRank | null {
     : null;
 }
 
-const styles = stylex.create({
-  list: {
-    margin: 0,
-    paddingBlock: "0 8px",
-    paddingInline: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "16px",
-    },
+const styles = {
+  list: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    margin: "0",
+    paddingBlock: "[0 8px]",
+    paddingInline: { base: "5", _phone: "4" },
     listStyle: "none",
-  },
-  entry: {
+  }),
+  entry: css.raw({
+    flexDirection: "column",
     display: "grid",
-    paddingBlock: "12px",
-    borderBlockStartColor: awbrnVars.rule,
+    paddingBlock: "3",
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  body: {
-    display: "grid",
-    gap: "4px",
-    minInlineSize: 0,
-  },
-  what: {
+  }),
+  body: css.raw({ display: "grid", gap: "1", minInlineSize: "0" }),
+  what: css.raw({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: "6px 8px",
+    gap: "[6px 8px]",
     minBlockSize: "26px",
-  },
-  reason: {
-    margin: 0,
-    color: colorVars["--color-text-secondary"],
-    fontSize: typeScaleVars["--text-supporting-size"],
-    lineHeight: 1.4,
+  }),
+  reason: css.raw({
+    margin: "0",
+    color: "text.secondary",
+    fontSize: "13",
+    lineHeight: "1.4",
     textWrap: "pretty",
-  },
-  who: {
-    fontSize: typeScaleVars["--text-supporting-size"],
-    lineHeight: 1.4,
-  },
-});
+  }),
+  who: css.raw({ fontSize: "13", lineHeight: "1.4" }),
+};

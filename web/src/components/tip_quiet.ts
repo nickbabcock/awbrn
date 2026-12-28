@@ -1,5 +1,4 @@
-import { useTooltip } from "@astryxdesign/core/Tooltip";
-import { useEffect, type ReactNode, type RefCallback } from "react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
@@ -49,27 +48,8 @@ function listen(): void {
   );
 }
 
-/**
- * A key's tooltip that holds still while the tooltips are quiet: shut, and
- * not opened by the focus or the hover that arrive meanwhile. Escape still
- * closes it. `name` is the key's accessible name: a tooltip that only
- * repeats it describes nothing.
- */
-export function useQuietTip(
-  text: string | undefined,
-  name: string,
-): { ref: RefCallback<HTMLElement>; describedBy: string | undefined; tip: ReactNode } {
+/** Whether the tooltips are quiet: for a `Tooltip` to be `isHeldShut` by. */
+export function useTipQuiet(): boolean {
   useEffect(listen, []);
-  const quiet = useStore(tipQuiet, (state) => state.isQuiet);
-  const tooltip = useTooltip({
-    placement: "above",
-    isEnabled: text !== undefined,
-    isOpen: quiet ? false : undefined,
-  });
-  return {
-    ref: tooltip.ref,
-    describedBy:
-      text === undefined || text.trim() === name.trim() ? undefined : tooltip.describedBy,
-    tip: text === undefined ? null : tooltip.renderTooltip(text),
-  };
+  return useStore(tipQuiet, (state) => state.isQuiet);
 }

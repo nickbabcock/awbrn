@@ -1,6 +1,5 @@
-import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { Stack, VStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
+import { useAnnounce } from "#/ui/announce.ts";
+import { useMediaQuery } from "#/ui/useMediaQuery.ts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { getCoFullArt, standingHeight } from "#/components/co_full_art.ts";
@@ -20,8 +19,8 @@ import {
   type FrontSide,
 } from "#/matches/components/moving_front.ts";
 import { fitHeadline } from "#/play/front_shape.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { BoardMoment } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
 
 /** How many tiles deep a turn's front is, so the map is never hidden. */
 const TURN_DEPTH = 5;
@@ -50,7 +49,7 @@ export function MatchMoment({
   const moment = useGameStore((state) => state.moment);
   const roster = useGameStore((state) => state.playerRoster);
   const isStill = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const announce = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   // A moment marked before this board was put up is not news: it belongs to
   // the board that was here, or was already seen.
   const [seenBefore] = useState(() => useGameStore.getState().momentCount);
@@ -104,11 +103,11 @@ export function MatchMoment({
   const side: FrontSide = moment?.playerId === nearSeat ? "near" : "far";
   return (
     <>
-      <Stack aria-hidden="true" ref={box} xstyle={styles.box}>
+      <div aria-hidden="true" ref={box} className={css(styles.box)}>
         {isShown && moment !== null && words !== null && !isStill ? (
           <Crossing area={shown.area} key={shown.count} moment={moment} side={side} words={words} />
         ) : null}
-      </Stack>
+      </div>
       {isShown && moment !== null && words !== null && (isStill || moment.kind === "turn") ? (
         <Words
           area={shown.area}
@@ -176,7 +175,10 @@ function Crossing({
         stops: advanceAndHold(Math.ceil(room / area.tile) + FRONT_LAG + 2),
       }}
     >
-      <Stack xstyle={[styles.stand, styles.room(room), side === "far" && styles.standFar]}>
+      <div
+        className={css(styles.stand, side === "far" && styles.standFar)}
+        style={{ inlineSize: `${room}px` }}
+      >
         <CoArt
           coKey={words.coKey}
           facing={side === "near" ? "right" : "left"}
@@ -189,15 +191,15 @@ function Crossing({
             ),
           )}
         />
-        <VStack
-          gap={0}
-          xstyle={[styles.power, side === "far" && styles.powerFar, styles.size(size)]}
+        <div
+          className={css(styles.power, side === "far" && styles.powerFar)}
+          style={{ fontSize: `${size}px` }}
         >
           {lines.map((line, index) => (
             <span key={index}>{line}</span>
           ))}
-        </VStack>
-      </Stack>
+        </div>
+      </div>
     </Ground>
   );
 }
@@ -230,13 +232,10 @@ function Words({
   // A power's name wants the whole strip: no steps cut into it.
   const stillFront = tiles + (coKey === null ? 1 : FRONT_LAG + 2);
   return (
-    <Stack
+    <div
       aria-hidden="true"
-      xstyle={[
-        styles.words,
-        side === "far" && styles.wordsFar,
-        styles.wordsBox(own.width, own.height),
-      ]}
+      className={css(styles.words, side === "far" && styles.wordsFar)}
+      style={{ inlineSize: `${own.width}px`, blockSize: `${own.height}px` }}
     >
       <Ground
         factionCode={words.factionCode}
@@ -254,136 +253,126 @@ function Words({
         }}
       >
         {coKey === null ? null : (
-          <Stack xstyle={[styles.face, side === "far" && styles.faceFar]}>
+          <div className={css(styles.face, side === "far" && styles.faceFar)}>
             <CoArt coKey={coKey} facing={side === "near" ? "right" : "left"} x="50%" y={6} />
-          </Stack>
+          </div>
         )}
-        <VStack
-          gap={0}
-          xstyle={[
+        <div
+          className={css(
             styles.lines,
             side === "far" && styles.linesFar,
             coKey !== null && (side === "near" ? styles.besideFace : styles.besideFaceFar),
-          ]}
+          )}
         >
           {title === null ? null : (
             <span
-              {...stylex.props(
-                styles.line,
-                styles.size(fitHeadline(title, own.width - (coKey === null ? 90 : 190), 36)),
-              )}
+              className={css(styles.line)}
+              style={{
+                fontSize: `${fitHeadline(title, own.width - (coKey === null ? 90 : 190), 36)}px`,
+              }}
             >
               {title}
             </span>
           )}
           {day === null ? null : (
-            <span {...stylex.props(title === null ? styles.dayAlone : styles.day)}>{day}</span>
+            <span className={css(title === null ? styles.dayAlone : styles.day)}>{day}</span>
           )}
-        </VStack>
+        </div>
       </Ground>
-    </Stack>
+    </div>
   );
 }
 
-const styles = stylex.create({
+const styles = {
   // Over the armies and the board's own keys. Presses go through it.
-  box: {
+  box: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inset: 0,
-    zIndex: 5,
+    inset: "0",
+    zIndex: "5",
     overflow: "hidden",
     pointerEvents: "none",
-  },
-  stand: {
-    position: "absolute",
-    insetBlock: 0,
-    left: 0,
-  },
-  standFar: {
-    left: "auto",
-    right: 0,
-  },
-  room: (width: number) => ({
-    inlineSize: `${width}px`,
   }),
-  power: {
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: "absolute",
+    insetBlock: "0",
+    left: "0",
+  }),
+  standFar: css.raw({ left: "auto", right: "0" }),
+
+  power: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
     insetBlockStart: "8%",
     insetInline: "20px",
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.03em",
-    lineHeight: 0.9,
+    lineHeight: "0.9",
     whiteSpace: "nowrap",
-  },
-  powerFar: {
-    alignItems: "flex-end",
-  },
-  size: (size: number) => ({
-    fontSize: `${size}px`,
   }),
-  words: {
+  powerFar: css.raw({ alignItems: "flex-end" }),
+
+  words: css.raw({
+    display: "flex",
+    flexDirection: "column",
     gridArea: "table",
     position: "relative",
-    zIndex: 6,
+    zIndex: "6",
     alignSelf: "start",
     justifySelf: "start",
     maxInlineSize: "100%",
     pointerEvents: "none",
-  },
-  wordsFar: {
-    justifySelf: "end",
-  },
-  wordsBox: (width: number, height: number) => ({
-    inlineSize: `${width}px`,
-    blockSize: `${height}px`,
   }),
-  face: {
+  wordsFar: css.raw({ justifySelf: "end" }),
+
+  face: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetBlock: 0,
-    left: 0,
+    insetBlock: "0",
+    left: "0",
     inlineSize: "150px",
     overflow: "hidden",
-  },
-  faceFar: {
-    left: "auto",
-    right: 0,
-  },
-  lines: {
+  }),
+  faceFar: css.raw({ left: "auto", right: "0" }),
+  lines: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
-    inset: 0,
+    inset: "0",
     justifyContent: "center",
-    paddingInline: "16px",
-  },
-  linesFar: {
-    alignItems: "flex-end",
-  },
-  besideFace: {
-    paddingInlineStart: "158px",
-  },
-  besideFaceFar: {
-    paddingInlineEnd: "158px",
-  },
-  line: {
+    paddingInline: "4",
+  }),
+  linesFar: css.raw({ alignItems: "flex-end" }),
+  besideFace: css.raw({ paddingInlineStart: "[158px]" }),
+  besideFaceFar: css.raw({ paddingInlineEnd: "[158px]" }),
+  line: css.raw({
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.03em",
-    lineHeight: 1,
+    lineHeight: "1",
     whiteSpace: "nowrap",
-  },
-  day: {
-    marginBlockStart: "3px",
-    fontSize: "24px",
+  }),
+  day: css.raw({
+    marginBlockStart: "[3px]",
+    fontSize: { base: "24", _upright: "24" },
     fontStretch: "62%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  dayAlone: {
-    fontSize: { default: "48px", [pageLayout.uprightPhoneMedia]: "40px" },
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  dayAlone: css.raw({
+    fontSize: { base: "[48px]", _upright: "[40px]" },
     fontStretch: "112%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.02em",
-    lineHeight: 1,
+    lineHeight: "1",
     whiteSpace: "nowrap",
-  },
-});
+  }),
+};

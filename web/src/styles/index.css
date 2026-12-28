@@ -1,0 +1,5 @@
+@layer reset, base, tokens, recipes, utilities;
+
+/* Archivo carries every word and figure. The "standard" file has both the
+   weight and the width (62 to 125) axes. */
+@import "@fontsource-variable/archivo/standard.css";

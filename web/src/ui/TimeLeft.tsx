@@ -1,7 +1,4 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import { textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 import { Figure, type FigureTone } from "#/ui/Figure.tsx";
 
 /**
@@ -23,19 +20,23 @@ export function TimeLeft({
   value: string;
 }) {
   return (
-    <HStack
-      align="center"
+    <span
       aria-label={label && note ? `${label} ${note}` : label}
-      as="span"
-      gap={1.5}
       role={label ? "timer" : undefined}
-      xstyle={styles.root}
+      // On a narrow tile the note goes under the figure.
+      className={css({
+        display: "inline-flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "1.5",
+        whiteSpace: "nowrap",
+      })}
     >
-      <Figure size="lg" tone={tones[tone]} xstyle={sizes[size]}>
+      <Figure size="lg" tone={tones[tone]} css={sizes[size]}>
         {value}
       </Figure>
-      {note ? <span {...stylex.props(styles.note)}>{note}</span> : null}
-    </HStack>
+      {note ? <span className={css({ fontSize: "15", fontWeight: "650" })}>{note}</span> : null}
+    </span>
   );
 }
 
@@ -45,26 +46,13 @@ const tones: Record<"default" | "urgent" | "theirs", FigureTone> = {
   theirs: "secondary",
 };
 
-const styles = stylex.create({
-  root: {
-    display: "inline-flex",
-    // On a narrow tile the note goes under the figure.
-    flexWrap: "wrap",
-    whiteSpace: "nowrap",
-  },
-  note: {
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 650,
-  },
-});
-
-const sizes = stylex.create({
-  row: { fontSize: textSizeVars["--font-size-lg"] },
-  tile: { fontSize: "42px", wordSpacing: 0 },
-  stage: {
-    fontSize: { default: "88px", [pageLayout.phoneMedia]: "60px" },
+const sizes = {
+  row: css.raw({ fontSize: "18" }),
+  tile: css.raw({ fontSize: "[42px]", wordSpacing: "0" }),
+  stage: css.raw({
+    fontSize: { base: "[88px]", _phone: "[60px]" },
     letterSpacing: "-0.01em",
-    lineHeight: 0.9,
+    lineHeight: "0.9",
     wordSpacing: "0.06em",
-  },
-});
+  }),
+};

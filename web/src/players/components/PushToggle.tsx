@@ -1,15 +1,11 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Switch } from "@astryxdesign/core/Switch";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { Switch } from "#/ui/Switch.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useState } from "react";
 import { IconBell } from "#/ui/icons.tsx";
 import { pushConfigFn } from "../players.functions.ts";
 import { pushKeys } from "../players.keys.ts";
 import { usePushSubscriptionState } from "../player_notifications.ts";
+import { css } from "#styled/css";
 
 /**
  * Turn alerts: one switch that lets a player be told about a turn with the
@@ -42,15 +38,15 @@ export function PushToggle({ isSignedIn }: { isSignedIn: boolean }) {
   // the row says where the answer now lives instead of offering a dead switch.
   if (state.permission === "denied" && !isSubscribed) {
     return (
-      <HStack xstyle={styles.row}>
-        <HStack as="span" xstyle={styles.label}>
-          <Icon icon={IconBell} size="sm" xstyle={styles.icon} />
+      <div className={css({ display: "flex" }, styles.row)}>
+        <span className={css({ display: "flex" }, styles.label)}>
+          <IconBell size={16} className={css(styles.icon)} />
           Turn alerts
-        </HStack>
-        <Text color="secondary" type="supporting">
+        </span>
+        <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
           Blocked in browser settings
-        </Text>
-      </HStack>
+        </span>
+      </div>
     );
   }
 
@@ -73,48 +69,38 @@ export function PushToggle({ isSignedIn }: { isSignedIn: boolean }) {
   }
 
   return (
-    <VStack xstyle={styles.stack}>
-      <HStack xstyle={styles.row}>
-        <HStack as="span" aria-hidden="true" xstyle={styles.label}>
-          <Icon icon={IconBell} size="sm" xstyle={styles.icon} />
+    <div className={css(styles.stack)}>
+      <div className={css({ display: "flex" }, styles.row)}>
+        <span aria-hidden="true" className={css({ display: "flex" }, styles.label)}>
+          <IconBell size={16} className={css(styles.icon)} />
           Turn alerts
-        </HStack>
+        </span>
         <Switch
           isLabelHidden
-          isLoading={isBusy}
+          isBusy={isBusy}
           label="Turn alerts"
           onChange={() => void toggle()}
           value={isSubscribed}
         />
-      </HStack>
+      </div>
       {error ? (
-        <Text color="danger" role="alert" type="supporting">
+        <span className={css({ textStyle: "supporting", color: "danger" })} role="alert">
           {error}
-        </Text>
+        </span>
       ) : null}
-    </VStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  stack: {
-    display: "grid",
-    gap: "4px",
-  },
-  row: {
+const styles = {
+  stack: css.raw({ display: "grid", gap: "1" }),
+  row: css.raw({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "16px",
+    gap: "4",
     minBlockSize: "44px",
-  },
-  label: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "8px",
-    fontWeight: 650,
-  },
-  icon: {
-    color: colorVars["--color-text-secondary"],
-  },
-});
+  }),
+  label: css.raw({ display: "inline-flex", alignItems: "center", gap: "2", fontWeight: "650" }),
+  icon: css.raw({ color: "text.secondary" }),
+};

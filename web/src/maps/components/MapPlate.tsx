@@ -5,34 +5,28 @@
  * equal and a tile of ground is one size in all of them.
  */
 
-import { Icon } from "@astryxdesign/core/Icon";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { Token } from "@astryxdesign/core/Token";
-import { colorVars, focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Skeleton } from "#/ui/Skeleton.tsx";
+import { Tag } from "#/ui/Tag.tsx";
 import { Link } from "@tanstack/react-router";
-import { Stack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
 import { MapCrop } from "#/maps/components/MapCrop.tsx";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconCheck } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import { oneLine } from "#/ui/clip.ts";
 
 export function mapFacts(map: MapCatalogEntry): string {
   return `${map.playerCount}P · ${map.width}×${map.height} · ${map.author}`;
 }
 
 export function MapCardGrid({ children }: { children: ReactNode }) {
-  return <Stack xstyle={styles.grid}>{children}</Stack>;
+  return <div className={css(styles.grid)}>{children}</div>;
 }
 
 export function MapLinkPlate({ map }: { map: MapCatalogEntry }) {
   return (
-    <Link params={{ mapId: map.mapId }} to="/maps/$mapId" {...stylex.props(styles.card)}>
+    <Link params={{ mapId: map.mapId }} to="/maps/$mapId" className={css(styles.card)}>
       <MapCardFace map={map} />
     </Link>
   );
@@ -52,13 +46,13 @@ export function MapSelectPlate({
       aria-pressed={isSelected}
       onClick={() => onSelect(map)}
       type="button"
-      {...stylex.props(styles.card, styles.button, isSelected && styles.selected)}
+      className={css(styles.card, styles.button, isSelected && styles.selected)}
     >
       <MapCardFace map={map} />
       {isSelected ? (
-        <Stack aria-hidden="true" as="span" xstyle={styles.picked}>
-          <Icon icon={IconCheck} size="sm" />
-        </Stack>
+        <span aria-hidden="true" className={css(styles.picked)}>
+          <IconCheck size={16} />
+        </span>
       ) : null}
     </button>
   );
@@ -67,133 +61,114 @@ export function MapSelectPlate({
 function MapCardFace({ map }: { map: MapCatalogEntry }) {
   return (
     <>
-      <Stack as="span" direction="horizontal" xstyle={styles.well}>
+      <span className={css({ display: "flex" }, styles.well)}>
         <MapCrop map={map} />
-      </Stack>
-      <Stack as="span" xstyle={[styles.body, map.rank && styles.bodyRanked]}>
-        {map.rank ? <MapRankMedal rank={map.rank} size="xs" xstyle={styles.pennant} /> : null}
+      </span>
+      <span
+        className={css(
+          { display: "flex", flexDirection: "column" },
+          styles.body,
+          map.rank && styles.bodyRanked,
+        )}
+      >
+        {map.rank ? <MapRankMedal rank={map.rank} size="xs" css={styles.pennant} /> : null}
         {/* One line and an ellipsis; the whole name stays in the card's accessible name. */}
-        <Text
-          color="inherit"
-          hasTruncateTooltip={false}
-          maxLines={1}
-          type="inherit"
-          xstyle={styles.name}
-        >
-          {map.name}
-        </Text>
-        <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.facts]}>
-          {mapFacts(map)}
-        </Text>
+        <span className={css(styles.name, oneLine)}>{map.name}</span>
+        <span className={css(styles.facts)}>{mapFacts(map)}</span>
         {map.tags.length > 0 ? (
-          <Stack as="span" direction="horizontal" xstyle={styles.tags}>
+          <span className={css(styles.tags)}>
             {map.tags.map((tag) => (
-              <Token key={tag} label={MAP_TAG_LABELS[tag]} size="sm" />
+              <Tag key={tag}>{MAP_TAG_LABELS[tag]}</Tag>
             ))}
-          </Stack>
+          </span>
         ) : null}
-      </Stack>
+      </span>
     </>
   );
 }
 
-export function MapLoadingPlate({ index }: { index: number }) {
+export function MapLoadingPlate() {
   return (
-    <Stack aria-hidden="true" as="span" xstyle={styles.card}>
-      <Stack as="span" xstyle={styles.well} />
-      <Stack as="span" xstyle={styles.body}>
-        <Skeleton height={18} index={index} width="60%" />
-        <Skeleton height={12} index={index} width="45%" />
-      </Stack>
-    </Stack>
+    <span
+      aria-hidden="true"
+      className={css({ display: "flex", flexDirection: "column" }, styles.card)}
+    >
+      <span className={css({ display: "flex", flexDirection: "column" }, styles.well)} />
+      <span className={css({ display: "flex", flexDirection: "column" }, styles.body)}>
+        <Skeleton height={18} width="60%" />
+        <Skeleton height={12} width="45%" />
+      </span>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  grid: {
+const styles = {
+  grid: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 270px), 1fr))",
-    gap: { default: "24px 20px", [pageLayout.phoneMedia]: "20px" },
-  },
-  card: {
+    gap: { base: "[24px 20px]", _phone: "5" },
+  }),
+  card: css.raw({
     position: "relative",
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
-    minInlineSize: 0,
-    color: awbrnVars.textOnInkStrong,
+    minInlineSize: "0",
+    color: "text",
     textDecoration: "none",
-    outlineColor: focusVars["--focus-outline-color"],
-    outlineOffset: focusVars["--focus-outline-offset"],
-    outlineStyle: {
-      default: "none",
-      ":focus-visible": focusVars["--focus-outline-style"],
-    },
-    outlineWidth: focusVars["--focus-outline-width"],
-  },
-  button: {
-    padding: 0,
-    fontFamily: "inherit",
-    fontSize: "inherit",
-    textAlign: "start",
-    cursor: "pointer",
-  },
-  selected: {
-    boxShadow: `0 0 0 4px ${awbrnVars.mark}`,
-    backgroundColor: awbrnVars.ink800,
-  },
-  well: {
+    outlineColor: "mark",
+    outlineOffset: "2px",
+    outlineStyle: { base: "none", _focusVisible: "solid" },
+    outlineWidth: "2px",
+  }),
+  button: css.raw({ padding: "0", fontSize: "inherit", textAlign: "start", cursor: "pointer" }),
+  selected: css.raw({ boxShadow: "0 0 0 4px {colors.mark}", backgroundColor: "ink.800" }),
+  well: css.raw({
     position: "relative",
     blockSize: "240px",
     overflow: "hidden",
-    backgroundColor: awbrnVars.ink800,
-  },
-  pennant: {
-    gridColumn: "1",
-    gridRow: "1 / span 2",
-  },
-  body: {
+    backgroundColor: "ink.800",
+  }),
+  pennant: css.raw({ gridColumn: "1", gridRow: "1 / span 2" }),
+  body: css.raw({
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
     alignContent: "start",
-    columnGap: "10px",
-    minInlineSize: 0,
-    paddingBlockStart: spacingVars["--spacing-3"],
-    paddingBlockEnd: awbrnVars.spacing3_5,
-  },
-  bodyRanked: {
-    gridTemplateColumns: "auto minmax(0, 1fr)",
-  },
-  name: {
-    fontSize: awbrnVars.text17,
-    fontWeight: 800,
-    lineHeight: 1.25,
-  },
-  facts: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 500,
-    lineHeight: 1.35,
+    columnGap: "2.5",
+    minInlineSize: "0",
+    paddingBlockStart: "3",
+    paddingBlockEnd: "3.5",
+  }),
+  bodyRanked: css.raw({ gridTemplateColumns: "auto minmax(0, 1fr)" }),
+  name: css.raw({ fontSize: "17", fontWeight: "800", lineHeight: "1.25" }),
+  facts: css.raw({
+    textStyle: "figure",
+    color: "text.secondary",
+    fontSize: "12.5",
+    fontWeight: "500",
+    lineHeight: "1.35",
     whiteSpace: "normal",
     overflowWrap: "anywhere",
-  },
-  tags: {
+  }),
+  tags: css.raw({
     gridColumn: "1 / -1",
-    paddingBlockStart: "8px",
+    paddingBlockStart: "2",
     display: "flex",
     flexWrap: "wrap",
-    gap: spacingVars["--spacing-1-5"],
-  },
-  picked: {
+    gap: "1.5",
+  }),
+  picked: css.raw({
+    flexDirection: "column",
     position: "absolute",
-    insetBlockStart: awbrnVars.spacing2_5,
-    insetInlineStart: awbrnVars.spacing2_5,
-    zIndex: 2,
+    insetBlockStart: "{spacing.2.5}",
+    insetInlineStart: "{spacing.2.5}",
+    zIndex: "2",
     display: "inline-grid",
     placeItems: "center",
-    inlineSize: spacingVars["--spacing-7"],
-    blockSize: spacingVars["--spacing-7"],
+    inlineSize: "{spacing.7}",
+    blockSize: "{spacing.7}",
     borderRadius: "50%",
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
-  },
-});
+    backgroundColor: "mark",
+    color: "mark.on",
+  }),
+};

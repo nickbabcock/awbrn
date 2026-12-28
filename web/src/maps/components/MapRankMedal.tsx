@@ -3,84 +3,69 @@
  * letter is the medal's accessible name, so it never rides on the color alone.
  */
 
-import { Stack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { typeScaleVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { MapRank } from "#/maps/schemas.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 export function MapRankMedal({
   isUnrankedShown = false,
   rank,
   size,
-  xstyle,
+  css: cssProp,
 }: {
   isUnrankedShown?: boolean;
   rank: MapRank | null;
   size: "xs" | "sm" | "lg";
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   if (rank === null && !isUnrankedShown) return null;
 
   return (
-    <Stack
+    <span
       aria-label={rank === null ? "Unranked" : `Rank ${rank}`}
-      as="span"
       role="img"
-      xstyle={[styles.medal, sizes[size], rank === null ? styles.none : tones[rank], xstyle]}
+      className={css(styles.medal, sizes[size], rank === null ? styles.none : tones[rank], cssProp)}
     >
-      <Text aria-hidden="true" color="inherit" type="inherit">
-        {rank ?? "–"}
-      </Text>
-    </Stack>
+      <span aria-hidden="true">{rank ?? "–"}</span>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  medal: {
+const styles = {
+  medal: css.raw({
+    flexDirection: "column",
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     clipPath: "polygon(0 0, 100% 0, 100% 78%, 50% 100%, 0 78%)",
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: awbrnVars.fontUi,
+    color: "text",
     fontStretch: "62%",
-    fontWeight: 850,
-    lineHeight: 1,
+    fontWeight: "850",
+    lineHeight: "1",
     wordSpacing: "normal",
-  },
-  none: {
-    backgroundColor: awbrnVars.paperWell,
-    color: awbrnVars.textTertiary,
-  },
-});
+  }),
+  none: css.raw({ backgroundColor: "paper.well", color: "text.tertiary" }),
+};
 
-const tones = stylex.create({
-  S: { backgroundColor: awbrnVars.gold, color: awbrnVars.ink950 },
-  A: { backgroundColor: awbrnVars.textOnInkStrong, color: awbrnVars.ink950 },
-  B: { backgroundColor: awbrnVars.ink300, color: awbrnVars.ink950 },
-  C: { backgroundColor: awbrnVars.ink700 },
-});
+const tones = {
+  S: css.raw({ backgroundColor: "gold", color: "ink.950" }),
+  A: css.raw({ backgroundColor: "text", color: "ink.950" }),
+  B: css.raw({ backgroundColor: "ink.300", color: "ink.950" }),
+  C: css.raw({ backgroundColor: "ink.700" }),
+};
 
-const sizes = stylex.create({
-  xs: {
-    inlineSize: "22px",
-    blockSize: "26px",
-    paddingBlockEnd: "4px",
-    fontSize: typeScaleVars["--text-label-size"],
-  },
-  sm: {
-    inlineSize: { default: "32px", [pageLayout.phoneMedia]: "26px" },
-    blockSize: { default: "42px", [pageLayout.phoneMedia]: "34px" },
-    paddingBlockEnd: { default: "7px", [pageLayout.phoneMedia]: "6px" },
-    fontSize: { default: "18px", [pageLayout.phoneMedia]: typeScaleVars["--text-body-size"] },
-  },
-  lg: {
+const sizes = {
+  xs: css.raw({ inlineSize: "22px", blockSize: "26px", paddingBlockEnd: "1", fontSize: "14" }),
+  sm: css.raw({
+    inlineSize: { base: "32px", _phone: "26px" },
+    blockSize: { base: "42px", _phone: "34px" },
+    paddingBlockEnd: { base: "[7px]", _phone: "1.5" },
+    fontSize: { base: "18", _phone: "15" },
+  }),
+  lg: css.raw({
     inlineSize: "56px",
     blockSize: "64px",
-    paddingBlockEnd: "9px",
-    fontSize: "32px",
-  },
-});
+    paddingBlockEnd: "[9px]",
+    fontSize: "[32px]",
+  }),
+};

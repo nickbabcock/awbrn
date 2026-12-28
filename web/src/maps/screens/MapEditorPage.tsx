@@ -1,8 +1,3 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Stack } from "@astryxdesign/core/Stack";
-import { colorVars, focusVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, notFound, useBlocker, useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -50,15 +45,13 @@ import {
   mapRevisionQueryOptions,
 } from "#/maps/maps.queries.ts";
 import { MAP_EDITOR_DEFAULT_SIZE, MAP_NAME_MAX, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround } from "#/ui/armyGround.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
+import { armyGround } from "#/ui/army.ts";
+import { RouterButton } from "#/ui/links.tsx";
 import { IconAlert, IconBack, IconFork } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { shellVars } from "#/ui/shell.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import type { Brush, PaletteCell } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { PHONE_QUERY } from "#/ui/layout.ts";
 
 export function MapEditorPage({ mapId, startFrom }: { mapId?: string; startFrom?: string }) {
   const sourceMapId = mapId ?? startFrom ?? null;
@@ -69,7 +62,7 @@ export function MapEditorPage({ mapId, startFrom }: { mapId?: string; startFrom?
   // Read once, at mount: a window narrowed later must not unmount the board.
   const [isPhone, setIsPhone] = useState<boolean | null>(null);
   useEffect(() => {
-    setIsPhone(window.matchMedia(pageLayout.phoneMedia.replace("@media ", "")).matches);
+    setIsPhone(window.matchMedia(PHONE_QUERY).matches);
   }, []);
 
   if (isPhone === null) return null;
@@ -105,7 +98,7 @@ function MapEditor({
   const engineFailure = useEngineFailure(runner);
   const { canvasContainerRef, surfaceRef } = useCanvasCourierSurface({
     host: runner.host,
-    canvasClassName: stylex.props(styles.canvas).className ?? "",
+    canvasClassName: css(styles.canvas) ?? "",
   });
 
   // The map as it was when the board opened; a later refetch never reopens it.
@@ -352,7 +345,7 @@ function MapEditor({
       <div
         inert={save.isPending && engineFailure === null}
         onClick={onPageClick}
-        {...stylex.props(styles.page)}
+        className={css(styles.page)}
       >
         <BoardWell
           canvasContainerRef={canvasContainerRef}
@@ -375,7 +368,7 @@ function MapEditor({
           state={state}
           surfaceRef={surfaceRef}
         />
-        <aside ref={railRef} {...stylex.props(styles.rail, armyGround.ground(factionCode))}>
+        <aside ref={railRef} className={css(styles.rail, armyGround)} data-army={factionCode}>
           <EditorHead
             entry={entry}
             intent={intent}
@@ -428,7 +421,7 @@ function MapEditor({
               tab={tab}
             />
           ) : null}
-          <span data-spacer="" {...stylex.props(styles.spacer)} />
+          <span data-spacer="" className={css(styles.spacer)} />
           <SendSheet
             canRedo={state?.canRedo ?? false}
             canUndo={state?.canUndo ?? false}
@@ -475,11 +468,11 @@ function EditorHead({
   onName: (name: string) => void;
 }) {
   return (
-    <div {...stylex.props(styles.head)}>
-      <Link aria-label="Maps" title="Maps" to="/maps" {...stylex.props(styles.back)}>
-        <Icon icon={IconBack} size="md" />
+    <div className={css(styles.head)}>
+      <Link aria-label="Maps" title="Maps" to="/maps" className={css(styles.back)}>
+        <IconBack size={20} />
       </Link>
-      <Stack xstyle={styles.headMain}>
+      <div className={css(styles.headMain)}>
         <input
           aria-describedby={nameError === null ? undefined : "map-name-error"}
           aria-invalid={nameError !== null || undefined}
@@ -488,36 +481,36 @@ function EditorHead({
           placeholder="Name"
           ref={nameRef}
           value={name}
-          {...stylex.props(styles.name, nameError !== null && styles.nameInvalid)}
+          className={css(styles.name, nameError !== null && styles.nameInvalid)}
         />
         {nameError === null ? null : (
-          <span id="map-name-error" {...stylex.props(styles.nameError)}>
-            <Icon icon={IconAlert} size="sm" />
+          <span id="map-name-error" className={css(styles.nameError)}>
+            <IconAlert size={16} />
             {nameError}
           </span>
         )}
         {entry !== null && intent === "revise" ? (
-          <p {...stylex.props(figureStyles.figure, styles.facts)}>
+          <p className={css({ textStyle: "figure" }, styles.facts)}>
             Rev {entry.revision} · {entry.author}
           </p>
         ) : null}
         {entry !== null && intent === "fork" ? (
-          <p {...stylex.props(figureStyles.figure, styles.facts)}>
-            <Icon icon={IconFork} size="sm" xstyle={styles.factsIcon} />
+          <p className={css({ textStyle: "figure" }, styles.facts)}>
+            <IconFork size={16} className={css(styles.factsIcon)} />
             <Link
               params={{ mapId: entry.mapId }}
               rel="noopener"
               target="_blank"
               title="Opens in a new tab"
               to="/maps/$mapId"
-              {...stylex.props(styles.source)}
+              className={css(styles.source)}
             >
               {entry.name}
             </Link>
             · {entry.author}
           </p>
         ) : null}
-      </Stack>
+      </div>
       {entry !== null && intent === "revise" ? <MapRankMedal rank={entry.rank} size="sm" /> : null}
     </div>
   );
@@ -526,10 +519,10 @@ function EditorHead({
 function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
   const picture = map === null ? null : mapScreenshotSize("small", map.width, map.height);
   return (
-    <Stack xstyle={styles.phone}>
-      <Stack gap={5} xstyle={styles.phoneSheet}>
+    <div className={css(styles.phone)}>
+      <div className={css(styles.phoneSheet)}>
         {map === null || picture === null ? null : (
-          <Stack xstyle={[styles.phoneWell, styles.phoneWellWidth(picture.width * 2)]}>
+          <div className={css(styles.phoneWell)} style={{ inlineSize: `${picture.width * 2}px` }}>
             <MapPicture
               alt=""
               maxScale={2}
@@ -537,14 +530,12 @@ function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
               sourceWidth={picture.width}
               src={map.screenshot.small}
             />
-          </Stack>
+          </div>
         )}
-        <Heading level={1} xstyle={styles.phoneTitle}>
-          Edit on a desktop
-        </Heading>
+        <h1 className={css(styles.phoneTitle)}>Edit on a desktop</h1>
         {map === null ? (
           <RouterButton
-            icon={<Icon icon={IconBack} />}
+            icon={<IconBack size={20} />}
             label="Maps"
             size="lg"
             to="/maps"
@@ -552,7 +543,7 @@ function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
           />
         ) : (
           <RouterButton
-            icon={<Icon icon={IconBack} />}
+            icon={<IconBack size={20} />}
             label={map.name}
             params={{ mapId: map.mapId }}
             size="lg"
@@ -560,138 +551,117 @@ function EditorPhoneFallback({ map }: { map: MapCatalogEntry | null }) {
             variant="secondary"
           />
         )}
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
-const styles = stylex.create({
-  page: {
+const styles = {
+  page: css.raw({
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) 384px",
-    blockSize: `calc(100dvh - ${shellVars.noticeSpace})`,
+    blockSize: "calc(100dvh - var(--notice-space))",
     minBlockSize: "640px",
-  },
-  canvas: {
+  }),
+  canvas: css.raw({
     display: "block",
     inlineSize: "100%",
     blockSize: "100%",
     imageRendering: "pixelated",
     outline: "none",
-  },
-  rail: {
+  }),
+  rail: css.raw({
     display: "flex",
     flexDirection: "column",
-    gap: { default: "12px", [pageLayout.shortMedia]: "10px" },
-    minBlockSize: 0,
-    paddingBlock: "14px",
-    paddingInline: "12px",
-  },
-  spacer: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-  },
-  head: {
+    gap: { base: "3", _short: "2.5" },
+    minBlockSize: "0",
+    paddingBlock: "3.5",
+    paddingInline: "3",
+  }),
+  spacer: css.raw({ flexGrow: "1", flexShrink: "1", flexBasis: "0" }),
+  head: css.raw({
     display: "grid",
     gridTemplateColumns: "28px minmax(0, 1fr) auto",
     alignItems: "start",
-    columnGap: "8px",
-    flexShrink: 0,
-    paddingInline: "2px",
-  },
-  back: {
+    columnGap: "2",
+    flexShrink: "0",
+    paddingInline: "0.5",
+  }),
+  back: css.raw({
     display: "grid",
     placeItems: "center",
     inlineSize: "28px",
     blockSize: "36px",
-    marginInlineStart: "-6px",
-    color: awbrnVars.mark,
-  },
-  headMain: {
-    minInlineSize: 0,
-  },
-  name: {
+    marginInlineStart: "[-6px]",
+    color: "mark",
+  }),
+  headMain: css.raw({ display: "flex", flexDirection: "column", minInlineSize: "0" }),
+  name: css.raw({
     boxSizing: "border-box",
     inlineSize: "100%",
-    paddingBlock: "2px 4px",
-    paddingInline: 0,
+    paddingBlock: "[2px 4px]",
+    paddingInline: "0",
     borderStyle: "none",
-    borderBlockEndColor: awbrnVars.ruleStrong,
+    borderBlockEndColor: "rule.strong",
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: "1px",
     backgroundColor: "transparent",
-    color: colorVars["--color-text-primary"],
-    fontFamily: awbrnVars.fontUi,
-    fontSize: "20px",
+    color: "text",
+    fontSize: "20",
     fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1.1,
+    fontWeight: "900",
+    lineHeight: "1.1",
     letterSpacing: "-0.025em",
-    outline: {
-      default: "none",
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
-    "::placeholder": {
-      color: awbrnVars.textTertiary,
-    },
-  },
-  nameInvalid: {
-    borderBlockEndColor: awbrnVars.danger,
-    borderBlockEndWidth: "2px",
-  },
-  nameError: {
+    outline: { base: "none", _focusVisible: "2px solid {colors.mark}" },
+    "&::placeholder": { color: "text.tertiary" },
+  }),
+  nameInvalid: css.raw({ borderBlockEndColor: "danger", borderBlockEndWidth: "2px" }),
+  nameError: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "6px",
-    marginBlockStart: "6px",
-    color: awbrnVars.danger,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-  },
-  facts: {
+    gap: "1.5",
+    marginBlockStart: "1.5",
+    color: "danger",
+    fontSize: "13.5",
+    fontWeight: "650",
+  }),
+  facts: css.raw({
     display: "flex",
     alignItems: "center",
-    gap: "6px",
-    margin: 0,
-    marginBlockStart: "8px",
+    gap: "1.5",
+    margin: "0",
+    marginBlockStart: "2",
     overflow: "hidden",
-    color: colorVars["--color-text-secondary"],
-  },
-  factsIcon: {
-    color: awbrnVars.textTertiary,
-  },
-  source: {
-    color: awbrnVars.mark,
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 650,
-    textDecoration: "none",
-  },
-  phone: {
-    paddingBlock: "20px",
-    paddingInline: pageLayout.gutterPhone,
-  },
+    color: "text.secondary",
+  }),
+  factsIcon: css.raw({ color: "text.tertiary" }),
+  source: css.raw({ color: "mark", fontSize: "13.5", fontWeight: "650", textDecoration: "none" }),
+  phone: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    paddingBlock: "5",
+    paddingInline: "4",
+  }),
   // The empty-state sheet, centered, with the title in the display face.
-  phoneSheet: {
+  phoneSheet: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "5",
     alignItems: "center",
-    padding: "28px",
-    borderColor: awbrnVars.ruleStrong,
+    padding: "7",
+    borderColor: "rule.strong",
     borderStyle: "dashed",
     borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
+    backgroundColor: "sheet",
     textAlign: "center",
-  },
-  phoneTitle: {
-    fontSize: awbrnVars.textTitle,
-  },
-  phoneWell: {
+  }),
+  phoneTitle: css.raw({ fontSize: "20" }),
+  phoneWell: css.raw({
+    display: "flex",
+    flexDirection: "column",
     boxSizing: "content-box",
     maxInlineSize: "100%",
-    padding: "16px",
-    backgroundColor: awbrnVars.ink950,
-  },
-  phoneWellWidth: (width: number) => ({
-    inlineSize: `${width}px`,
+    padding: "4",
+    backgroundColor: "ink.950",
   }),
-});
+};

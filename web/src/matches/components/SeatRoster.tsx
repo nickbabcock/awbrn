@@ -3,26 +3,19 @@
  * other seat left open or handed to the computer.
  */
 
-import { Icon } from "@astryxdesign/core/Icon";
-import { Selector } from "@astryxdesign/core/Selector";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
+import { Select } from "#/ui/Select.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
 import { SeatFace } from "#/play/Opponents.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconArrowDown, IconArrowUp } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { aiProfileDisplays } from "../ai_profiles.ts";
 import type { AiProfileId } from "../schemas.ts";
 import { moveSeat } from "../teams.ts";
 import { TeamKey } from "./Teams.tsx";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /** The value a row carries when nobody has been put in the seat. */
 const OPEN = "open";
@@ -85,40 +78,38 @@ export function SeatRoster({
   }
 
   return (
-    <VStack aria-label="Seats, in turn order" role="group" xstyle={styles.list}>
+    <div aria-label="Seats, in turn order" role="group" className={css(styles.list)}>
       {factionIds.map((_, slotIndex) => {
         const factionCode = factionCodes[slotIndex]!;
         return (
-          <VStack key={slotIndex} xstyle={[styles.row, teams && styles.rowTeams]}>
-            <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.number]}>
-              {slotIndex + 1}
-            </Text>
-            <HStack as="span" xstyle={styles.crest}>
+          <div key={slotIndex} className={css(styles.row, teams && styles.rowTeams)}>
+            <span className={css(styles.number)}>{slotIndex + 1}</span>
+            <span className={css(styles.crest)}>
               {slotIndex === hostSlot ? (
                 <FactionCrest factionCode={factionCode} onChange={onHostArmyChange} size={28} />
               ) : (
                 <FactionLogo factionCode={factionCode} isLabelHidden size={28} />
               )}
-            </HStack>
+            </span>
             {slotIndex === hostSlot ? (
-              <HStack as="span" xstyle={styles.who}>
+              <span className={css(styles.who)}>
                 {/* On a phone with team keys the crest key already shows the
                     army, so the empty face gives its room to the move keys. */}
-                <HStack as="span" xstyle={teams && styles.phoneHidden}>
+                <span className={css({ display: "flex" }, teams && styles.phoneHidden)}>
                   <SeatFace
                     coId={null}
                     factionCode={factionCode}
                     isFullColor
                     label="Your commander is picked in the lobby"
                   />
-                </HStack>
+                </span>
                 <b>{viewerName ?? "You"}</b>
                 {/* Signed out, the seat's name is already "You". */}
                 {viewerName !== null ? <VisuallyHidden>(you)</VisuallyHidden> : null}
                 {/* Turn order is the seat: these move the host through it. */}
-                <HStack as="span" xstyle={styles.move}>
+                <span className={css(styles.move)}>
                   <Button
-                    icon={<Icon icon={IconArrowUp} />}
+                    icon={<IconArrowUp />}
                     isDisabled={slotIndex === 0}
                     isIconOnly
                     label="Move earlier"
@@ -128,7 +119,7 @@ export function SeatRoster({
                     variant="ghost"
                   />
                   <Button
-                    icon={<Icon icon={IconArrowDown} />}
+                    icon={<IconArrowDown />}
                     isDisabled={slotIndex === factionIds.length - 1}
                     isIconOnly
                     label="Move later"
@@ -137,15 +128,14 @@ export function SeatRoster({
                     tooltip="Move later"
                     variant="ghost"
                   />
-                </HStack>
-              </HStack>
+                </span>
+              </span>
             ) : (
-              <Selector
+              <Select
                 isLabelHidden
                 label={`Who holds seat ${slotIndex + 1}`}
                 onChange={(value) => setSeat(slotIndex, value)}
                 options={seatOptions}
-                presentation="adaptive"
                 value={aiSeats.get(slotIndex) ?? OPEN}
                 width="100%"
               />
@@ -162,59 +152,43 @@ export function SeatRoster({
                 viewerTeam={teams[hostSlot] ?? null}
               />
             ) : null}
-          </VStack>
+          </div>
         );
       })}
-    </VStack>
+    </div>
   );
 }
 
 /** A roster with nobody seated, which is what a new match starts as. */
 export const NO_AI_SEATS: ReadonlyMap<number, AiProfileId> = new Map();
 
-const styles = stylex.create({
-  list: {
-    display: "grid",
-    gap: "8px",
-  },
-  row: {
+const styles = {
+  list: css.raw({ display: "grid", gap: "2" }),
+  row: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "16px auto minmax(0, 1fr)",
     alignItems: "center",
-    gap: "12px",
+    gap: "3",
     minBlockSize: "44px",
-  },
-  rowTeams: {
-    gridTemplateColumns: "16px auto minmax(0, 1fr) auto",
-  },
-  phoneHidden: {
-    display: {
-      default: "inline-flex",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
+  }),
+  rowTeams: css.raw({ gridTemplateColumns: "16px auto minmax(0, 1fr) auto" }),
+  phoneHidden: css.raw({ display: { base: "inline-flex", _phone: "none" } }),
   // One column for every row: a plain crest sits where the host's crest key
   // draws its own, inside the key's border and padding.
-  crest: {
+  crest: css.raw({
+    display: "flex",
     inlineSize: "60px",
-    paddingInlineStart: {
-      default: "7px",
-      ":has(button)": 0,
-    },
-  },
-  number: {
-    color: awbrnVars.textTertiary,
-    fontSize: textSizeVars["--font-size-sm"],
-  },
-  move: {
-    display: "inline-flex",
-    marginInlineStart: "auto",
-  },
-  who: {
+    paddingInlineStart: "[7px]",
+    "&:has(button)": { paddingInlineStart: "0" },
+  }),
+  number: css.raw({ textStyle: "figure", color: "text.tertiary", fontSize: "13" }),
+  move: css.raw({ display: "inline-flex", marginInlineStart: "auto" }),
+  who: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    gap: "8px",
-    minInlineSize: 0,
-    color: colorVars["--color-text-primary"],
-  },
-});
+    gap: "2",
+    minInlineSize: "0",
+    color: "text",
+  }),
+};

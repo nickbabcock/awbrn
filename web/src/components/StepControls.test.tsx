@@ -12,12 +12,12 @@ import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
 import { attr, button, buttons, landmark } from "../../test/markup.ts";
 
 /** What each key drawn does when pressed, by its name. */
-const presses = vi.hoisted(() => new Map<string, () => void>());
+const presses = vi.hoisted(() => new Map<string, (event: unknown) => void>());
 vi.mock("#/ui/Button.tsx", async (importOriginal) => {
   const { Button } = await importOriginal<typeof import("#/ui/Button.tsx")>();
   return {
     Button: (props: ButtonProps) => {
-      presses.set(props.label, props.onClick as () => void);
+      presses.set(props.label, props.onClick as (event: unknown) => void);
       return <Button {...props} />;
     },
   };
@@ -88,7 +88,7 @@ describe("the keys on the far army's side", () => {
 it("steps by an action or a turn, back or on, as each key says", () => {
   const [onStep, onTurnStep] = [vi.fn(), vi.fn()];
   foot(model(2, { onStep, onTurnStep }));
-  for (const name of STEP_KEYS.slice(1)) presses.get(name)!();
+  for (const name of STEP_KEYS.slice(1)) presses.get(name)!({ defaultPrevented: false });
   expect(onStep.mock.calls).toEqual([[-1], [1]]);
   expect(onTurnStep.mock.calls).toEqual([[-1], [1]]);
 });

@@ -1,8 +1,3 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { Selector } from "@astryxdesign/core/Selector";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isField,
@@ -10,6 +5,7 @@ import {
   useCanvasCourierSurface,
   usePageBoardKeys,
 } from "#/canvas_courier/index.ts";
+import { Select } from "#/ui/Select.tsx";
 import { EngineFailedNotice, PlannerNoBoardNotice } from "#/components/FailureNotices.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
 import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
@@ -67,8 +63,7 @@ import { whiteKey } from "#/matches/components/white_key.ts";
 import { teamFromId } from "#/matches/teams.ts";
 import { describeTurnResidue } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
+import { armyGround, SheetArmy } from "#/ui/army.ts";
 import { Button } from "#/ui/Button.tsx";
 import {
   IconBack,
@@ -81,6 +76,8 @@ import {
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { PlannerMissiles } from "./PlannerMissiles.tsx";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 type PlannerEdit = Parameters<GameRunner["editPlanner"]>[0];
 
@@ -329,8 +326,8 @@ export function PlannerBoard({
 
   /** What only a plan has: its luck, the unit in hand as it might be, and the missiles. */
   const tools = (
-    <VStack gap={3}>
-      <Selector
+    <Stack gap="3">
+      <Select
         label="Attack luck"
         onChange={(value) => {
           const option = LUCK_OPTIONS.find((item) => item.label === value);
@@ -343,9 +340,9 @@ export function PlannerBoard({
         value={LUCK_OPTIONS.find((item) => item.value === luck)?.label ?? ""}
       />
       {selection ? (
-        <HStack align="end" gap={2}>
-          <Stack xstyle={styles.fill}>
-            <Selector
+        <HStack align="flex-end" gap="2">
+          <div className={css({ display: "flex", flexDirection: "column" }, styles.fill)}>
+            <Select
               label={`${selection.unitName}'s HP`}
               onChange={(value) =>
                 edit({ type: "setHp", unitId: selection.unitId, hp: Number(value) })
@@ -354,7 +351,7 @@ export function PlannerBoard({
               size="sm"
               value={String(selection.hp)}
             />
-          </Stack>
+          </div>
           <Button
             label="Remove"
             onClick={() => edit({ type: "delete", unitId: selection.unitId })}
@@ -371,17 +368,17 @@ export function PlannerBoard({
           ask(runner.setPlannerAfterStrikes(isOn), "The board could not show that view.");
         }}
       />
-    </VStack>
+    </Stack>
   );
 
   const back = (
     <Button
-      icon={<Icon icon={IconBack} size="lg" />}
+      icon={<IconBack size={24} />}
       isIconOnly
       label="Back to the setup"
       onClick={onClose}
       variant="ghost"
-      xstyle={styles.back}
+      css={styles.back}
     />
   );
   const near = (
@@ -389,7 +386,7 @@ export function PlannerBoard({
       foot={
         <>
           {isPhone ? null : (
-            <HStack gap={1.5}>
+            <HStack gap="1.5">
               {undoKey}
               <InkIconKey
                 icon={IconRedo}
@@ -402,7 +399,7 @@ export function PlannerBoard({
                 label="Reset"
                 onClick={() => edit({ type: "reset" })}
                 variant="secondary"
-                xstyle={[quietKey.outline, styles.fill]}
+                css={css.raw(quietKey.outline, styles.fill)}
               />
             </HStack>
           )}
@@ -438,7 +435,7 @@ export function PlannerBoard({
           : undefined
       }
       head={
-        <HStack gap={0} xstyle={styles.keys}>
+        <div className={css(styles.keys)}>
           {isFullscreenEnabled ? (
             <FullscreenKey
               isFullscreen={isFullscreen}
@@ -450,9 +447,9 @@ export function PlannerBoard({
             icon={isPhone ? IconMore : IconKeyboard}
             label={isPhone ? "Planner menu" : "Keys"}
             onPress={isPhone ? () => setIsMenuOpen(true) : openKeysHelp}
-            xstyle={matchKeyStyles.bare}
+            css={matchKeyStyles.bare}
           />
-        </HStack>
+        </div>
       }
       isTimed={false}
       onOpen={openArmySheet}
@@ -466,11 +463,12 @@ export function PlannerBoard({
         <>
           <TileWindow />
           {flanks.far ? (
-            <Stack
-              xstyle={[armyGround.ground(flanks.far.army.entry.displayFactionCode), styles.side]}
+            <div
+              className={css({ display: "flex", flexDirection: "column" }, armyGround, styles.side)}
+              data-army={flanks.far.army.entry.displayFactionCode}
             >
               {tools}
-            </Stack>
+            </div>
           ) : null}
         </>
       )}
@@ -569,7 +567,7 @@ export function PlannerBoard({
                 )
               }
             />
-            <Stack xstyle={styles.undo}>{undoKey}</Stack>
+            <div className={css(styles.undo)}>{undoKey}</div>
           </>
         ) : (
           <WaitCell>{failure || engineFailure ? "" : "Loading the board"}</WaitCell>
@@ -591,7 +589,7 @@ export function PlannerBoard({
       title={error}
     />
   ) : isImmersiveNotice ? (
-    <ImmersiveNoticeLine xstyle={styles.line} />
+    <ImmersiveNoticeLine css={styles.line} />
   ) : null;
   const sheetView = views.find((view) => view.army.entry.playerId === sheetArmyId) ?? null;
   const fromMenu = (act: () => void) => () => {
@@ -654,22 +652,22 @@ export function PlannerBoard({
       />
       {buildSheet.value ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen) : null}
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
-        <Stack xstyle={styles.menuTools}>{tools}</Stack>
+        <div className={css(styles.menuTools)}>{tools}</div>
         <MenuRow
-          icon={<Icon icon={IconRedo} size="sm" />}
+          icon={<IconRedo size={16} />}
           isDisabled={!canRedo}
           label="Redo"
           onClick={fromMenu(() => edit({ type: "redo" }))}
         />
         <MenuRow
-          icon={<Icon icon={IconUndo} size="sm" />}
+          icon={<IconUndo size={16} />}
           isDisabled={!canUndo && !canRedo}
           label="Undo everything"
           onClick={fromMenu(() => edit({ type: "reset" }))}
         />
         {isFullscreenEnabled ? (
           <MenuRow
-            icon={<Icon icon={IconFullScreen} size="sm" />}
+            icon={<IconFullScreen size={16} />}
             label={isFullscreen ? "Exit full screen" : "Full screen"}
             onClick={fromMenu(isFullscreen ? exitFullscreen : enterFullscreen)}
           />
@@ -688,37 +686,23 @@ export function PlannerBoard({
   );
 }
 
-const styles = stylex.create({
-  back: {
+const styles = {
+  back: css.raw({
     inlineSize: "44px",
     minInlineSize: "44px",
-    blockSize: "44px",
-    paddingInline: 0,
+    blockSize: { base: "44px", _coarse: "44px" },
+    paddingInline: "0",
     color: "inherit",
-  },
-  keys: {
-    marginInlineStart: "auto",
-  },
-  fill: {
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  side: {
-    flexShrink: 1,
-    minBlockSize: 0,
+  }),
+  keys: css.raw({ display: "flex", gap: "0", marginInlineStart: "auto" }),
+  fill: css.raw({ flexGrow: "1", minInlineSize: "0" }),
+  side: css.raw({
+    flexShrink: "1",
+    minBlockSize: "0",
     marginBlockStart: "auto",
     overflowY: "auto",
-  },
-  menuTools: {
-    padding: spacingVars["--spacing-3"],
-  },
-  undo: {
-    alignSelf: "center",
-    flexShrink: 0,
-  },
-  line: {
-    minBlockSize: "44px",
-    paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: awbrnVars.ink900,
-  },
-});
+  }),
+  menuTools: css.raw({ display: "flex", flexDirection: "column", padding: "3" }),
+  undo: css.raw({ display: "flex", flexDirection: "column", alignSelf: "center", flexShrink: "0" }),
+  line: css.raw({ minBlockSize: "44px", paddingInline: "3", backgroundColor: "ink.900" }),
+};

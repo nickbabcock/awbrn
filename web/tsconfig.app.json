@@ -33,7 +33,9 @@
   "include": [
     ".cloudflare/types",
     "cloudflare.config.ts",
+    "panda.config.ts",
     "src",
+    "styled-system",
     "test",
     "drizzle/match",
     "drizzle/player"

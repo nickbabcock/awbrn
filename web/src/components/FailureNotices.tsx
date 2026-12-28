@@ -1,5 +1,4 @@
-import { Banner } from "@astryxdesign/core/Banner";
-import { Icon } from "@astryxdesign/core/Icon";
+import { Banner } from "#/ui/Banner.tsx";
 import type { EngineFailure } from "#/engine/game_runner.ts";
 import { MatchNotice, TryAgainKey } from "#/matches/components/MatchFrame.tsx";
 import type { MatchSocketStop } from "#/matches/match_protocol.ts";
@@ -46,7 +45,7 @@ export function EngineFailedNotice({
     <MatchNotice
       action={
         <Button
-          icon={<Icon icon={IconRefresh} />}
+          icon={<IconRefresh />}
           label="Reload page"
           onClick={() => window.location.reload()}
           variant="secondary"
@@ -125,7 +124,7 @@ export function MatchStoppedNotice({
         <MatchNotice
           action={
             <Button
-              icon={<Icon icon={IconRefresh} />}
+              icon={<IconRefresh />}
               label="Reload"
               onClick={() => window.location.reload()}
               variant="secondary"
@@ -160,10 +159,10 @@ export function ReplayFailedNotice({ words, onRetry }: { words: string; onRetry?
  * Open the board asks for it again.
  */
 export function PlannerNoBoardNotice({ words }: { words: string }) {
-  return <Banner description={words} role="alert" status="error" title="No board" />;
+  return <Banner description={words} title="No board" />;
 }
 
 /** Something the planner was asked to do failed. */
 export function PlannerErrorNotice({ words }: { words: string }) {
-  return <Banner description={words} role="alert" status="error" title="Planner error" />;
+  return <Banner description={words} title="Planner error" />;
 }

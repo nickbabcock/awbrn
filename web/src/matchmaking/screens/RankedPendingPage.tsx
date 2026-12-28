@@ -7,13 +7,7 @@
  * can decline the opponents they do not want and take the rest.
  */
 
-import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import * as stylex from "@stylexjs/stylex";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
@@ -36,14 +30,16 @@ import { TierPicker } from "#/play/TierPicker.tsx";
 import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { playerKeys } from "#/players/players.keys.ts";
 import { Button } from "#/ui/Button.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { IconCheck } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { Sheet } from "#/ui/Sheet.tsx";
 import { ordinal } from "#/matches/match_history.ts";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
 
 /** How often the page asks whether the other player has readied. */
 const CONFIRMATION_POLL_INTERVAL_MS = 15_000;
@@ -149,10 +145,7 @@ export function RankedPendingPage({
   if (!seat) {
     return (
       <Page>
-        <ProblemBanner
-          action={<BackLink label="Ranked" to="/ranked" />}
-          title="This match is not yours"
-        />
+        <Banner action={<BackLink label="Ranked" to="/ranked" />} title="This match is not yours" />
       </Page>
     );
   }
@@ -193,10 +186,10 @@ export function RankedPendingPage({
       label="Confirm"
       size="lg"
       variant={isWaitingForCo ? "secondary" : "primary"}
-      xstyle={[
+      css={css.raw(
         dockStyle && [setupStyles.dockKey, setupStyles.dockKeyMain],
         isWaitingForCo && setupStyles.waitingKey,
-      ]}
+      )}
     />
   );
   const declineKey = (dockStyle?: boolean) => (
@@ -206,12 +199,12 @@ export function RankedPendingPage({
       onClick={askDecline}
       size="lg"
       variant="destructive"
-      xstyle={dockStyle ? setupStyles.dockKey : undefined}
+      css={css.raw(dockStyle ? setupStyles.dockKey : undefined)}
     />
   );
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       <SetupStage
         back={<BackLink label="Ranked" to="/ranked" />}
         far={HIDDEN_ARMY}
@@ -251,9 +244,9 @@ export function RankedPendingPage({
         title={mapName}
       />
       <Page>
-        {error ? <ProblemBanner title={error} /> : null}
+        {error ? <Banner title={error} /> : null}
         {seatError ? (
-          <ProblemBanner
+          <Banner
             action={
               <Button
                 isDisabled={isBusy || !isOpen}
@@ -266,27 +259,27 @@ export function RankedPendingPage({
           />
         ) : null}
         {isReady ? (
-          <ProblemBanner
-            icon={<Icon icon={IconCheck} />}
+          <Banner
+            icon={<IconCheck />}
             status="success"
             title={
-              <HStack as="span" xstyle={styles.readyLine}>
+              <span className={css(styles.readyLine)}>
                 Confirmed
                 {deadlineAt ? (
                   <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
                 ) : null}
-              </HStack>
+              </span>
             }
           />
         ) : null}
 
-        <VStack xstyle={setupStyles.grid}>
-          <VStack xstyle={setupStyles.side}>
-            <VStack xstyle={setupStyles.after}>
+        <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.grid)}>
+          <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.side)}>
+            <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.after)}>
               <BattlefieldPicture mapId={match.mapId} revision={match.mapRevision} />
-            </VStack>
-          </VStack>
-          <VStack xstyle={setupStyles.picker}>
+            </div>
+          </div>
+          <div className={css({ display: "flex", flexDirection: "column" }, setupStyles.picker)}>
             <Sheet aria-label="Commander">
               <TierPicker
                 bannedCoIds={bannedCoIds}
@@ -302,8 +295,8 @@ export function RankedPendingPage({
                 tierList={tierList}
               />
             </Sheet>
-          </VStack>
-        </VStack>
+          </div>
+        </div>
 
         {isReady ? null : (
           <TaskDock
@@ -333,7 +326,7 @@ export function RankedPendingPage({
                 }}
                 label="Decline"
                 variant="destructive"
-                xstyle={styles.armed}
+                css={styles.armed}
               />
             </>
           }
@@ -342,12 +335,10 @@ export function RankedPendingPage({
           purpose="form"
           title="Decline this match?"
         >
-          <Text as="p" color="secondary" xstyle={styles.declineBody}>
-            Your rating is unchanged.
-          </Text>
+          <p className={css(styles.declineBody)}>Your rating is unchanged.</p>
         </ModalSheet>
       </Page>
-    </VStack>
+    </Stack>
   );
 }
 
@@ -364,8 +355,8 @@ export function ClosedPairing({ match }: { match: MatchSnapshot }) {
   const mapName = usePairingMapName(match);
   return (
     <Page>
-      <Heading level={1}>{mapName}</Heading>
-      <ProblemBanner
+      <h1>{mapName}</h1>
+      <Banner
         action={<RouterButton label="Ranked" size="sm" to="/ranked" />}
         status="warning"
         title="This match was called off"
@@ -374,23 +365,24 @@ export function ClosedPairing({ match }: { match: MatchSnapshot }) {
   );
 }
 
-const styles = stylex.create({
-  readyLine: {
+const styles = {
+  readyLine: css.raw({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "16px",
+    gap: "4",
     inlineSize: "100%",
-  },
-  declineBody: {
-    paddingBlock: "16px",
-    paddingInline: "22px",
-    color: colorVars["--color-text-secondary"],
-  },
+  }),
+  declineBody: css.raw({
+    textStyle: "body",
+    paddingBlock: "4",
+    paddingInline: "[22px]",
+    color: "text.secondary",
+  }),
   // Armed: the destructive key fills with danger.
-  armed: {
-    backgroundColor: "var(--color-danger)",
-    borderColor: "var(--color-danger)",
-    color: colorVars["--color-on-error"],
-  },
-});
+  armed: css.raw({
+    backgroundColor: { base: "danger", _hover: "danger", _active: "danger" },
+    borderColor: "danger",
+    color: "mark.on",
+  }),
+};

@@ -1,13 +1,11 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import * as stylex from "@stylexjs/stylex";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "#/auth/client.ts";
 import { displayNameProblem, normalizeDisplayName } from "#/auth/display_name.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
+import { css } from "#styled/css";
 
 const RENAME_FAILED = "The rename didn't go through. Try again.";
 
@@ -51,12 +49,12 @@ export function ProfileRename({ name, onDone }: { name: string; onDone: () => vo
   }
 
   return (
-    <HStack align="start" gap={2} wrap="wrap" xstyle={styles.row}>
+    <div className={css(styles.row)}>
       <TextInput
         autoComplete="nickname"
-        hasAutoFocus
-        hasSpellCheck={false}
-        isDisabled={isSaving}
+        autoFocus
+        spellCheck={false}
+        disabled={isSaving}
         isLabelHidden
         label="Name"
         onChange={(next) => {
@@ -64,30 +62,29 @@ export function ProfileRename({ name, onDone }: { name: string; onDone: () => vo
           setError(null);
         }}
         onEnter={save}
-        status={error ? { type: "error", message: error } : undefined}
+        error={error ?? undefined}
         type="text"
         value={value}
-        containerXstyle={styles.field}
+        css={styles.field}
       />
       <Button clickAction={save} isLoading={isSaving} label="Save" variant="primary" />
       <Button isDisabled={isSaving} label="Cancel" onClick={onDone} variant="ghost" />
-    </HStack>
+    </div>
   );
 }
 
-const styles = stylex.create({
+const styles = {
   // The field and its keys are drawn for ink, not for an army's color.
-  row: {
+  row: css.raw({
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "2",
+    flexWrap: "wrap",
     inlineSize: "460px",
     maxInlineSize: "100%",
-    padding: "12px",
-    backgroundColor: awbrnVars.ink900,
-  },
+    padding: "3",
+    backgroundColor: "ink.900",
+  }),
   // On a phone the field takes the row, and the keys go below it.
-  field: {
-    flexGrow: 1,
-    flexBasis: "220px",
-    minInlineSize: 0,
-    maxInlineSize: "280px",
-  },
-});
+  field: css.raw({ flexGrow: "1", flexBasis: "220px", minInlineSize: "0", maxInlineSize: "280px" }),
+};

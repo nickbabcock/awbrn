@@ -1,19 +1,17 @@
-import { Banner } from "@astryxdesign/core/Banner";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import * as stylex from "@stylexjs/stylex";
+import { Banner } from "#/ui/Banner.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { useDuelMaps } from "#/home/ranked_maps.ts";
 import { FrontLine } from "#/play/FrontLine.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { authKeys } from "./auth.keys";
 import { forgetViewerQueries } from "./forget_viewer.ts";
 import { authClient } from "./client";
 import { DISPLAY_NAME_HINT } from "./display_name.ts";
 import { authSignInSchema, authSignUpSchema } from "./schemas";
+import { css } from "#styled/css";
 
 type Mode = "sign-in" | "register";
 
@@ -83,12 +81,11 @@ export function AuthPage({
     <FrontLine
       call={
         <>
-          {/* <form> has no Astryx component (FormLayout says to wrap it in a native one).
-                It posts, so a submit before hydration keeps the password out of the URL. */}
-          <form method="post" noValidate onSubmit={handleSubmit} {...stylex.props(styles.fields)}>
+          {/* It posts, so a submit before hydration keeps the password out of the URL. */}
+          <form method="post" noValidate onSubmit={handleSubmit} className={css(styles.fields)}>
             {problem ? (
               <Banner
-                endContent={
+                action={
                   problem.isSignInFix ? (
                     <Button
                       label="Sign in instead"
@@ -98,8 +95,6 @@ export function AuthPage({
                     />
                   ) : undefined
                 }
-                role="alert"
-                status="error"
                 title={problem.title}
               />
             ) : null}
@@ -108,37 +103,37 @@ export function AuthPage({
                 autoComplete="nickname"
                 description={DISPLAY_NAME_HINT}
                 enterKeyHint="next"
-                htmlName="name"
+                name="name"
                 id="name"
                 label="Name"
                 onChange={setName}
                 type="text"
                 value={name}
-                containerXstyle={styles.field}
+                css={styles.field}
               />
             ) : null}
             <TextInput
               autoComplete="username"
               enterKeyHint="next"
-              hasSpellCheck={false}
-              htmlName="email"
+              spellCheck={false}
+              name="email"
               id="email"
               label="Email"
               onChange={setEmail}
               type="email"
               value={email}
-              containerXstyle={styles.field}
+              css={styles.field}
             />
             <TextInput
               autoComplete={isRegister ? "new-password" : "current-password"}
               enterKeyHint="done"
-              htmlName="password"
+              name="password"
               id="password"
               label="Password"
               onChange={setPassword}
               type="password"
               value={password}
-              containerXstyle={styles.field}
+              css={styles.field}
             />
             <Button
               isLoading={isPending}
@@ -147,11 +142,12 @@ export function AuthPage({
               type="submit"
               variant="primary"
               width="100%"
+              css={styles.submit}
             />
             <button
               onClick={() => changeMode(isRegister ? "sign-in" : "register")}
               type="button"
-              {...stylex.props(styles.other)}
+              className={css(styles.other)}
             >
               {isRegister ? "Sign in" : "Create account"}
             </button>
@@ -218,38 +214,23 @@ function fieldProblem(field: PropertyKey | undefined, payload: { email: string }
   return "Something went wrong";
 }
 
-const styles = stylex.create({
-  fields: {
+const styles = {
+  fields: css.raw({
     display: "grid",
-    gap: {
-      default: "16px",
-      [pageLayout.phoneMedia]: "12px",
-    },
-    "--size-element-md": {
-      default: null,
-      [pageLayout.phoneMedia]: "52px",
-    },
-    "--size-element-lg": {
-      default: null,
-      [pageLayout.phoneMedia]: "44px",
-    },
-  },
-  other: {
+    gap: { base: "4", _phone: "3" },
+  }),
+  other: css.raw({
     minBlockSize: "44px",
-    padding: 0,
+    padding: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
-    color: awbrnVars.textOnInkStrong,
+    color: "text",
     font: "inherit",
-    fontWeight: 700,
+    fontWeight: "700",
     textDecoration: "underline",
     textUnderlineOffset: "3px",
     cursor: "pointer",
-  },
-  field: {
-    gap: {
-      default: null,
-      [pageLayout.phoneMedia]: "6px",
-    },
-  },
-});
+  }),
+  field: css.raw({ gap: { base: "1", _phone: "1.5" } }),
+  submit: css.raw({ blockSize: { base: "48px", _phone: "44px", _coarse: "44px" } }),
+};

@@ -1,10 +1,8 @@
-import { Selector } from "@astryxdesign/core/Selector";
-import { HStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { Select } from "#/ui/Select.tsx";
 import type { MatchArmy } from "#/matches/match_armies.ts";
 import type { ReplayViewpointChanged } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { HStack } from "#styled/jsx";
 
 /** Watching the whole board rather than any one seat. */
 const EVERYONE = "everyone";
@@ -46,11 +44,11 @@ export function ViewpointSelector({
   // label reads dark on dark; the words beside it are the ink's, and the
   // field keeps its label for a screen reader.
   return (
-    <HStack align="center" gap={3} wrap="wrap">
-      <Text aria-hidden="true" type="supporting" xstyle={styles.label}>
+    <HStack align="center" gap="3" wrap="wrap">
+      <span aria-hidden="true" className={css(styles.label)}>
         Watching as
-      </Text>
-      <Selector
+      </span>
+      <Select
         isLabelHidden
         label="Watching as"
         onChange={(value) => {
@@ -75,8 +73,6 @@ function selectedValue(viewpoint: ReplayViewpointChanged | null): string {
   return playerId === null ? EVERYONE : String(playerId);
 }
 
-const styles = stylex.create({
-  label: {
-    color: awbrnVars.textOnInkSecondary,
-  },
-});
+const styles = {
+  label: css.raw({ textStyle: "supporting", color: "text.secondary" }),
+};

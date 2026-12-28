@@ -1,9 +1,4 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { Kbd } from "@astryxdesign/core/Kbd";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
+import { Kbd } from "#/ui/Kbd.tsx";
 import type { ReactNode } from "react";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionByCode } from "#/factions.ts";
@@ -15,11 +10,9 @@ import {
   type SaveFailure,
 } from "#/maps/map_editor.ts";
 import type { MapRank } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
+import { ButtonLink } from "#/ui/links.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import {
   IconAlert,
   IconBack,
@@ -30,6 +23,8 @@ import {
   IconUndo,
   IconWarn,
 } from "#/ui/icons.tsx";
+import { css } from "#styled/css";
+import { HStack, VisuallyHidden } from "#styled/jsx";
 
 export function SendSheet({
   canRedo,
@@ -73,16 +68,15 @@ export function SendSheet({
   const focused = problems[focusedAt] ?? null;
 
   return (
-    <section aria-label="Save" {...stylex.props(styles.sheet)}>
-      {notice ? <ProblemBanner icon={<Icon icon={IconAlert} />} title={notice} /> : null}
+    <section aria-label="Save" className={css(styles.sheet)}>
+      {notice ? <Banner icon={<IconAlert />} title={notice} /> : null}
       {failure ? (
-        <ProblemBanner
+        <Banner
           action={
             failure.kind === "changed" && latestHref ? (
-              <Button
-                as="a"
+              <ButtonLink
                 href={latestHref}
-                icon={<Icon icon={IconExternal} />}
+                icon={<IconExternal />}
                 label="View latest"
                 rel="noopener"
                 size="sm"
@@ -91,7 +85,7 @@ export function SendSheet({
               />
             ) : failure.kind === "busy" || failure.kind === "failed" ? (
               <Button
-                icon={<Icon icon={IconRefresh} />}
+                icon={<IconRefresh />}
                 label="Retry"
                 onClick={onRetry}
                 size="sm"
@@ -100,7 +94,7 @@ export function SendSheet({
             ) : undefined
           }
           description={"reason" in failure ? failure.reason : undefined}
-          icon={<Icon icon={IconAlert} />}
+          icon={<IconAlert />}
           title={SAVE_FAILURE_TITLES[failure.kind]}
         />
       ) : null}
@@ -109,24 +103,24 @@ export function SendSheet({
           <VisuallyHidden>Playable</VisuallyHidden>
         )
       ) : (
-        <Stack xstyle={styles.problems}>
-          <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictWarn]}>
-            <Icon icon={IconWarn} size="sm" />
+        <div className={css(styles.problems)}>
+          <div className={css(styles.verdict, styles.verdictWarn)}>
+            <IconWarn size={16} />
             {problems.length} to fix
-          </HStack>
-          <HStack align="center" gap={1.5}>
-            <span {...stylex.props(figureStyles.figure, styles.count)}>
+          </div>
+          <HStack align="center" gap="1.5">
+            <span className={css(styles.count)}>
               {focusedAt + 1} / {problems.length}
             </span>
             <Button
-              icon={<Icon icon={IconBack} />}
+              icon={<IconBack />}
               isIconOnly
               label="Previous"
               onClick={() => onStep(-1)}
               size="sm"
               tooltip="Previous · Shift+N"
               variant="secondary"
-              xstyle={styles.stepKey}
+              css={styles.stepKey}
             />
             <Button
               label="Next"
@@ -134,45 +128,45 @@ export function SendSheet({
               size="sm"
               tooltip="Next · N"
               variant="secondary"
-              xstyle={styles.stepKey}
+              css={styles.stepKey}
             >
-              <HStack align="center" as="span" gap={1.5}>
-                <Icon icon={IconNext} size="sm" />
+              <HStack align="center" gap="1.5" as="span">
+                <IconNext size={16} />
                 <Kbd keys="n" />
               </HStack>
             </Button>
           </HStack>
-          <HStack align="center" gap={2} xstyle={styles.focused}>
+          <div className={css(styles.focused)}>
             <ProblemLine problem={focused} />
-          </HStack>
-        </Stack>
+          </div>
+        </div>
       )}
       {unranks !== null ? (
-        <HStack align="center" gap={2} xstyle={styles.rankCue}>
+        <div className={css(styles.rankCue)}>
           <MapRankMedal rank={unranks} size="xs" />
           Unranked
-        </HStack>
+        </div>
       ) : null}
-      <Stack xstyle={styles.keys}>
+      <div className={css(styles.keys)}>
         <Button
-          icon={<Icon icon={IconUndo} />}
+          icon={<IconUndo />}
           isDisabled={!canUndo}
           isIconOnly
           label="Undo"
           onClick={onUndo}
           tooltip="Undo · Ctrl+Z"
           variant="secondary"
-          xstyle={styles.historyKey}
+          css={styles.historyKey}
         />
         <Button
-          icon={<Icon icon={IconRedo} />}
+          icon={<IconRedo />}
           isDisabled={!canRedo}
           isIconOnly
           label="Redo"
           onClick={onRedo}
           tooltip="Redo · Ctrl+Shift+Z or Ctrl+Y"
           variant="secondary"
-          xstyle={styles.historyKey}
+          css={styles.historyKey}
         />
         <Button
           isDisabled={saveKey.isInert}
@@ -180,17 +174,15 @@ export function SendSheet({
           label={saveKey.label}
           onClick={onSave}
           variant={saveKey.isRed ? "primary" : "secondary"}
-          xstyle={styles.saveKey}
+          css={styles.saveKey}
         />
-      </Stack>
+      </div>
     </section>
   );
 }
 
 function ProblemLine({ problem }: { problem: EditorProblem }): ReactNode {
-  const tiles = (text: string) => (
-    <span {...stylex.props(figureStyles.figure, styles.tiles)}>{text}</span>
-  );
+  const tiles = (text: string) => <span className={css(styles.tiles)}>{text}</span>;
   const army = (faction: string) => (
     <>
       <FactionLogo factionCode={faction} isLabelHidden size={14} />
@@ -201,7 +193,7 @@ function ProblemLine({ problem }: { problem: EditorProblem }): ReactNode {
     case "uneven":
       return (
         <>
-          <span aria-hidden="true" {...stylex.props(styles.swatch)} />
+          <span aria-hidden="true" className={css(styles.swatch)} />
           Uneven {tiles(tileList(problem.tiles))}
         </>
       );
@@ -227,80 +219,82 @@ function ProblemLine({ problem }: { problem: EditorProblem }): ReactNode {
   }
 }
 
-const styles = stylex.create({
-  sheet: {
+const styles = {
+  sheet: css.raw({
     position: "relative",
     display: "grid",
-    flexShrink: 0,
-    gap: { default: "8px", [pageLayout.shortMedia]: "6px" },
-    paddingBlock: { default: "10px 12px", [pageLayout.shortMedia]: "8px 12px" },
-    paddingInline: "12px",
+    flexShrink: "0",
+    gap: { base: "2", _short: "1.5" },
+    paddingBlock: { base: "[10px 12px]", _short: "[8px 12px]" },
+    paddingInline: "3",
     overflow: "hidden",
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
-  },
-  verdict: {
-    minBlockSize: { default: "32px", [pageLayout.shortMedia]: "28px" },
-    fontSize: awbrnVars.text14_5,
-    fontWeight: 650,
-  },
-  verdictWarn: {
-    color: awbrnVars.warn,
-  },
-  problems: {
+    backgroundColor: "sheet",
+    boxShadow: "0 0 0 1px {colors.rule}",
+  }),
+  verdict: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    minBlockSize: { base: "32px", _short: "28px" },
+    fontSize: "14.5",
+    fontWeight: "650",
+  }),
+  verdictWarn: css.raw({ color: "warn" }),
+  problems: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) auto",
     alignItems: "center",
-    rowGap: "4px",
-  },
-  count: {
-    color: colorVars["--color-text-secondary"],
-  },
-  stepKey: {
-    blockSize: "32px",
-    minInlineSize: "34px",
-  },
-  focused: {
+    rowGap: "1",
+  }),
+  count: css.raw({ textStyle: "figure", color: "text.secondary" }),
+  stepKey: css.raw({ blockSize: { base: "32px", _coarse: "32px" }, minInlineSize: "34px" }),
+  focused: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
     gridColumn: "1 / -1",
-    paddingInlineStart: "28px",
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text14,
-    fontWeight: 600,
+    paddingInlineStart: "7",
+    color: "text",
+    fontSize: "14",
+    fontWeight: "600",
     whiteSpace: "nowrap",
-  },
-  tiles: {
-    color: colorVars["--color-text-secondary"],
-  },
-  swatch: {
-    flexShrink: 0,
+  }),
+  tiles: css.raw({ textStyle: "figure", color: "text.secondary" }),
+  swatch: css.raw({
+    flexShrink: "0",
     inlineSize: "16px",
     blockSize: "16px",
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink950}, inset 0 0 0 4px ${awbrnVars.warn}, inset 0 0 0 5px ${awbrnVars.ink950}`,
-  },
-  rankCue: {
-    paddingBlockStart: "10px",
-    borderBlockStartColor: awbrnVars.rule,
+    boxShadow:
+      "inset 0 0 0 1px {colors.ink.950}, inset 0 0 0 4px {colors.warn}, inset 0 0 0 5px {colors.ink.950}",
+  }),
+  rankCue: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    paddingBlockStart: "2.5",
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-    color: colorVars["--color-text-secondary"],
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 500,
-  },
-  keys: {
+    color: "text.secondary",
+    fontSize: "12.5",
+    fontWeight: "500",
+  }),
+  keys: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "44px 44px 1fr",
-    gap: "8px",
-  },
-  historyKey: {
+    gap: "2",
+  }),
+  historyKey: css.raw({
     inlineSize: "44px",
     minInlineSize: "44px",
-    blockSize: { default: "48px", [pageLayout.shortMedia]: "44px" },
-    paddingInline: 0,
-  },
-  saveKey: {
-    blockSize: { default: "48px", [pageLayout.shortMedia]: "44px" },
-    fontSize: awbrnVars.text16,
-    fontWeight: 700,
-  },
-});
+    blockSize: { base: "48px", _short: "44px", _coarse: { base: "48px", _short: "44px" } },
+    paddingInline: "0",
+  }),
+  saveKey: css.raw({
+    blockSize: { base: "48px", _short: "44px", _coarse: { base: "48px", _short: "44px" } },
+    fontSize: "16",
+    fontWeight: "700",
+  }),
+};

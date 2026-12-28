@@ -1,8 +1,5 @@
-import { Banner } from "@astryxdesign/core/Banner";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Stack } from "@astryxdesign/core/Stack";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import * as stylex from "@stylexjs/stylex";
+import { Banner } from "#/ui/Banner.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -12,6 +9,7 @@ import { mapKeys } from "#/maps/maps.keys.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconDownload } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
+import { css } from "#styled/css";
 
 export function MapImportKey() {
   const [isOpen, setIsOpen] = useState(false);
@@ -22,7 +20,7 @@ export function MapImportKey() {
   return (
     <>
       <Button
-        icon={<Icon icon={IconDownload} />}
+        icon={<IconDownload />}
         label="Import a map"
         onClick={() => {
           setOpening((count) => count + 1);
@@ -67,11 +65,11 @@ function ImportForm() {
   }
 
   return (
-    <Stack as="form" onSubmit={(event) => void handleSubmit(event)} xstyle={styles.form}>
+    <form onSubmit={(event) => void handleSubmit(event)} className={css(styles.form)}>
       <TextInput
         autoComplete="off"
         enterKeyHint="go"
-        hasAutoFocus
+        data-autofocus
         inputMode="numeric"
         label="AWBW map ID"
         onChange={(value) => {
@@ -81,7 +79,7 @@ function ImportForm() {
         placeholder="162795"
         value={typed}
       />
-      {error ? <Banner role="alert" status="error" title={error} /> : null}
+      {error ? <Banner title={error} /> : null}
       <Button
         isLoading={mutation.isPending}
         label="Import"
@@ -90,14 +88,10 @@ function ImportForm() {
         variant="primary"
         width="100%"
       />
-    </Stack>
+    </form>
   );
 }
 
-const styles = stylex.create({
-  form: {
-    display: "grid",
-    gap: "16px",
-    padding: "20px",
-  },
-});
+const styles = {
+  form: css.raw({ display: "grid", gap: "4", padding: "5" }),
+};

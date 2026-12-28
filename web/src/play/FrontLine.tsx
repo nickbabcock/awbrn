@@ -1,7 +1,3 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { getCoPortrait } from "#/components/co_portraits.ts";
 import { CoArt } from "#/components/CoArt.tsx";
@@ -12,9 +8,8 @@ import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { fitHeadline, frontMapScale, frontShape } from "#/play/front_shape.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 /** Who stands on one side of a front. A side nobody is known on has neither. */
 export interface FrontArmy {
@@ -28,9 +23,6 @@ export interface FrontArmy {
   /** Under the name: the rest of a crowded table. */
   under?: ReactNode;
 }
-
-/** Too narrow for the keys to stand between the two armies: they run under them. */
-const NO_PLATE = "@media (max-width: 1399px)";
 
 /** How far each row of ground reaches, in tiles, at each width. */
 const REACH = {
@@ -81,72 +73,67 @@ export function FrontLine({
   title: string;
 }) {
   return (
-    <VStack gap={0} xstyle={[styles.stage, stylex.defaultMarker()]}>
-      <VStack
-        gap={0}
-        xstyle={[styles.field, isShort && styles.fieldShort, isTall && styles.fieldTall]}
-      >
+    <div className={css(styles.stage)}>
+      <div className={css(styles.field, isShort && styles.fieldShort, isTall && styles.fieldTall)}>
         {map ? <FrontMap map={map} /> : null}
         {far ? <Ground army={far} side="far" /> : null}
         <Ground army={near} side="near" />
         {far ? <Commander army={far} isShort={isShort} side="far" /> : null}
         <Commander army={near} isShort={isShort} side="near" />
-        <VStack gap={0} xstyle={[styles.say, styles.ink(near.factionCode)]}>
-          <Heading
-            level={1}
+        <div className={css(styles.say, styles.ink)} data-army={near.factionCode ?? undefined}>
+          <h1
             tabIndex={-1}
-            xstyle={[
-              styles.title,
-              styles.titleSize(
-                fitHeadline(title, 640, isShort ? 64 : 92, 24),
-                fitHeadline(title, 395, 56),
-                fitHeadline(title, 352, 50),
-              ),
-            ]}
+            className={css(styles.title, styles.titleSize)}
+            style={{
+              "--desk": fitHeadline(title, 640, isShort ? 64 : 92, 24),
+              "--tablet": fitHeadline(title, 395, 56),
+              "--phone": fitHeadline(title, 352, 50),
+            }}
           >
             {title}
-          </Heading>
+          </h1>
           <VisuallyHidden>{armyWords(near).replace(/^, /, "")}</VisuallyHidden>
           {over}
-        </VStack>
+        </div>
         {far?.name ? (
-          <VStack gap={0} xstyle={[styles.sayFar, styles.ink(far.factionCode)]}>
-            <HStack as="span" align="center" xstyle={styles.foe}>
+          <div className={css(styles.sayFar, styles.ink)} data-army={far.factionCode ?? undefined}>
+            <span className={css(styles.foe)}>
               {far.factionCode ? (
                 <FactionLogo factionCode={far.factionCode} isLabelHidden size={14} />
               ) : null}
               <b
-                {...stylex.props(
-                  styles.foeName,
-                  styles.foeSize(fitHeadline(far.name, 235, 42), fitHeadline(far.name, 128, 26)),
-                )}
+                className={css(styles.foeName, styles.foeSize)}
+                style={{
+                  "--desk": fitHeadline(far.name, 235, 42),
+                  "--phone": fitHeadline(far.name, 128, 26),
+                }}
               >
                 {far.userId ? (
                   <PlayerLink userId={far.userId}>
-                    <span {...stylex.props(styles.foeLink)}>{far.name}</span>
+                    <span className={css(styles.foeLink)}>{far.name}</span>
                   </PlayerLink>
                 ) : (
                   far.name
                 )}
               </b>
               <VisuallyHidden>{armyWords(far)}</VisuallyHidden>
-            </HStack>
+            </span>
             {far.under}
-          </VStack>
+          </div>
         ) : null}
-      </VStack>
+      </div>
       {call ? (
-        <VStack
-          xstyle={[
+        <div
+          className={css(
             styles.call,
             isCallFitted && styles.callFitted,
             isCallHiddenOnPhone && styles.notPhone,
-          ]}
+          )}
         >
           {call}
-        </VStack>
+        </div>
       ) : null}
-    </VStack>
+    </div>
   );
 }
 
@@ -170,10 +157,11 @@ function FrontMap({ map }: { map: Pick<MapCatalogEntry, "height" | "screenshot" 
       height={picture.height * scale}
       src={map.screenshot.full}
       width={picture.width * scale}
-      {...stylex.props(
-        styles.map,
-        styles.mapAt((picture.width * scale) / 2, (picture.height + 16) * (scale / 2)),
-      )}
+      className={css(styles.map, styles.mapAt)}
+      style={{
+        "--half-width": (picture.width * scale) / 2,
+        "--middle": (picture.height + 16) * (scale / 2),
+      }}
     />
   );
 }
@@ -181,32 +169,29 @@ function FrontMap({ map }: { map: Pick<MapCatalogEntry, "height" | "screenshot" 
 function Ground({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
   const code = army.factionCode;
   const { desk, tablet, phone, sideways } = REACH[side];
-  const shape = (inset: number) =>
-    styles.shape(
-      frontShape(desk, side, { inset }),
-      frontShape(tablet, side, { inset }),
-      frontShape(phone, side, { inset }),
-      frontShape(sideways, side, { inset }),
-    );
+  const shape = (inset: number) => ({
+    "--desk": frontShape(desk, side, { inset }),
+    "--tablet": frontShape(tablet, side, { inset }),
+    "--phone": frontShape(phone, side, { inset }),
+    "--sideways": frontShape(sideways, side, { inset }),
+  });
   return (
-    <Stack aria-hidden="true" as="span" xstyle={[styles.ground, side === "near" && styles.lean]}>
-      <Stack
-        as="span"
-        xstyle={[
-          styles.layer,
-          shape(0),
-          styles.fill(code ? factionColorVar(code, "dark") : awbrnVars.ink300),
-        ]}
+    <span aria-hidden="true" className={css(styles.ground, side === "near" && styles.lean)}>
+      <span
+        data-army={code ?? undefined}
+        className={css({ display: "flex", flexDirection: "column" }, styles.layer, {
+          backgroundColor: { base: "army.dark", _noArmy: "ink.300" },
+        })}
+        style={shape(0)}
       />
-      <Stack
-        as="span"
-        xstyle={[
-          styles.layer,
-          shape(1),
-          styles.fill(code ? factionColorVar(code, "accent") : awbrnVars.ink200),
-        ]}
+      <span
+        data-army={code ?? undefined}
+        className={css({ display: "flex", flexDirection: "column" }, styles.layer, {
+          backgroundColor: { base: "army.accent", _noArmy: "ink.200" },
+        })}
+        style={shape(1)}
       />
-    </Stack>
+    </span>
   );
 }
 
@@ -221,15 +206,15 @@ function Commander({
   side: "near" | "far";
 }) {
   return (
-    <Stack
+    <span
       aria-hidden="true"
-      as="span"
-      xstyle={[
+      className={css(
         styles.stand,
         side === "near" ? styles.standNear : styles.standFar,
         isShort && (side === "near" ? styles.standNearShort : styles.standFarShort),
-        styles.ink(army.factionCode),
-      ]}
+        styles.ink,
+      )}
+      data-army={army.factionCode ?? undefined}
     >
       {getCoFullArt(army.coKey) ? (
         <CoArt
@@ -240,231 +225,187 @@ function Commander({
           y={isShort && army.coKey === "von-bolt" ? 48 : 0}
         />
       ) : army.isAwaited ? null : (
-        <b {...stylex.props(styles.unknown)}>?</b>
+        <b className={css(styles.unknown)}>?</b>
       )}
-    </Stack>
+    </span>
   );
 }
 
-const styles = stylex.create({
-  stage: {
+const styles = {
+  stage: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
-    "--spare": {
-      default: "max(0px, calc((100vw - 1440px) / 2))",
-      [pageLayout.belowRailMedia]: "0px",
-    },
-    backgroundColor: awbrnVars.ink900,
-  },
-  field: {
+    "--spare": { base: "max(0px, calc((100vw - 1440px) / 2))", _belowRail: "0px" },
+    backgroundColor: "ink.900",
+  }),
+  field: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "relative",
     overflow: "hidden",
     blockSize: {
-      default: "536px",
-      [pageLayout.uprightPhoneMedia]: "384px",
+      base: "536px",
+      _upright: "384px",
       // Short of the tab bar by the height of a key.
-      [pageLayout.sidewaysPhoneMedia]: "180px",
-      [pageLayout.sidewaysWidePhoneMedia]: "200px",
+      _sidewaysNarrow: "180px",
+      _sidewaysWide: "200px",
     },
-    backgroundColor: awbrnVars.ink800,
-  },
-  fieldTall: {
-    minBlockSize: { default: null, "@media (min-width: 1400px)": "640px" },
-  },
-  fieldShort: {
-    blockSize: { default: "336px", [pageLayout.sidewaysMedia]: "200px" },
-  },
-  map: {
+    backgroundColor: "ink.800",
+  }),
+  fieldTall: css.raw({ minBlockSize: { _wideFront: "640px" } }),
+  fieldShort: css.raw({
+    blockSize: {
+      base: "336px",
+      _upright: "336px",
+      _sidewaysNarrow: "200px",
+      _sidewaysWide: "200px",
+    },
+  }),
+  map: css.raw({
     position: "absolute",
     maxInlineSize: "none",
     imageRendering: "pixelated",
     userSelect: "none",
-  },
-  mapAt: (halfWidth: number, middle: number) => ({
-    left: {
-      default: `calc(round(50%, 1px) + 65px - ${halfWidth}px)`,
-      [pageLayout.belowRailMedia]: `calc(round(50%, 1px) - ${halfWidth}px)`,
-    },
-    top: `calc(round(46%, 1px) - ${middle}px)`,
   }),
-  ground: {
-    position: "absolute",
-    inset: 0,
-  },
+  mapAt: css.raw({
+    left: {
+      base: "[calc(round(50%, 1px) + 65px - var(--half-width) * 1px)]",
+      _belowRail: "[calc(round(50%, 1px) - var(--half-width) * 1px)]",
+    },
+    top: "[calc(round(46%, 1px) - var(--middle) * 1px)]",
+  }),
+  ground: css.raw({ display: "flex", flexDirection: "column", position: "absolute", inset: "0" }),
   // The near army leans in when its key is pointed at.
-  lean: {
-    transform: {
-      default: null,
-      [stylex.when.ancestor(":has([data-go]:hover, [data-go]:focus-visible)")]: "translateX(48px)",
-    },
+  lean: css.raw({
+    transform: { _goPointed: "translateX(48px)" },
     transitionProperty: "transform",
-    transitionDuration: { default: "160ms", [pageLayout.reducedMotionMedia]: "0s" },
-    transitionTimingFunction: "steps(3, jump-start)",
-  },
-  layer: {
+    transitionDuration: { base: "160ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "[steps(3, jump-start)]",
+  }),
+  layer: css.raw({
     position: "absolute",
-    inset: 0,
-  },
-  shape: (desk: string, tablet: string, phone: string, sideways: string) => ({
+    inset: "0",
     clipPath: {
-      default: desk,
-      [pageLayout.tabletMedia]: tablet,
-      [pageLayout.uprightPhoneMedia]: phone,
-      [pageLayout.sidewaysPhoneMedia]: sideways,
+      base: "var(--desk)",
+      _tablet: "var(--tablet)",
+      _upright: "var(--phone)",
+      _sidewaysNarrow: "var(--sideways)",
     },
   }),
-  fill: (color: string) => ({
-    backgroundColor: color,
-  }),
-  ink: (code: string | null) => ({
-    color: code ? factionColorVar(code, "on") : awbrnVars.ink900,
-  }),
-  stand: {
+  ink: css.raw({ color: { base: "army.on", _noArmy: "ink.900" } }),
+  stand: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    inlineSize: 0,
-    blockSize: 0,
-  },
-  standNear: {
+    inlineSize: "0",
+    blockSize: "0",
+  }),
+  standNear: css.raw({
     left: {
-      default: "calc(var(--spare) + 200px)",
-      [pageLayout.tabletMedia]: "150px",
-      [pageLayout.uprightPhoneMedia]: "86px",
-      [pageLayout.sidewaysPhoneMedia]: "120px",
+      base: "calc(var(--spare) + 200px)",
+      _tablet: "150px",
+      _upright: "86px",
+      _sidewaysNarrow: "120px",
     },
-    top: {
-      default: "212px",
-      [pageLayout.uprightPhoneMedia]: "126px",
-      [pageLayout.sidewaysMedia]: "84px",
-    },
-  },
-  standFar: {
+    top: { base: "212px", _upright: "126px", _sideways: "84px" },
+  }),
+  standFar: css.raw({
     left: {
-      default: "calc(100% - var(--spare) - 168px)",
-      [pageLayout.tabletMedia]: "calc(100% - 116px)",
-      [pageLayout.uprightPhoneMedia]: "calc(100% - 80px)",
-      [pageLayout.sidewaysPhoneMedia]: "calc(100% - 96px)",
+      base: "calc(100% - var(--spare) - 168px)",
+      _tablet: "calc(100% - 116px)",
+      _upright: "calc(100% - 80px)",
+      _sidewaysNarrow: "calc(100% - 96px)",
     },
-    top: {
-      default: "150px",
-      [pageLayout.uprightPhoneMedia]: "196px",
-      [pageLayout.sidewaysMedia]: "74px",
-    },
-  },
+    top: { base: "150px", _upright: "196px", _sideways: "74px" },
+  }),
   // Clear of the title.
-  standNearShort: {
-    top: {
-      default: "128px",
-      [pageLayout.uprightPhoneMedia]: "120px",
-      [pageLayout.sidewaysMedia]: "106px",
-    },
-  },
-  standFarShort: {
-    top: {
-      default: "110px",
-      [pageLayout.uprightPhoneMedia]: "172px",
-      [pageLayout.sidewaysMedia]: "74px",
-    },
-  },
-  unknown: {
+  standNearShort: css.raw({ top: { base: "128px", _upright: "120px", _sideways: "106px" } }),
+  standFarShort: css.raw({ top: { base: "110px", _upright: "172px", _sideways: "74px" } }),
+  unknown: css.raw({
     position: "absolute",
     transform: "translate(-50%, -4%)",
-    fontSize: { default: "240px", [pageLayout.uprightPhoneMedia]: "150px" },
+    fontSize: { base: "[240px]", _upright: "[150px]" },
     fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1,
-  },
-  say: {
+    fontWeight: "900",
+    lineHeight: "1",
+  }),
+  say: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     position: "absolute",
-    insetInlineStart: {
-      default: "calc(var(--spare) + 26px)",
-      [pageLayout.uprightPhoneMedia]: "16px",
-    },
-    insetBlockStart: { default: "24px", [pageLayout.uprightPhoneMedia]: "14px" },
+    insetInlineStart: { base: "calc(var(--spare) + 26px)", _upright: "16px" },
+    insetBlockStart: { base: "24px", _upright: "14px" },
     alignItems: "flex-start",
-  },
-  title: {
+  }),
+  title: css.raw({
     color: "inherit",
     letterSpacing: "-0.035em",
-    lineHeight: 1,
+    lineHeight: "1",
     outlineColor: "currentColor",
     // One line where it fits. A lobby may be named in 80 letters, which wrap.
     maxInlineSize: {
-      default: "660px",
-      [pageLayout.tabletMedia]: "410px",
-      [pageLayout.uprightPhoneMedia]: "calc(100vw - 20px)",
-      [pageLayout.sidewaysPhoneMedia]: "410px",
+      base: "660px",
+      _tablet: "410px",
+      _upright: "calc(100vw - 20px)",
+      _sidewaysNarrow: "410px",
     },
     overflowWrap: "anywhere",
-  },
-  titleSize: (desk: number, tablet: number, phone: number) => ({
+  }),
+  titleSize: css.raw({
     fontSize: {
-      default: `${desk}px`,
-      [pageLayout.tabletMedia]: `${tablet}px`,
+      base: "[calc(var(--desk) * 1px)]",
+      _tablet: "[calc(var(--tablet) * 1px)]",
       // Sized for a phone 390px wide, and smaller on a narrower one.
-      [pageLayout.uprightPhoneMedia]: `clamp(16px, ${(phone / 3.9).toFixed(2)}vw, ${phone}px)`,
-      [pageLayout.sidewaysPhoneMedia]: `${tablet}px`,
+      _upright: "[clamp(16px, calc(var(--phone) / 3.9 * 1vw), calc(var(--phone) * 1px))]",
+      _sidewaysNarrow: "[calc(var(--tablet) * 1px)]",
     },
   }),
-  sayFar: {
+  sayFar: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetInlineEnd: {
-      default: "calc(var(--spare) + 26px)",
-      [pageLayout.uprightPhoneMedia]: "14px",
-    },
-    insetBlockStart: { default: "26px", [pageLayout.uprightPhoneMedia]: "108px" },
+    insetInlineEnd: { base: "calc(var(--spare) + 26px)", _upright: "14px" },
+    insetBlockStart: { base: "26px", _upright: "108px" },
     alignItems: "flex-end",
-    gap: "8px",
-    maxInlineSize: {
-      default: "300px",
-      [pageLayout.tabletMedia]: "220px",
-      [pageLayout.uprightPhoneMedia]: "176px",
-      [pageLayout.sidewaysPhoneMedia]: "176px",
-    },
-  },
-  foe: {
-    gap: "8px",
-    maxInlineSize: "100%",
-  },
-  foeName: {
-    minInlineSize: 0,
+    gap: "2",
+    maxInlineSize: { base: "300px", _tablet: "220px", _upright: "176px", _sidewaysNarrow: "176px" },
+  }),
+  foe: css.raw({ display: "flex", alignItems: "center", gap: "2", maxInlineSize: "100%" }),
+  foeName: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     fontStretch: "125%",
-    fontWeight: 900,
+    fontWeight: "900",
     letterSpacing: "-0.025em",
-    lineHeight: 1.15,
+    lineHeight: "1.15",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  foeLink: {
-    display: "block",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-  },
-  foeSize: (desk: number, phone: number) => ({
-    fontSize: {
-      default: `${desk}px`,
-      [pageLayout.belowRailMedia]: `${phone}px`,
-    },
   }),
-  notPhone: {
-    display: { default: "flex", [pageLayout.phoneMedia]: "none" },
-  },
-  call: {
-    position: { default: "absolute", [NO_PLATE]: "relative" },
-    insetInlineStart: { default: "calc(var(--spare) + 420px)", [NO_PLATE]: 0 },
-    insetInlineEnd: { default: "calc(var(--spare) + 344px)", [NO_PLATE]: 0 },
-    insetBlockEnd: { default: "28px", [NO_PLATE]: 0 },
+  foeLink: css.raw({ display: "block", overflow: "hidden", textOverflow: "ellipsis" }),
+  foeSize: css.raw({
+    fontSize: { base: "[calc(var(--desk) * 1px)]", _belowRail: "[calc(var(--phone) * 1px)]" },
+  }),
+  notPhone: css.raw({ display: { base: "flex", _phone: "none" } }),
+  call: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    position: { base: "absolute", _noFrontPlate: "relative" },
+    insetInlineStart: { base: "calc(var(--spare) + 420px)", _noFrontPlate: "0" },
+    insetInlineEnd: { base: "calc(var(--spare) + 344px)", _noFrontPlate: "0" },
+    insetBlockEnd: { base: "28px", _noFrontPlate: "0" },
     boxSizing: "border-box",
-    padding: { default: "18px 18px 18px 22px", [NO_PLATE]: "14px 16px 16px" },
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: {
-      default: `0 0 0 3px ${awbrnVars.textOnInkStrong}`,
-      [NO_PLATE]: "none",
-    },
-    color: awbrnVars.textOnInkStrong,
-  },
-  callFitted: {
-    inlineSize: { default: "fit-content", [NO_PLATE]: "auto" },
+    padding: { base: "[18px 18px 18px 22px]", _noFrontPlate: "[14px 16px 16px]" },
+    backgroundColor: "ink.900",
+    boxShadow: { base: "0 0 0 3px {colors.text}", _noFrontPlate: "none" },
+    color: "text",
+  }),
+  callFitted: css.raw({
+    inlineSize: { base: "fit-content", _noFrontPlate: "auto" },
     marginInline: "auto",
-    padding: "14px 16px",
-  },
-});
+    padding: { base: "[14px 16px]", _noFrontPlate: "[14px 16px]" },
+  }),
+};

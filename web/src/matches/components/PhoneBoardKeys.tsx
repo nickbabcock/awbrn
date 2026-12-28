@@ -1,14 +1,11 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { TileLine } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { WholeMapKey } from "#/matches/components/BoardControls.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconMore } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 /**
  * A phone's keys over the corners of the board. Held sideways, the way back and the menu
@@ -38,71 +35,70 @@ export function PhoneBoardKeys({
 }) {
   return (
     <>
-      <HStack align="center" as="span" xstyle={[styles.corner, styles.back]}>
+      <span className={css({ display: "flex", alignItems: "center" }, styles.corner, styles.back)}>
         {back}
-        {day === null ? null : <b {...stylex.props(styles.day)}>Day {day}</b>}
-      </HStack>
+        {day === null ? null : <b className={css(styles.day)}>Day {day}</b>}
+      </span>
       <InkIconKey
         icon={IconMore}
         label="Match menu"
         onPress={onMenu}
-        xstyle={[matchKeyStyles.floating, styles.corner, styles.menu]}
+        css={css.raw(matchKeyStyles.floating, styles.corner, styles.menu)}
       />
       {isReady ? (
-        <HStack align="center" gap={2} xstyle={[styles.corner, styles.foot, styles.lift(lift)]}>
+        <div
+          className={css(
+            { display: "flex", alignItems: "center", gap: "2" },
+            styles.corner,
+            styles.foot,
+            styles.lift,
+          )}
+          style={{ "--lift": lift }}
+        >
           {lift > 0 ? null : (
-            <HStack align="center" gap={2} xstyle={styles.tile}>
+            <div className={css(styles.tile)}>
               <TileLine onOpen={onTile} />
               {tileKeys}
-            </HStack>
+            </div>
           )}
-          <WholeMapKey runner={runner} xstyle={matchKeyStyles.floating} />
-        </HStack>
+          <WholeMapKey runner={runner} css={matchKeyStyles.floating} />
+        </div>
       ) : null}
     </>
   );
 }
 
-const EDGE = awbrnVars.spacing2_5;
-const upright = { default: "inline-flex", [pageLayout.sidewaysMedia]: "none" } as const;
-
-const styles = stylex.create({
-  corner: {
-    position: "absolute",
-    zIndex: 2,
-  },
-  back: {
-    display: upright,
-    insetBlockStart: EDGE,
-    insetInlineStart: EDGE,
-    paddingInlineEnd: "12px",
-    borderColor: awbrnVars.mark,
+const styles = {
+  corner: css.raw({ position: "absolute", zIndex: "2" }),
+  back: css.raw({
+    display: { base: "inline-flex", _sideways: "none" },
+    insetBlockStart: "{spacing.2.5}",
+    insetInlineStart: "{spacing.2.5}",
+    paddingInlineEnd: "3",
+    borderColor: "mark",
     borderStyle: "solid",
     borderWidth: "2px",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  day: {
-    fontSize: "15px",
-    fontStretch: "112%",
-    fontWeight: 850,
-  },
-  menu: {
-    display: upright,
-    insetBlockStart: EDGE,
-    insetInlineEnd: EDGE,
-  },
-  // Its own room takes no press: a finger between the keys pans the board.
-  lift: (pixels: number) => ({
-    insetBlockEnd: `calc(${EDGE} + ${pixels}px)`,
+    backgroundColor: "ink.900",
+    color: "text",
   }),
-  foot: {
-    insetInline: EDGE,
+  day: css.raw({ fontSize: "15", fontStretch: "112%", fontWeight: "850" }),
+  menu: css.raw({
+    display: { base: "inline-flex", _sideways: "none" },
+    insetBlockStart: "{spacing.2.5}",
+    insetInlineEnd: "{spacing.2.5}",
+  }),
+  // Its own room takes no press: a finger between the keys pans the board.
+  lift: css.raw({ insetBlockEnd: "calc({spacing.2.5} + var(--lift) * 1px)" }),
+  foot: css.raw({
+    insetInline: "{spacing.2.5}",
     justifyContent: "flex-end",
     pointerEvents: "none",
-  },
-  tile: {
-    minInlineSize: 0,
+  }),
+  tile: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    minInlineSize: "0",
     marginInlineEnd: "auto",
-  },
-});
+  }),
+};

@@ -4,7 +4,10 @@ import type { SVGProps } from "react";
  * Drawn on a 24px grid with a 2px stroke in currentColor. Never substitute a
  * Unicode glyph, an emoji or a pixel icon: the only pixels are the game's sprites.
  */
-export type DrawnIcon = (props: SVGProps<SVGSVGElement>) => React.JSX.Element;
+export type DrawnIcon = (props: IconProps) => React.JSX.Element;
+
+/** `size` is in pixels; without it an icon is as tall as the text it stands in. */
+type IconProps = Omit<SVGProps<SVGSVGElement>, "height" | "width"> & { size?: number };
 
 type StrokeAttributes = Pick<
   SVGProps<SVGSVGElement>,
@@ -12,17 +15,17 @@ type StrokeAttributes = Pick<
 >;
 
 function drawn(name: string, art: React.JSX.Element, attributes?: StrokeAttributes): DrawnIcon {
-  function DrawnIconComponent(props: SVGProps<SVGSVGElement>) {
+  function DrawnIconComponent({ size, ...props }: IconProps) {
     return (
       <svg
         aria-hidden="true"
         fill="none"
         focusable="false"
-        height="1em"
+        height={size ?? "1em"}
         stroke="currentColor"
         strokeWidth="2"
         viewBox="0 0 24 24"
-        width="1em"
+        width={size ?? "1em"}
         xmlns="http://www.w3.org/2000/svg"
         {...attributes}
         {...props}
@@ -368,4 +371,22 @@ export const IconAlert = drawn(
     <path d="M12 7.5v5.5M12 16.5h.01" />
   </>,
   roundJoins,
+);
+
+export const IconSearch = drawn(
+  "IconSearch",
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-4-4" />
+  </>,
+  { strokeLinecap: "round" },
+);
+
+export const IconInfo = drawn(
+  "IconInfo",
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 8h.01" />
+  </>,
+  { strokeLinecap: "round" },
 );

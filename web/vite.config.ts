@@ -1,10 +1,9 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import stylex from "@stylexjs/unplugin";
+import pandacss from "@pandacss/vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
-import { defineConfig, type Plugin } from "vite";
-import { stylexOptions } from "./stylex_options.ts";
+import { defineConfig } from "vite";
 
 // The build's name (src/build_id.ts), shared by the page and the worker: one
 // build makes both. A deploy may name it. Otherwise it is the commit built, so
@@ -30,29 +29,6 @@ function commitBuilt(): string | undefined {
   return described.endsWith("-dirty") ? `${described}-${crypto.randomUUID()}` : described;
 }
 
-// StyleX rebuilds its stylesheet for each request, and spends most of that time
-// on stack traces nobody reads: about 3 s in which the dev server answers
-// nothing else. Remove once a release has facebook/stylex#2071.
-function quickStylexCss(): Plugin {
-  return {
-    name: "quick-stylex-css",
-    apply: "serve",
-    enforce: "pre",
-    configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (!req.url?.startsWith("/virtual:stylex.css")) return next();
-        const { stackTraceLimit } = Error;
-        Error.stackTraceLimit = 0;
-        try {
-          next();
-        } finally {
-          Error.stackTraceLimit = stackTraceLimit;
-        }
-      });
-    },
-  };
-}
-
 // A function, so every config load builds new plugin instances. Vite imports
 // the bundled config afresh on each restart and Node never unloads it, so
 // plugins created at the module's top level would keep each old server alive.
@@ -64,13 +40,7 @@ export default defineConfig(({ command }) => ({
   resolve: {
     tsconfigPaths: true,
   },
-  plugins: [
-    quickStylexCss(),
-    stylex.vite(stylexOptions({ dev: process.env.NODE_ENV === "development" })),
-    cloudflare(),
-    tanstackStart(),
-    react(),
-  ],
+  plugins: [pandacss(), cloudflare(), tanstackStart(), react()],
   // The game worker is a module worker (spawn_worker.ts), built as one, so
   // what it imports only when needed, such as the Bevy build's glue or the
   // renderers' comparison, is a chunk of its own rather than in every page's.

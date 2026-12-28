@@ -1,4 +1,4 @@
-import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useAnnounce } from "#/ui/announce.ts";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useGameStore } from "#/engine/store.ts";
@@ -66,8 +66,8 @@ const PICK_UP_MS = 600;
  * the same reach, and is said the same way, named by whose it is.
  */
 function useKeyedSelection(yourSeat: number | null) {
+  const announce = useAnnounce();
   const inspected = useGameStore((state) => state.inspectedUnit);
-  const announce = useAnnounce({ hasReplace: true });
   const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const askedAt = useRef(-Infinity);
   const previous = useRef(inspected);
@@ -105,8 +105,8 @@ function useKeyedSelection(yourSeat: number | null) {
  * its unit go once it has acted, and says itself.
  */
 function useSteppingBack(yourSeat: number | null) {
+  const announce = useAnnounce();
   const stepBacks = useGameStore((state) => state.stepBacks);
-  const announce = useAnnounce({ hasReplace: true });
   const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const said = useRef(stepBacks);
   useEffect(() => {
@@ -130,9 +130,9 @@ function useSteppingBack(yourSeat: number | null) {
  * its scale; this hears only of the rests.
  */
 function useSettledScale() {
+  const announce = useAnnounce();
   const hasView = useGameStore((state) => state.boardView !== null);
   const rest = useGameStore(useShallow((state) => restingScale(state.boardView)));
-  const announce = useAnnounce({ hasReplace: true });
   const [news] = useState(() => new ZoomNews());
   useEffect(() => {
     const said = hasView ? (rest === null ? null : news.see(rest)) : news.see(null);
@@ -141,8 +141,8 @@ function useSettledScale() {
 }
 
 function useRefusals() {
+  const announce = useAnnounce();
   const refusal = useGameStore((state) => state.refusal);
-  const announce = useAnnounce({ hasReplace: true });
   const said = useRef(refusal?.count ?? 0);
   useEffect(() => {
     if (refusal === null) {
@@ -194,8 +194,8 @@ const TAP_SLOP_PX = 10;
  * is not said: the hand on the mouse can see it.
  */
 function useCursor(yourSeat: number | null) {
+  const announce = useAnnounce();
   const tile = useGameStore((state) => state.hoveredTile);
-  const announce = useAnnounce({ hasReplace: true });
   const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const isKeyed = useRef(false);
   /** When Enter or Space was last pressed on the board. */
@@ -399,7 +399,7 @@ const TURN_SETTLE_MS = 250;
  * ({@link turnChangeWords}), as of the render it changed in.
  */
 export function useTurnAnnouncer(turn: TurnNow | null, isReviewing = false): void {
-  const announce = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   const said = useRef<TurnNow | null>(null);
   const key = turn?.key ?? null;
   const latest = useRef(turn);
@@ -449,7 +449,7 @@ export function useSeenActionAnnouncer(): (
   isBoardPlaying: boolean,
   reader: LineReader,
 ) => void {
-  const announce = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   return useCallback(
     (
       line: LogLine | null,
@@ -489,7 +489,7 @@ export function useMomentAnnouncer(
   voice: MomentVoice,
   isQuiet = false,
 ) {
-  const announce = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   const heard = useRef(NOTHING_HEARD);
   /** The wait for a run of moves to stop, while one runs. */
   const timer = useRef<number | undefined>(undefined);
@@ -526,7 +526,7 @@ export function useMomentAnnouncer(
   const index = position?.index ?? null;
   useEffect(() => {
     hear({ type: "moved", position: latest.current.position, isQuiet, now: performance.now() });
-  }, [announce, index, isQuiet]);
+  }, [index, isQuiet]);
 
   // Playing, pausing and the pace, once the archive is open.
   const playing = position?.playing ?? null;

@@ -1,10 +1,6 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
+import { css } from "#styled/css";
 
 /**
  * The task dock (phone only) keeps the choice so far and its key under the
@@ -22,39 +18,30 @@ export function TaskDock({
   line?: ReactNode;
 }) {
   return (
-    <section aria-label={label} {...stylex.props(styles.dock)}>
+    <section aria-label={label} className={css(styles.dock)}>
       <ShellMode mode="task" />
-      {line === null ? null : <HStack xstyle={styles.line}>{line}</HStack>}
-      <HStack xstyle={styles.keys}>{keys}</HStack>
+      {line === null ? null : <div className={css(styles.line)}>{line}</div>}
+      <div className={css(styles.keys)}>{keys}</div>
     </section>
   );
 }
 
-const styles = stylex.create({
-  dock: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "grid",
-    },
+const styles = {
+  dock: css.raw({
+    display: { base: "none", _phone: "grid" },
     position: "sticky",
-    insetBlockEnd: 0,
-    zIndex: 20,
-    gap: awbrnVars.spacing2_5,
-    marginInline: `calc(${pageLayout.gutterPhone} * -1)`,
+    insetBlockEnd: "0",
+    zIndex: "20",
+    gap: "2.5",
+    marginInline: "[calc(16px * -1)]",
     // At the end of the page the dock meets the footer: it takes the paper
     // page's phone foot rather than leaving a band of empty paper between them.
-    marginBlockEnd: `calc(${pageLayout.pageFootPhone} * -1)`,
-    paddingBlockStart: spacingVars["--spacing-3"],
-    paddingInline: pageLayout.gutterPhone,
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
-    backgroundColor: awbrnVars.sheet,
-  },
-  line: {
-    alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-    minInlineSize: 0,
-  },
-  keys: {
-    gap: spacingVars["--spacing-2"],
-  },
-});
+    marginBlockEnd: "[calc(40px * -1)]",
+    paddingBlockStart: "3",
+    paddingInline: "4",
+    paddingBlockEnd: "[calc({spacing.3} + env(safe-area-inset-bottom, 0px))]",
+    backgroundColor: "sheet",
+  }),
+  line: css.raw({ display: "flex", alignItems: "center", gap: "2.5", minInlineSize: "0" }),
+  keys: css.raw({ display: "flex", gap: "2" }),
+};

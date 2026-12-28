@@ -8,6 +8,24 @@
     "react"
   ],
   "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "#styled/jsx",
+            "importNames": ["styled"],
+            "message": "Style a plain element with className={css(\u2026)}."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["**/styled-system/**"],
+            "message": "Import from #styled/*."
+          }
+        ]
+      }
+    ],
     "react/error-boundaries": "off",
     "react/exhaustive-deps": "error",
     "react/forward-ref-uses-ref": "off",

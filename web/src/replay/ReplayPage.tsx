@@ -1,8 +1,5 @@
-import { Banner } from "@astryxdesign/core/Banner";
-import { useAnnounce } from "@astryxdesign/core/hooks";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
+import { Banner } from "#/ui/Banner.tsx";
+import { useAnnounce } from "#/ui/announce.ts";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,15 +16,15 @@ import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import { ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconBack, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
 import { readArchiveOutline } from "./archive_outline.ts";
 import { ReplayScreen } from "./ReplayScreen.tsx";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 interface AwbwMapSummary {
   name: string;
@@ -246,7 +243,7 @@ export function ReplayPage() {
       // The visible keys open it.
       tabIndex={-1}
       type="file"
-      {...stylex.props(styles.fileInput)}
+      className={css(styles.fileInput)}
     />
   );
   const chooseFile = () => fileRef.current?.click();
@@ -263,17 +260,17 @@ export function ReplayPage() {
               icon={IconUpload}
               label="Load another replay"
               onPress={chooseFile}
-              xstyle={matchKeyStyles.bare}
+              css={matchKeyStyles.bare}
             />
           }
           back={
             <Button
-              icon={<Icon icon={IconBack} size="lg" />}
+              icon={<IconBack size={24} />}
               isIconOnly
               label="Close the replay"
               onClick={closeReplay}
               variant="ghost"
-              xstyle={styles.back}
+              css={styles.back}
             />
           }
           error={replayError}
@@ -306,7 +303,7 @@ export function ReplayPage() {
   }
 
   return (
-    <VStack gap={0}>
+    <Stack gap="0">
       {fileInput}
       <StandbyBoard runner={runner} />
       <section
@@ -319,11 +316,11 @@ export function ReplayPage() {
       >
         <FrontLine
           call={
-            <HStack align="center" justify="between" gap={4}>
-              <span {...stylex.props(styles.formats)}>.zip or .json</span>
+            <HStack align="center" justify="space-between" gap="4">
+              <span className={css(styles.formats)}>.zip or .json</span>
               <Button
                 data-go=""
-                icon={<Icon icon={IconUpload} />}
+                icon={<IconUpload size={20} />}
                 isLoading={isLoading}
                 label="Choose file"
                 onClick={chooseFile}
@@ -345,7 +342,7 @@ export function ReplayPage() {
             // The page's own key chooses another file.
             <Banner
               description={plannerFileWords(plannerFile)}
-              endContent={
+              action={
                 <Button
                   label="Open in the planner"
                   onClick={() => {
@@ -356,57 +353,49 @@ export function ReplayPage() {
                   variant="secondary"
                 />
               }
-              isDismissable
               onDismiss={() => setPlannerFile(null)}
               status="info"
               title="This is a move planner file"
-              xstyle={styles.column}
+              css={styles.column}
             />
           ) : null}
           {engineFailure ? (
-            <Stack xstyle={styles.column}>
+            <div className={css({ display: "flex", flexDirection: "column" }, styles.column)}>
               <EngineFailedNotice failure={engineFailure} lost={FILE_LOST} />
-            </Stack>
+            </div>
           ) : refused ? (
             // The page's own key chooses another file.
-            <ProblemBanner
+            <Banner
               description={refused.reason}
               title={`${refused.name} could not be opened`}
-              xstyle={styles.column}
+              css={styles.column}
             />
           ) : null}
         </Page>
       ) : null}
-    </VStack>
+    </Stack>
   );
 }
 
-const styles = stylex.create({
-  fileInput: {
+const styles = {
+  fileInput: css.raw({
     position: "absolute",
     inlineSize: "1px",
     blockSize: "1px",
     overflow: "hidden",
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
-  },
-  back: {
+  }),
+  back: css.raw({
     inlineSize: "44px",
     minInlineSize: "44px",
-    blockSize: "44px",
-    paddingInline: 0,
-    color: awbrnVars.textOnInkStrong,
-  },
-  column: {
-    inlineSize: "100%",
-    maxInlineSize: "560px",
-    marginInline: "auto",
-  },
-  formats: {
-    fontSize: awbrnVars.text17,
-    fontWeight: 800,
-  },
-});
+    blockSize: { base: "44px", _coarse: "44px" },
+    paddingInline: "0",
+    color: "text",
+  }),
+  column: css.raw({ inlineSize: "100%", maxInlineSize: "560px", marginInline: "auto" }),
+  formats: css.raw({ fontSize: "17", fontWeight: "800" }),
+};
 
 /** What a chosen move planner file is, and where it opens. */
 function plannerFileWords(file: File): string {

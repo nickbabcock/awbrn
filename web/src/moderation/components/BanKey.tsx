@@ -10,15 +10,10 @@
  * ours, so the server could not make the two one transaction either.
  */
 
-import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Icon } from "@astryxdesign/core/Icon";
-import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import { VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Checkbox } from "#/ui/Checkbox.tsx";
+import { RadioList } from "#/ui/RadioList.tsx";
+import { TextArea } from "#/ui/TextArea.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { mapKeys } from "#/maps/maps.keys.ts";
@@ -38,11 +33,12 @@ import {
   type ModerationPlayerMap,
 } from "#/moderation/schemas.ts";
 import { formatWhen } from "#/moderation/when.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { IconWarn } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
+import { css } from "#styled/css";
+import { Stack } from "#styled/jsx";
 
 /** The ban lengths a moderator picks from, in seconds. Permanent has none. */
 export const BAN_LENGTHS = [
@@ -293,37 +289,27 @@ export function BanKey({
         }
         width={520}
       >
-        <VStack gap={4} padding={5}>
+        <div className={css({ display: "flex", flexDirection: "column", gap: "4", padding: "5" })}>
           {refusal ? (
-            <ProblemBanner
-              description={refusal.description}
-              icon={<Icon icon={IconWarn} />}
-              title={refusal.title}
-            />
+            <Banner description={refusal.description} icon={<IconWarn />} title={refusal.title} />
           ) : step === "form" ? (
             <>
               <RadioList
                 label="How long"
-                onChange={(value) => setLength(value as BanLength)}
+                onChange={setLength}
+                options={BAN_LENGTHS.map((option) => {
+                  const ends = endsAt(option.seconds);
+                  return {
+                    value: option.value,
+                    label: option.label,
+                    description: ends
+                      ? `Ends ${formatWhen(ends)}`
+                      : "No end. Lasts until someone unbans them.",
+                  };
+                })}
                 ref={lengthRef}
                 value={length}
-              >
-                {BAN_LENGTHS.map((option) => {
-                  const ends = endsAt(option.seconds);
-                  return (
-                    <RadioListItem
-                      description={
-                        ends
-                          ? `Ends ${formatWhen(ends)}`
-                          : "No end. Lasts until someone unbans them."
-                      }
-                      key={option.value}
-                      label={option.label}
-                      value={option.value}
-                    />
-                  );
-                })}
-              </RadioList>
+              />
               <TextInput
                 description="Saved with the ban as what they're told. Sign-in doesn't show it yet."
                 isRequired
@@ -333,13 +319,8 @@ export function BanKey({
                   setPublicReason(value.slice(0, PUBLIC_REASON_MAX_LENGTH));
                 }}
                 ref={publicReasonRef}
-                status={
-                  fieldErrors.publicReason
-                    ? { type: "error", message: fieldErrors.publicReason }
-                    : undefined
-                }
+                error={fieldErrors.publicReason}
                 value={publicReason}
-                width="100%"
               />
               <TextArea
                 description="For the moderation log. Only staff see it."
@@ -351,99 +332,83 @@ export function BanKey({
                 }}
                 ref={reasonRef}
                 rows={2}
-                status={
-                  fieldErrors.reason ? { type: "error", message: fieldErrors.reason } : undefined
-                }
+                error={fieldErrors.reason}
                 value={reason}
               />
             </>
           ) : (
             <>
-              <Text as="p" display="block">
+              <p className={css({ textStyle: "body", color: "text" })}>
                 {until
                   ? `${player.name} won't be able to sign in or play until ${formatWhen(until)}.`
                   : `${player.name} won't be able to sign in or play until someone unbans them.`}
-              </Text>
-              <dl {...stylex.props(styles.summary)}>
-                <dt {...stylex.props(styles.term)}>They're told</dt>
-                <dd {...stylex.props(styles.value)}>{publicReason.trim()}</dd>
-                <dt {...stylex.props(styles.term)}>Your reason</dt>
-                <dd {...stylex.props(styles.value)}>{reason.trim()}</dd>
+              </p>
+              <dl className={css(styles.summary)}>
+                <dt className={css(styles.term)}>They're told</dt>
+                <dd className={css(styles.value)}>{publicReason.trim()}</dd>
+                <dt className={css(styles.term)}>Your reason</dt>
+                <dd className={css(styles.value)}>{reason.trim()}</dd>
               </dl>
               {hasWave ? (
-                <VStack gap={2}>
-                  <CheckboxInput label={`Also ${waveLabel}`} onChange={setIsWave} value={isWave} />
+                <Stack gap="2">
+                  <Checkbox label={`Also ${waveLabel}`} onChange={setIsWave} value={isWave} />
                   <section
                     aria-label="What the box takes down"
                     tabIndex={0}
-                    {...stylex.props(styles.wave, !isWave && styles.waveOff)}
+                    className={css(styles.wave, !isWave && styles.waveOff)}
                   >
-                    <ul {...stylex.props(styles.waveList)}>
+                    <ul className={css(styles.waveList)}>
                       {lobbies.map((lobby) => (
                         <li key={lobby.matchId}>
-                          Close lobby <b {...stylex.props(styles.userText)}>{lobby.name}</b>
+                          Close lobby <b className={css(styles.userText)}>{lobby.name}</b>
                         </li>
                       ))}
                       {visibleMaps.map((map) => (
                         <li key={map.mapId}>
-                          Hide map <b {...stylex.props(styles.userText)}>{map.name}</b>
+                          Hide map <b className={css(styles.userText)}>{map.name}</b>
                         </li>
                       ))}
                     </ul>
                   </section>
-                  <Text type="supporting">
+                  <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
                     Each is logged with your reason. A closed lobby can't be reopened; a hidden map
                     can be put back.
                     {isLobbiesCapped || isMapsCapped
                       ? " Only their newest are listed; take down any older ones from their own pages."
                       : null}
-                  </Text>
-                </VStack>
+                  </span>
+                </Stack>
               ) : null}
-              <Text type="supporting">You or another moderator can unban them later.</Text>
+              <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+                You or another moderator can unban them later.
+              </span>
             </>
           )}
-        </VStack>
+        </div>
       </ModalSheet>
     </>
   );
 }
 
-const styles = stylex.create({
-  summary: {
+const styles = {
+  summary: css.raw({
     display: "grid",
     gridTemplateColumns: "max-content minmax(0, 1fr)",
-    columnGap: "16px",
-    rowGap: "6px",
-    margin: 0,
-  },
-  term: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
-  },
-  value: {
-    margin: 0,
-    overflowWrap: "anywhere",
-  },
-  wave: {
-    maxBlockSize: "168px",
-    overflowY: "auto",
-    paddingInlineStart: "28px",
-  },
-  waveOff: {
-    color: colorVars["--color-text-secondary"],
-  },
-  waveList: {
+    columnGap: "4",
+    rowGap: "1.5",
+    margin: "0",
+  }),
+  term: css.raw({ color: "text.secondary", fontSize: "13.5", fontWeight: "600" }),
+  value: css.raw({ margin: "0", overflowWrap: "anywhere" }),
+  wave: css.raw({ maxBlockSize: "168px", overflowY: "auto", paddingInlineStart: "7" }),
+  waveOff: css.raw({ color: "text.secondary" }),
+  waveList: css.raw({
     display: "flex",
     flexDirection: "column",
-    gap: "4px",
-    margin: 0,
-    padding: 0,
+    gap: "1",
+    margin: "0",
+    padding: "0",
     listStyle: "none",
-  },
-  userText: {
-    fontWeight: 600,
-    overflowWrap: "anywhere",
-  },
-});
+  }),
+  userText: css.raw({ fontWeight: "600", overflowWrap: "anywhere" }),
+};

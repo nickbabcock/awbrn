@@ -1,30 +1,27 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
 import type { GameRunner } from "#/engine/game_runner.ts";
+import { css } from "#styled/css";
 
 /** The board's canvas, held off screen so the engine is ready when a board is asked for. */
 export function StandbyBoard({ runner }: { runner: GameRunner }) {
   const { canvasContainerRef } = useCanvasCourierSurface({
     host: runner.host,
-    canvasClassName: stylex.props(styles.canvas).className ?? "",
+    canvasClassName: css(styles.canvas) ?? "",
   });
-  return <Stack aria-hidden="true" ref={canvasContainerRef} xstyle={styles.standby} />;
+  return <div aria-hidden="true" ref={canvasContainerRef} className={css(styles.standby)} />;
 }
 
-const styles = stylex.create({
-  standby: {
+const styles = {
+  standby: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "fixed",
-    insetBlockStart: 0,
+    insetBlockStart: "0",
     insetInlineStart: "-10000px",
     inlineSize: "960px",
     blockSize: "640px",
     visibility: "hidden",
     pointerEvents: "none",
-  },
-  canvas: {
-    display: "block",
-    width: "100%",
-    height: "100%",
-  },
-});
+  }),
+  canvas: css.raw({ display: "block", width: "100%", height: "100%" }),
+};

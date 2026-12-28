@@ -1,47 +1,38 @@
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterTextLink } from "#/ui/astryx-links.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { shellVars } from "#/ui/shell.stylex.ts";
+import { TextLink } from "#/ui/links.tsx";
+import { css } from "#styled/css";
 
 export function SiteFooter() {
   return (
-    <footer {...stylex.props(styles.footer)}>
-      <RouterTextLink hasUnderline to="/about" xstyle={styles.about}>
+    <footer className={css(styles.footer)}>
+      <TextLink to="/about" css={styles.about}>
         About
-      </RouterTextLink>
+      </TextLink>
     </footer>
   );
 }
 
-const styles = stylex.create({
-  about: {
+const styles = {
+  about: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    minBlockSize: { default: null, [pageLayout.phoneMedia]: "44px" },
-  },
-  footer: {
-    display: shellVars.footerDisplay,
+    minBlockSize: { _phone: "44px" },
+  }),
+  footer: css.raw({
+    display: "var(--footer-display)",
     alignItems: "center",
-    justifyContent: { default: "flex-end", [pageLayout.phoneMedia]: "flex-start" },
-    paddingBlock: {
-      default: "20px 28px",
-      [pageLayout.phoneMedia]: "16px 20px",
-    },
+    justifyContent: { base: "flex-end", _phone: "flex-start" },
+    paddingBlock: { base: "[20px 28px]", _phone: "[16px 20px]" },
     paddingInlineStart: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetLeft})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetLeft})`,
+      base: "[max(32px, env(safe-area-inset-left, 0px))]",
+      _phone: "[max(16px, env(safe-area-inset-left, 0px))]",
     },
     paddingInlineEnd: {
-      default: `max(${pageLayout.gutterDesktop}, ${pageLayout.safeInsetRight})`,
-      [pageLayout.phoneMedia]: `max(${pageLayout.gutterPhone}, ${pageLayout.safeInsetRight})`,
+      base: "[max(32px, env(safe-area-inset-right, 0px))]",
+      _phone: "[max(16px, env(safe-area-inset-right, 0px))]",
     },
-    borderBlockStartColor: awbrnVars.rule,
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-    fontSize: {
-      default: awbrnVars.text13,
-      [pageLayout.phoneMedia]: awbrnVars.text12_5,
-    },
-  },
-});
+    fontSize: { base: "13", _phone: "12.5" },
+  }),
+};

@@ -1,29 +1,16 @@
-import { inputWrapperStyles } from "@astryxdesign/core/Field";
-import { Grid } from "@astryxdesign/core/Grid";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Popover } from "@astryxdesign/core/Popover";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import {
-  borderVars,
-  colorVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-  textSizeVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Popover } from "#/ui/Popover.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { fieldBox } from "#/ui/Field.tsx";
 import { IconChevronDown } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /**
  * Four columns, sized to the cells rather than to the room a desk has: a
  * popover wider than its own content is a panel with a margin down the side,
  * and this one stands over a calculator that is itself compact.
  */
-const PANEL_INLINE_SIZE = "min(calc(100vw - var(--spacing-6)), 30rem)";
+const PANEL_INLINE_SIZE = "min(calc(100vw - 24px), 30rem)";
 
 /**
  * A choice made from the art the game already draws.
@@ -74,7 +61,7 @@ interface SpritePickerProps {
    */
   triggerLabel?: string;
   /** How wide the closed trigger is, so a row of them lines up down a column. */
-  triggerXstyle?: stylex.StyleXStyles;
+  triggerCss?: SystemStyleObject;
   value: string;
 }
 
@@ -88,7 +75,7 @@ export function SpritePicker({
   shape,
   triggerArt,
   triggerLabel,
-  triggerXstyle,
+  triggerCss,
   value,
 }: SpritePickerProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -96,48 +83,33 @@ export function SpritePicker({
 
   return (
     <Popover
-      alignment="start"
-      // Built when it opens, not held hidden behind a closed trigger. The grid
-      // puts the keyboard on the current choice as it mounts, and a grid that
-      // mounted with the panel would have done that once, to nobody, before
-      // the player had chosen anything.
       content={
-        isOpen ? (
-          <SpriteGrid
-            label={label}
-            onChange={(next) => {
-              onChange(next);
-              setIsOpen(false);
-            }}
-            options={options}
-            shape={shape}
-            value={value}
-          />
-        ) : null
+        <SpriteGrid
+          label={label}
+          onChange={(next) => {
+            onChange(next);
+            setIsOpen(false);
+          }}
+          options={options}
+          shape={shape}
+          value={value}
+        />
       }
-      hasAutoFocus={false}
+      takesFocus={false}
       isOpen={isOpen}
       label={label}
       onOpenChange={setIsOpen}
-      placement="below"
       width={PANEL_INLINE_SIZE}
     >
-      {(trigger) => (
-        <button
-          {...trigger}
-          aria-label={`${label}: ${name}`}
-          type="button"
-          {...stylex.props(inputWrapperStyles.base, styles.trigger, triggerXstyle)}
-        >
-          <HStack as="span" xstyle={styles.triggerArt}>
-            {triggerArt}
-          </HStack>
-          <Text color="inherit" type="inherit" xstyle={styles.triggerLabel}>
-            {name}
-          </Text>
-          <Icon icon={IconChevronDown} size="sm" />
-        </button>
-      )}
+      <button
+        aria-label={`${label}: ${name}`}
+        type="button"
+        className={css(fieldBox, styles.trigger, triggerCss)}
+      >
+        <span className={css(styles.triggerArt)}>{triggerArt}</span>
+        <span className={css(styles.triggerLabel)}>{name}</span>
+        <IconChevronDown size={16} />
+      </button>
     </Popover>
   );
 }
@@ -201,11 +173,10 @@ function SpriteGrid({
   };
 
   return (
-    <Grid
+    <div
       aria-label={label}
       onKeyDown={(event) => {
-        // Escape is the browser's: the grid is a native popover and closes
-        // itself. What the panel behind it does about the same key is the
+        // Escape is the popover's, which closes itself. What the panel behind it does about the same key is the
         // panel's business, and it decides by looking at where the key landed.
         const step: Record<string, number> = {
           ArrowRight: 1,
@@ -238,24 +209,22 @@ function SpriteGrid({
         }
       }}
       role="listbox"
-      xstyle={styles.grid}
+      className={css(styles.grid)}
     >
       {groups.map((group, groupIndex) => (
-        <Grid
+        <div
           aria-label={group.label ?? label}
           key={`${group.label ?? "options"}-${groupIndex}`}
           role="group"
-          xstyle={styles.optionGroup}
+          className={css(styles.optionGroup)}
         >
           {group.label === undefined ? null : (
-            <VStack
+            <span
               aria-hidden="true"
-              as="span"
-              gap={0}
-              xstyle={[styles.groupHeading, groupIndex > 0 && styles.groupHeadingLater]}
+              className={css(styles.groupHeading, groupIndex > 0 && styles.groupHeadingLater)}
             >
               {group.label}
-            </VStack>
+            </span>
           )}
           {group.options.map(({ option, index }) => (
             <Cell
@@ -270,9 +239,9 @@ function SpriteGrid({
               shape={shape}
             />
           ))}
-        </Grid>
+        </div>
       ))}
-    </Grid>
+    </div>
   );
 }
 
@@ -299,22 +268,14 @@ function Cell({
       role="option"
       tabIndex={isActive ? 0 : -1}
       type="button"
-      {...stylex.props(styles.cell, cellStyles[shape], isSelected && styles.cellSelected)}
+      className={css(styles.cell, cellStyles[shape], isSelected && styles.cellSelected)}
     >
-      <HStack as="span" gap={0} xstyle={styles.cellArt}>
-        {option.art}
-      </HStack>
-      <VStack as="span" gap={0} xstyle={styles.cellLabel}>
-        {option.label}
-      </VStack>
+      <span className={css(styles.cellArt)}>{option.art}</span>
+      <span className={css(styles.cellLabel)}>{option.label}</span>
       {option.detail === undefined ? null : (
-        <VStack
-          as="span"
-          gap={0}
-          xstyle={[styles.cellDetail, isSelected && styles.cellDetailSelected]}
-        >
+        <span className={css(styles.cellDetail, isSelected && styles.cellDetailSelected)}>
           {option.detail}
-        </VStack>
+        </span>
       )}
     </button>
   );
@@ -355,34 +316,35 @@ function useGridColumns(
   return columns;
 }
 
-const styles = stylex.create({
+const styles = {
   // The closed picker wears the same frame as the fields beside it, because it
   // is one of them: a control holding a value the player set.
-  trigger: {
-    minInlineSize: 0,
+  trigger: css.raw({
+    minInlineSize: "0",
     cursor: "pointer",
-    color: colorVars["--color-text-primary"],
-    fontFamily: "inherit",
-    fontSize: textSizeVars["--font-size-sm"],
-    fontWeight: 650,
+    color: "text",
+    fontSize: "13",
+    fontWeight: "650",
     textAlign: "start",
-  },
-  triggerArt: {
+    outlineStyle: { base: "none", _focusVisible: "solid", _inputFocus: "none" },
+  }),
+  triggerArt: css.raw({
     display: "flex",
     flex: "0 0 auto",
     alignItems: "flex-end",
     justifyContent: "center",
-  },
-  triggerLabel: {
+  }),
+  triggerLabel: css.raw({
     // Over art that is placed behind it.
     position: "relative",
     flex: "1 1 auto",
-    minInlineSize: 0,
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  grid: {
+  }),
+  grid: css.raw({
+    display: "grid",
     // The popover sizes itself; the grid takes all of it, or auto-fill counts
     // its columns against a shrink-to-fit width and lays out one short of what
     // the panel could hold.
@@ -391,94 +353,83 @@ const styles = stylex.create({
     // either side of them. A cell too narrow for the longest name breaks the
     // word across two lines, and a bitmap face broken mid-word stops being
     // readable at all.
-    gridTemplateColumns: `repeat(auto-fill, minmax(calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-2"]}), 1fr))`,
-    gap: spacingVars["--spacing-1"],
+    gridTemplateColumns:
+      "repeat(auto-fill, minmax(calc({spacing.12} + {spacing.12} + {spacing.2}), 1fr))",
+    gap: "1",
     // Deep enough to show three rows whole, so a grid that scrolls says so by
     // cutting the fourth rather than by appearing complete.
     maxBlockSize: "min(50vh, 20rem)",
     overflowY: "auto",
     overscrollBehavior: "contain",
-  },
-  optionGroup: {
-    display: "contents",
-  },
-  groupHeading: {
+  }),
+  optionGroup: css.raw({ gridTemplateColumns: "1fr", display: "contents" }),
+  groupHeading: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
     gridColumn: "1 / -1",
-    paddingBlockEnd: spacingVars["--spacing-1"],
-    fontFamily: "inherit",
-    fontSize: textSizeVars["--font-size-sm"],
-    fontWeight: 650,
-    color: colorVars["--color-text-secondary"],
-    borderBlockEndWidth: borderVars["--border-width"],
+    paddingBlockEnd: "1",
+    fontSize: "13",
+    fontWeight: "650",
+    color: "text.secondary",
+    borderBlockEndWidth: "1px",
     borderBlockEndStyle: "solid",
-    borderBlockEndColor: colorVars["--color-border-emphasized"],
-  },
-  groupHeadingLater: {
-    marginBlockStart: spacingVars["--spacing-2"],
-  },
+    borderBlockEndColor: "rule.strong",
+  }),
+  groupHeadingLater: css.raw({ marginBlockStart: "2" }),
   // One key on the menu. It takes the outline every piece of chrome in this
   // system wears and no shadow: twenty-five raised keys in a grid is a texture,
   // not a set of choices.
-  cell: {
+  cell: css.raw({
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "flex-end",
-    gap: spacingVars["--spacing-1"],
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-1"],
-    borderWidth: borderVars["--border-width"],
+    gap: "1",
+    paddingBlock: "1",
+    paddingInline: "1",
+    borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: colorVars["--color-border-emphasized"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: colorVars["--color-background-surface"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-background-muted"] },
-    },
-    color: colorVars["--color-text-primary"],
+    borderColor: "rule.strong",
+    backgroundColor: { base: "sheet", _hover: "paper.well" },
+    color: "text",
     cursor: "pointer",
-    outline: {
-      default: null,
-      ":focus-visible": `2px solid ${focusVars["--focus-outline-color"]}`,
-    },
-    outlineOffset: { default: null, ":focus-visible": "2px" },
-  },
-  cellSelected: {
-    backgroundColor: {
-      default: colorVars["--color-accent"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-accent"] },
-    },
-    color: colorVars["--color-on-accent"],
-  },
-  cellArt: {
+    outline: { _focusVisible: "2px solid {colors.mark}" },
+    outlineOffset: { _focusVisible: "2px" },
+  }),
+  cellSelected: css.raw({ backgroundColor: { base: "mark", _hover: "mark" }, color: "mark.on" }),
+  cellArt: css.raw({
+    gap: "0",
     display: "flex",
     flex: "1 1 auto",
     alignItems: "flex-end",
     justifyContent: "center",
-  },
-  cellLabel: {
-    fontFamily: "inherit",
-    fontSize: textSizeVars["--font-size-sm"],
-    fontWeight: 650,
+  }),
+  cellLabel: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    fontSize: "13",
+    fontWeight: "650",
     textAlign: "center",
     // Two-word names wrap between their words; the cell is sized so that no
     // single word has to. A bitmap face broken mid-word stops being a name and
     // becomes two pieces of texture.
     overflowWrap: "normal",
     hyphens: "none",
-  },
-  cellDetail: {
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: textSizeVars["--font-size-sm"],
+  }),
+  cellDetail: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0",
+    fontSize: "13",
     letterSpacing: "0.06em",
     fontVariantNumeric: "tabular-nums",
-    color: colorVars["--color-text-secondary"],
-  },
+    color: "text.secondary",
+  }),
   // The secondary ink is lost on the chosen cell's fill.
-  cellDetailSelected: {
-    color: "inherit",
-  },
-});
+  cellDetailSelected: css.raw({ color: "inherit" }),
+};
 
 /**
  * How tall a cell's art is, per catalog.
@@ -487,20 +438,14 @@ const styles = stylex.create({
  * what rises above it — a mountain peak, an HQ roof — and cropping that away
  * would leave a player picking mountains from a picture of grass.
  */
-const cellStyles = stylex.create({
+const cellStyles = {
   // A unit sprite at two, a name that may take two lines, and its cost. Each
   // cell is as tall as what it holds and no taller: the grid is a menu the
   // player is reading across, not a gallery.
-  unit: {
-    minBlockSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-10"]})`,
-  },
+  unit: css.raw({ minBlockSize: "calc({spacing.12} + {spacing.10})" }),
   // A tile is a 16x32 cell, because half of it is what rises above the tile:
   // the peak, the roof, the tower. Drawn at two it is the tallest art here.
-  terrain: {
-    minBlockSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-6"]})`,
-  },
+  terrain: css.raw({ minBlockSize: "calc({spacing.12} + {spacing.12} + {spacing.6})" }),
   // A portrait is square, and every commander's name fits on one line.
-  commander: {
-    minBlockSize: `calc(${spacingVars["--spacing-12"]} + ${spacingVars["--spacing-10"]})`,
-  },
-});
+  commander: css.raw({ minBlockSize: "calc({spacing.12} + {spacing.10})" }),
+};

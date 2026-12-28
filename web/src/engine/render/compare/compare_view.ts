@@ -5,162 +5,120 @@
  *
  * Pixi's canvas is the one the board takes input on; Bevy's only shows.
  */
-import {
-  borderVars,
-  colorVars,
-  radiusVars,
-  spacingVars,
-  typeScaleVars,
-  typographyVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import type { CanvasCourierCompanion } from "#/canvas_courier/index.ts";
 import { COMPARE_PRESETS, describeParity, parseComparePreset } from "./presets.ts";
 import type { CompareParity, ComparePreset } from "./presets.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 const PRESET_STORAGE_KEY = "awbrn.compare.preset";
 
-const styles = stylex.create({
-  frame: {
+const styles = {
+  frame: css.raw({
     position: "relative",
     display: "flex",
     width: "100%",
     height: "100%",
     overflow: "hidden",
     isolation: "isolate",
-  },
-  pane: {
+  }),
+  pane: css.raw({
     position: "relative",
-    flexBasis: 0,
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    margin: 0,
-  },
-  stacked: {
-    position: "absolute",
-    inset: 0,
-  },
+    flexBasis: "0",
+    flexGrow: "1",
+    flexShrink: "1",
+    minWidth: "0",
+    margin: "0",
+  }),
+  stacked: css.raw({ position: "absolute", inset: "0" }),
   /** Bevy's pane, over Pixi's, when stacked. */
-  over: {
-    zIndex: 1,
-    pointerEvents: "none",
-  },
-  difference: {
-    mixBlendMode: "difference",
-  },
-  dimmed: {
-    filter: "grayscale(1) brightness(0.35)",
-  },
-  clip: (clipPath: string) => ({ clipPath }),
-  hidden: {
-    display: "none",
-  },
-  heat: {
+  over: css.raw({ zIndex: "1", pointerEvents: "none" }),
+  difference: css.raw({ mixBlendMode: "difference" }),
+  dimmed: css.raw({ filter: "grayscale(1) brightness(0.35)" }),
+  hidden: css.raw({ display: "none" }),
+  heat: css.raw({
     position: "absolute",
-    inset: 0,
-    zIndex: 2,
+    inset: "0",
+    zIndex: "2",
     display: "block",
     width: "100%",
     height: "100%",
     imageRendering: "pixelated",
     pointerEvents: "none",
-  },
-  caption: {
+  }),
+  caption: css.raw({
     position: "absolute",
-    bottom: spacingVars["--spacing-1"],
-    paddingBlock: spacingVars["--spacing-0-5"],
-    paddingInline: spacingVars["--spacing-1-5"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: colorVars["--color-background-card"],
-    color: colorVars["--color-text-secondary"],
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: typeScaleVars["--text-supporting-size"],
+    bottom: "{spacing.1}",
+    paddingBlock: "0.5",
+    paddingInline: "1.5",
+    backgroundColor: "sheet",
+    color: "text.secondary",
+    fontSize: "13",
     pointerEvents: "none",
-  },
-  captionLeft: {
-    left: spacingVars["--spacing-1"],
-  },
-  captionRight: {
-    right: spacingVars["--spacing-1"],
-  },
-  toolbar: {
+  }),
+  captionLeft: css.raw({ left: "{spacing.1}" }),
+  captionRight: css.raw({ right: "{spacing.1}" }),
+  toolbar: css.raw({
     position: "absolute",
-    top: spacingVars["--spacing-1"],
-    left: spacingVars["--spacing-1"],
-    zIndex: 3,
+    top: "{spacing.1}",
+    left: "{spacing.1}",
+    zIndex: "3",
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: spacingVars["--spacing-1"],
-    maxWidth: `calc(100% - 2 * ${spacingVars["--spacing-1"]})`,
-    padding: spacingVars["--spacing-1"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: colorVars["--color-background-card"],
-    color: colorVars["--color-text-primary"],
-    fontFamily: typographyVars["--font-family-code"],
-    fontSize: typeScaleVars["--text-supporting-size"],
-  },
-  button: {
-    paddingBlock: spacingVars["--spacing-0-5"],
-    paddingInline: spacingVars["--spacing-1-5"],
-    borderWidth: borderVars["--border-width"],
+    gap: "1",
+    maxWidth: "calc(100% - 2 * {spacing.1})",
+    padding: "1",
+    backgroundColor: "sheet",
+    color: "text",
+    fontSize: "13",
+  }),
+  button: css.raw({
+    paddingBlock: "0.5",
+    paddingInline: "1.5",
+    borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: colorVars["--color-border"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colorVars["--color-background-muted"],
-    },
+    borderColor: "rule",
+    backgroundColor: { base: "transparent", _hover: "paper.well" },
     color: "inherit",
     font: "inherit",
     cursor: "pointer",
-  },
-  pressed: {
-    borderColor: colorVars["--color-accent"],
-    backgroundColor: colorVars["--color-accent"],
-    color: colorVars["--color-on-accent"],
-  },
-  readout: {
-    color: colorVars["--color-text-secondary"],
-    whiteSpace: "nowrap",
-  },
-  wipeLine: (left: string) => ({
+  }),
+  pressed: css.raw({
+    borderColor: "mark",
+    backgroundColor: { base: "mark", _hover: "mark" },
+    color: "mark.on",
+  }),
+  readout: css.raw({ color: "text.secondary", whiteSpace: "nowrap" }),
+  wipeLine: css.raw({
     position: "absolute",
-    top: 0,
-    left,
-    width: 0,
+    top: "0",
+    width: "0",
     height: "100%",
-    zIndex: 2,
-    margin: 0,
+    zIndex: "2",
+    margin: "0",
     borderStyle: "none",
-    borderWidth: 0,
-    borderLeftWidth: borderVars["--border-width"],
+    borderWidth: "0",
+    borderLeftWidth: "1px",
     borderLeftStyle: "solid",
-    borderLeftColor: colorVars["--color-accent"],
+    borderLeftColor: "{colors.mark}",
     pointerEvents: "none",
   }),
-  wipeRange: {
+  wipeRange: css.raw({
     position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: spacingVars["--spacing-6"],
-    zIndex: 3,
+    left: "0",
+    right: "0",
+    bottom: "{spacing.6}",
+    zIndex: "3",
     width: "100%",
-    margin: 0,
-    accentColor: colorVars["--color-accent"],
+    margin: "0",
+    accentColor: "{colors.mark}",
     cursor: "ew-resize",
-  },
-});
+  }),
+};
 
-/** Sets an element's class and any dynamic style StyleX gives with it. */
-function apply(element: HTMLElement, ...xstyle: stylex.StyleXStyles[]): void {
-  const { className, style } = stylex.props(...xstyle);
-  element.className = className ?? "";
-  element.removeAttribute("style");
-  for (const [property, value] of Object.entries(style ?? {})) {
-    element.style.setProperty(property, String(value));
-  }
+function apply(element: HTMLElement, ...looks: (SystemStyleObject | false)[]): void {
+  element.className = css(...looks);
 }
 
 function readStoredPreset(): ComparePreset {
@@ -242,10 +200,11 @@ export function compareCompanion(
       styles.pane,
       stacked && styles.stacked,
       stacked && styles.over,
-      preset === "wipe" && styles.clip(`inset(0 ${100 - wipe}% 0 0)`),
       preset === "difference" && styles.difference,
       preset === "heatmap" && styles.hidden,
     );
+    bevyPane.style.clipPath = preset === "wipe" ? `inset(0 ${100 - wipe}% 0 0)` : "";
+    line.style.left = `${wipe}%`;
     apply(pixiPane, styles.pane, stacked && styles.stacked, preset === "heatmap" && styles.dimmed);
     apply(
       bevyCaption,
@@ -260,7 +219,7 @@ export function compareCompanion(
       stacked && preset !== "wipe" && styles.hidden,
     );
     apply(heat, styles.heat, (preset !== "heatmap" || !heatShown) && styles.hidden);
-    apply(line, styles.wipeLine(`${wipe}%`), preset !== "wipe" && styles.hidden);
+    apply(line, styles.wipeLine, preset !== "wipe" && styles.hidden);
     apply(range, styles.wipeRange, preset !== "wipe" && styles.hidden);
     apply(toolbar, styles.toolbar);
     apply(readout, styles.readout);

@@ -5,8 +5,8 @@ import { MAX_REQUEST_BODY_BYTES } from "#/request_body_limit.ts";
 import { DEFAULT_CACHE_CONTROL, STRICT_TRANSPORT_SECURITY } from "#/security_headers.ts";
 
 /**
- * Start's answer is stood in for: the worker pool does not compile StyleX, so
- * Start's router cannot load here. The entry that wraps it is the real one.
+ * Start's answer is stood in for: what is tested here is the entry's
+ * headers. The entry that wraps it is the real one.
  * Start's own pages, server routes and server functions were checked against
  * `vite preview` by hand.
  */

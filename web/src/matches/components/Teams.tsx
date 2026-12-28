@@ -5,16 +5,16 @@
  * yours.
  */
 
-import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack } from "@astryxdesign/core/Stack";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Menu } from "@ark-ui/react/menu";
+import { useState } from "react";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconCheck, IconChevronDown } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { teamChoices, teamLetter, teamShape } from "../teams.ts";
+import { floating } from "#/ui/Popover.tsx";
+import { Layer } from "#/ui/Layer.tsx";
+import { useBackCloses } from "#/ui/useBackCloses.ts";
+import { css } from "#styled/css";
+import type { SystemStyleObject } from "#styled/types";
 
 /** A side's letter. Yours is filled. */
 export function TeamTag({
@@ -35,37 +35,36 @@ export function TeamTag({
 }) {
   const letter = teamLetter(team);
   return (
-    <HStack
+    <span
       aria-hidden={isDecorative ? true : undefined}
       aria-label={isDecorative ? undefined : `Team ${letter}${isMine ? ", yours" : ""}`}
-      as="span"
       role={isDecorative ? undefined : "img"}
-      xstyle={[
+      className={css(
         styles.tag,
         size === 18 && styles.tagSmall,
         onInk ? styles.tagOnInk : styles.tagQuiet,
         isMine && styles.tagMine,
         isNew && styles.tagNew,
-      ]}
+      )}
     >
       {letter}
-    </HStack>
+    </span>
   );
 }
 
 /** The match's shape as a figure: `4v1`. */
 export function TeamShape({
   teams,
-  xstyle,
+  css: cssProp,
 }: {
   teams: readonly number[];
-  xstyle?: stylex.StyleXStyles;
+  css?: SystemStyleObject;
 }) {
   const shape = teamShape(teams);
   return (
-    <HStack aria-label={`Shape ${shape}`} as="span" xstyle={[styles.shape, xstyle]}>
+    <span aria-label={`Shape ${shape}`} className={css(styles.shape, cssProp)}>
       {shape}
-    </HStack>
+    </span>
   );
 }
 
@@ -90,148 +89,131 @@ export function TeamKey({
   viewerTeam: number | null;
 }) {
   const team = teams[slotIndex]!;
+  const [isOpen, setIsOpen] = useState(false);
+  useBackCloses(isOpen, () => setIsOpen(false));
   return (
-    <DropdownMenu
-      alignment="end"
-      menuWidth={248}
-      presentation="popover"
-      renderTrigger={(props) => (
-        <button
-          {...props}
-          aria-label={`Team ${teamLetter(team)}, seat ${slotIndex + 1}. Change team`}
-          disabled={isDisabled}
-          title="Change team"
-          type="button"
-          {...stylex.props(styles.key)}
-        >
-          <TeamTag isDecorative isMine={team === viewerTeam} team={team} />
-          <Icon icon={IconChevronDown} size="sm" />
-        </button>
-      )}
+    <Menu.Root
+      lazyMount
+      onOpenChange={({ open }) => setIsOpen(open)}
+      onSelect={({ value }) => {
+        if (Number(value) !== team) onChange(Number(value));
+      }}
+      open={isOpen}
+      positioning={{ placement: "bottom-end", gutter: 6 }}
+      unmountOnExit
     >
-      {teamChoices(teams, slotIndex).map((choice) => (
-        <DropdownMenuItem
-          endContent={
-            choice.isCurrent ? <Icon icon={IconCheck} size="sm" xstyle={styles.check} /> : undefined
-          }
-          icon={
-            <TeamTag
-              isDecorative
-              isMine={choice.team === viewerTeam}
-              isNew={choice.isNew}
-              team={choice.team}
-            />
-          }
-          isDisabled={choice.isDisabled}
-          key={choice.team}
-          label={
-            choice.isNew ? (
-              "New"
-            ) : (
-              <HStack
-                aria-label={`Team ${teamLetter(choice.team)}, seats ${choice.slots.map((slot) => slot + 1).join(", ")}`}
-                as="span"
-                xstyle={styles.crests}
+      <Menu.Trigger
+        aria-label={`Team ${teamLetter(team)}, seat ${slotIndex + 1}. Change team`}
+        className={css(styles.key)}
+        disabled={isDisabled}
+        title="Change team"
+      >
+        <TeamTag isDecorative isMine={team === viewerTeam} team={team} />
+        <IconChevronDown size={16} />
+      </Menu.Trigger>
+      <Layer>
+        <Menu.Positioner>
+          <Menu.Content className={css(floating, styles.menu)}>
+            {teamChoices(teams, slotIndex).map((choice) => (
+              <Menu.Item
+                aria-label={
+                  choice.isNew
+                    ? "New team"
+                    : `Team ${teamLetter(choice.team)}, seats ${choice.slots.map((slot) => slot + 1).join(", ")}`
+                }
+                className={css(styles.row, choice.isCurrent && styles.rowCurrent)}
+                disabled={choice.isDisabled}
+                key={choice.team}
+                value={String(choice.team)}
               >
-                {choice.slots.map((slot) => (
-                  <FactionLogo
-                    factionCode={factionCodes[slot] ?? "os"}
-                    isLabelHidden
-                    key={slot}
-                    size={14}
-                  />
-                ))}
-              </HStack>
-            )
-          }
-          onClick={() => {
-            if (!choice.isCurrent) onChange(choice.team);
-          }}
-          xstyle={[styles.row, choice.isCurrent && styles.rowCurrent]}
-        />
-      ))}
-    </DropdownMenu>
+                <TeamTag
+                  isDecorative
+                  isMine={choice.team === viewerTeam}
+                  isNew={choice.isNew}
+                  team={choice.team}
+                />
+                <span className={css(styles.crests)}>
+                  {choice.isNew
+                    ? "New"
+                    : choice.slots.map((slot) => (
+                        <FactionLogo
+                          factionCode={factionCodes[slot] ?? "os"}
+                          isLabelHidden
+                          key={slot}
+                          size={14}
+                        />
+                      ))}
+                </span>
+                {choice.isCurrent ? <IconCheck className={css(styles.check)} size={16} /> : null}
+              </Menu.Item>
+            ))}
+          </Menu.Content>
+        </Menu.Positioner>
+      </Layer>
+    </Menu.Root>
   );
 }
 
-const styles = stylex.create({
-  tag: {
+const styles = {
+  tag: css.raw({
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     inlineSize: "20px",
     blockSize: "20px",
     borderStyle: "solid",
     borderWidth: "1px",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text12_5,
-    fontWeight: 800,
-    lineHeight: 1,
-  },
-  tagSmall: {
-    inlineSize: "18px",
-    blockSize: "18px",
-  },
-  tagQuiet: {
-    borderColor: awbrnVars.wellHairline,
-    backgroundColor: awbrnVars.paperWell,
-    color: colorVars["--color-text-secondary"],
-  },
-  tagMine: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.onMark,
-  },
-  tagOnInk: {
-    borderColor: awbrnVars.ink700,
-    backgroundColor: awbrnVars.ink700,
-    color: awbrnVars.textOnInkStrong,
-  },
-  tagNew: {
+    fontSize: "12.5",
+    fontWeight: "800",
+    lineHeight: "1",
+  }),
+  tagSmall: css.raw({ inlineSize: "18px", blockSize: "18px" }),
+  tagQuiet: css.raw({
+    borderColor: "[rgba(255, 255, 255, 0.06)]",
+    backgroundColor: "paper.well",
+    color: "text.secondary",
+  }),
+  tagMine: css.raw({ borderColor: "mark", backgroundColor: "mark", color: "mark.on" }),
+  tagOnInk: css.raw({ borderColor: "ink.700", backgroundColor: "ink.700", color: "text" }),
+  tagNew: css.raw({
     borderStyle: "dashed",
-    borderColor: awbrnVars.ruleStrong,
+    borderColor: "rule.strong",
     backgroundColor: "transparent",
-  },
-  shape: {
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text13,
-    fontWeight: 600,
-    color: colorVars["--color-text-secondary"],
+  }),
+  shape: css.raw({
+    display: "flex",
+    fontSize: "13",
+    fontWeight: "600",
+    color: "text.secondary",
     whiteSpace: "nowrap",
-  },
-  key: {
+  }),
+  key: css.raw({
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    gap: "4px",
-    flexShrink: 0,
-    minBlockSize: {
-      default: "36px",
-      [pageLayout.phoneMedia]: "44px",
-    },
-    paddingInline: "8px",
-    borderColor: awbrnVars.ruleStrong,
+    gap: "1",
+    flexShrink: "0",
+    minBlockSize: { base: "36px", _phone: "44px" },
+    paddingInline: "2",
+    borderColor: "rule.strong",
     borderStyle: "solid",
     borderWidth: "1px",
-    backgroundColor: {
-      default: awbrnVars.sheet,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-    },
-    color: colorVars["--color-text-secondary"],
+    backgroundColor: { base: "sheet", _hover: "paper" },
+    color: "text.secondary",
     cursor: "pointer",
-  },
-  crests: {
-    display: "inline-flex",
+  }),
+  crests: css.raw({ display: "inline-flex", alignItems: "center", gap: "1" }),
+  menu: css.raw({ inlineSize: "248px" }),
+  row: css.raw({
+    display: "flex",
     alignItems: "center",
-    gap: "4px",
-  },
-  row: {
+    gap: "2",
     minBlockSize: "48px",
-  },
-  rowCurrent: {
-    backgroundColor: awbrnVars.markWash,
-  },
-  check: {
-    color: awbrnVars.mark,
-  },
-});
+    paddingInline: "3",
+    backgroundColor: { _highlighted: "paper.well" },
+    cursor: { base: "pointer", _disabled: "not-allowed" },
+    opacity: { _disabled: "0.45" },
+  }),
+  rowCurrent: css.raw({ backgroundColor: { base: "mark.wash", _highlighted: "mark.wash" } }),
+  check: css.raw({ marginInlineStart: "auto" }),
+};

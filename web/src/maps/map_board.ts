@@ -7,7 +7,7 @@
  * change what it says about itself depending on why it is being looked at.
  */
 
-import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useAnnounce } from "#/ui/announce.ts";
 import { useEffect, useRef } from "react";
 import { normalizeMapSearch } from "#/maps/map_catalog.ts";
 import { normalizeMapCatalogFilters } from "#/maps/map_taxonomy.ts";
@@ -69,7 +69,7 @@ export function useMapBoardSummary({
     normalizeMapSearch(search),
     normalizeMapCatalogFilters(filters),
   ]);
-  const announce = useAnnounce({ hasReplace: true });
+  const announce = useAnnounce();
   const last = useRef<{ isError: boolean; searchKey: string; summary: string } | null>(null);
 
   useEffect(() => {

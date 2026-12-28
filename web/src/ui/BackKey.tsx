@@ -1,11 +1,7 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { colorVars, radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { createLink } from "@tanstack/react-router";
 import { forwardRef } from "react";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { IconBack } from "#/ui/icons.tsx";
+import { css } from "#styled/css";
 
 interface BackHostProps {
   label: string;
@@ -19,8 +15,8 @@ const BackLinkHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackL
   ref,
 ) {
   return (
-    <a ref={ref} {...props} {...stylex.props(styles.link)}>
-      <Icon icon={IconBack} size="md" />
+    <a ref={ref} {...props} className={css(styles.link)}>
+      <IconBack size={20} />
       {label}
     </a>
   );
@@ -34,8 +30,8 @@ const BackKeyHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackKe
   ref,
 ) {
   return (
-    <a aria-label={label} ref={ref} {...props} {...stylex.props(styles.key)}>
-      <Icon icon={IconBack} size="lg" />
+    <a aria-label={label} ref={ref} {...props} className={css(styles.key)}>
+      <IconBack size={24} />
     </a>
   );
 });
@@ -43,45 +39,32 @@ const BackKeyHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackKe
 /** The icon-only back key of a pushed screen, in the color of the ground it is on. */
 export const BackKey = createLink(BackKeyHost);
 
-const styles = stylex.create({
-  link: {
+const styles = {
+  link: css.raw({
     display: "inline-flex",
     alignItems: "center",
     alignSelf: "flex-start",
-    gap: "4px",
+    gap: "1",
     minBlockSize: "44px",
     marginBlock: "var(--back-margin, -6px 8px)",
-    marginInlineStart: "-8px",
-    paddingInline: "4px 12px",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-      ":active": awbrnVars.paperWell,
-    },
-    color: {
-      default: colorVars["--color-text-secondary"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-text-primary"] },
-      ":active": colorVars["--color-text-primary"],
-    },
-    fontWeight: 600,
+    marginInlineStart: "[-8px]",
+    paddingInline: "[4px 12px]",
+    backgroundColor: { base: "transparent", _hover: "paper.well", _active: "paper.well" },
+    color: { base: "text.secondary", _hover: "text", _active: "text" },
+    fontWeight: "600",
     textDecoration: "none",
-  },
-  key: {
+  }),
+  key: css.raw({
     display: "inline-grid",
     placeItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     inlineSize: "44px",
     blockSize: "44px",
-    borderRadius: radiusVars["--radius-element"],
     backgroundColor: {
-      default: "transparent",
-      ":hover": {
-        default: null,
-        [pageLayout.hoverMedia]: "color-mix(in srgb, currentColor 14%, transparent)",
-      },
-      ":active": "color-mix(in srgb, currentColor 14%, transparent)",
+      base: "transparent",
+      _hover: "[color-mix(in srgb, currentColor 14%, transparent)]",
+      _active: "[color-mix(in srgb, currentColor 14%, transparent)]",
     },
     color: "inherit",
-  },
-});
+  }),
+};

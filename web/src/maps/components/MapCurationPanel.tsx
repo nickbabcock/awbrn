@@ -6,11 +6,8 @@
  * moderator hiding a map or putting it back.
  */
 
-import { Divider } from "@astryxdesign/core/Divider";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Stack } from "@astryxdesign/core/Stack";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import * as stylex from "@stylexjs/stylex";
+import { SegmentedControl } from "#/ui/SegmentedControl.tsx";
+import { TextArea } from "#/ui/TextArea.tsx";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Actor } from "#/auth/actor.ts";
@@ -36,9 +33,10 @@ import {
 } from "#/moderation/schemas.ts";
 import { Button } from "#/ui/Button.tsx";
 import { Chip, ChipGroup } from "#/ui/Chip.tsx";
-import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
+import { css } from "#styled/css";
 
 export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: MapCatalogEntry }) {
   const rankGrant = mapRankGrant(map, actor);
@@ -53,7 +51,7 @@ export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: Map
 
   return (
     <Sheet aria-label="Curation">
-      <SheetBody xstyle={[styles.curationBody, styles.stack]}>
+      <SheetBody css={css.raw(styles.curationBody, styles.stack)}>
         {rankGrant !== null ? (
           <RankBench
             key={`${map.mapId}:${map.revision}`}
@@ -62,14 +60,14 @@ export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: Map
             revision={map.revision}
           />
         ) : isRankRefused ? (
-          <ProblemBanner status="info" title="Another moderator ranks the maps you wrote" />
+          <Banner status="info" title="Another moderator ranks the maps you wrote" />
         ) : null}
         {mayHide ? (
           <>
-            {rankGrant !== null || isRankRefused ? <Divider /> : null}
-            <Stack direction="horizontal" xstyle={styles.end}>
+            {rankGrant !== null || isRankRefused ? <hr /> : null}
+            <div className={css({ display: "flex" }, styles.end)}>
               <MapVisibilityKey hiddenAt={map.hiddenAt} mapId={map.mapId} />
-            </Stack>
+            </div>
           </>
         ) : null}
       </SheetBody>
@@ -193,24 +191,20 @@ function RankBench({
   }
 
   return (
-    <Stack xstyle={styles.stack}>
+    <div className={css({ display: "flex", flexDirection: "column" }, styles.stack)}>
       <SegmentedControl
         label="Rank"
         onChange={(next) => {
           setError(null);
-          setChosen(next as MapRankFilter);
+          setChosen(next);
         }}
+        options={MAP_RANK_FILTERS.map((option) => ({
+          value: option,
+          label: MAP_RANK_FILTER_LABELS[option],
+        }))}
         value={chosen}
-        xstyle={styles.seg}
-      >
-        {MAP_RANK_FILTERS.map((option) => (
-          <SegmentedControlItem
-            key={option}
-            label={MAP_RANK_FILTER_LABELS[option]}
-            value={option}
-          />
-        ))}
-      </SegmentedControl>
+        css={styles.seg}
+      />
       <TextArea
         isLabelHidden
         label="Reason"
@@ -222,8 +216,8 @@ function RankBench({
         rows={2}
         value={reason}
       />
-      {error ? <ProblemBanner title={error} /> : null}
-      <Stack direction="horizontal" xstyle={styles.end}>
+      {error ? <Banner title={error} /> : null}
+      <div className={css({ display: "flex" }, styles.end)}>
         <Button
           clickAction={handleSubmit}
           isDisabled={!isChanged}
@@ -231,8 +225,8 @@ function RankBench({
           label="Set rank"
           variant="secondary"
         />
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
@@ -316,7 +310,9 @@ function TagBench({
   }
 
   return (
-    <Stack xstyle={[styles.stack, styles.sheetPad]}>
+    <div
+      className={css({ display: "flex", flexDirection: "column" }, styles.stack, styles.sheetPad)}
+    >
       <ChipGroup label="Tags">
         {MAP_TAGS.map((tag) => (
           <Chip
@@ -345,8 +341,8 @@ function TagBench({
           value={reason}
         />
       ) : null}
-      {error ? <ProblemBanner title={error} /> : null}
-      <Stack direction="horizontal" xstyle={styles.end}>
+      {error ? <Banner title={error} /> : null}
+      <div className={css({ display: "flex" }, styles.end)}>
         <Button
           clickAction={handleSubmit}
           isDisabled={!isChanged}
@@ -354,8 +350,8 @@ function TagBench({
           label="Save tags"
           variant="secondary"
         />
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
@@ -378,22 +374,10 @@ function writeFailure(error: unknown, fallback: string): string {
   return fallback;
 }
 
-const styles = stylex.create({
-  curationBody: {
-    paddingBlockStart: "18px",
-  },
-  stack: {
-    display: "grid",
-    gap: "16px",
-  },
-  sheetPad: {
-    padding: "20px",
-  },
-  seg: {
-    inlineSize: "100%",
-  },
-  end: {
-    display: "flex",
-    justifyContent: "flex-end",
-  },
-});
+const styles = {
+  curationBody: css.raw({ paddingBlockStart: "4.5" }),
+  stack: css.raw({ display: "grid", gap: "4" }),
+  sheetPad: css.raw({ padding: "5" }),
+  seg: css.raw({ inlineSize: "100%" }),
+  end: css.raw({ display: "flex", justifyContent: "flex-end" }),
+};

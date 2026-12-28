@@ -1,9 +1,4 @@
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Tooltip } from "#/ui/Tooltip.tsx";
 import { uiAtlasSpriteStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import {
   BoardMenuShell,
@@ -11,14 +6,13 @@ import {
   followPointerCursor,
   type BoardMenuPresentation,
 } from "#/matches/components/BoardMenu.tsx";
-import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
+import { boardMenuLayout } from "#/matches/components/boardMenuLayout.ts";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { LAB_RULE, LabTag } from "#/matches/components/UnitRules.tsx";
 import type { ProductionMenu } from "#/engine/store.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { ProductionOption, ProductionSite, UnitKind } from "#/wasm/awbrn_wasm.js";
+import { css } from "#styled/css";
+import { VisuallyHidden } from "#styled/jsx";
 
 interface BuildMenuProps {
   /** Why the commands are inert, when they are. */
@@ -99,41 +93,48 @@ function BuildMenuBody({
   spriteScale: 1 | 2;
 }) {
   return (
-    <VStack
-      gap={0}
-      xstyle={[
-        boardMenuStyles.body,
-        styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
-      ]}
+    <div
+      data-army={factionCode}
+      className={css({ display: "flex", flexDirection: "column", gap: "0" }, boardMenuStyles.body, {
+        backgroundColor: "army.wash",
+        color: "army.text",
+      })}
     >
       {/* On a board, the army's side has the funds already. */}
       {isSheet ? (
-        <HStack
-          align="center"
-          gap={3}
-          wrap="wrap"
-          xstyle={[
+        <div
+          data-army={factionCode}
+          className={css(
+            { display: "flex", alignItems: "center", gap: "3", flexWrap: "wrap" },
             boardMenuStyles.header,
             styles.header,
-            styles.ground(
-              factionColorVar(factionCode, "accent"),
-              factionColorVar(factionCode, "on"),
-            ),
+            { backgroundColor: "army.accent", color: "army.on" },
             styles.sheetHeader,
-          ]}
+          )}
         >
           <FundsLine funds={funds} />
-        </HStack>
+        </div>
       ) : null}
 
       {options.length === 0 ? (
-        <VStack gap={0} paddingBlock={3} paddingInline={3}>
-          <Text color="secondary" type="supporting" xstyle={styles.empty}>
-            Nothing can be built here.
-          </Text>
-        </VStack>
+        <div
+          className={css({
+            display: "flex",
+            flexDirection: "column",
+            gap: "0",
+            paddingInline: "3",
+            paddingBlock: "3",
+          })}
+        >
+          <span className={css(styles.empty)}>Nothing can be built here.</span>
+        </div>
       ) : (
-        <VStack gap={0} xstyle={isSheet ? undefined : [boardMenuStyles.list, styles.listCap]}>
+        <div
+          className={css(
+            { display: "flex", flexDirection: "column", gap: "0" },
+            isSheet ? undefined : [boardMenuStyles.list, styles.listCap],
+          )}
+        >
           {options.map((option) =>
             option.labLocked ? (
               <LockedBuildRow
@@ -154,17 +155,28 @@ function BuildMenuBody({
               />
             ),
           )}
-        </VStack>
+        </div>
       )}
 
       {disabledReason === undefined ? null : (
-        <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
-          <Text color="secondary" type="supporting">
+        <div
+          className={css(
+            {
+              display: "flex",
+              flexDirection: "column",
+              gap: "0",
+              paddingInline: "3",
+              paddingBlock: "2",
+            },
+            boardMenuStyles.notice,
+          )}
+        >
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
             {disabledReason}
-          </Text>
-        </VStack>
+          </span>
+        </div>
       )}
-    </VStack>
+    </div>
   );
 }
 
@@ -173,14 +185,13 @@ function FundsLine({ funds }: { funds: number | null }) {
   const coinStyle = uiAtlasSpriteStyle("Coin.png", 2);
 
   return (
-    <HStack align="center" gap={2} xstyle={styles.fundsLine}>
-      {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
-      <span aria-hidden="true" style={coinStyle ?? undefined} {...stylex.props(styles.coin)} />
-      <Text type="label" xstyle={styles.funds}>
+    <div className={css(styles.fundsLine)}>
+      <span aria-hidden="true" style={coinStyle ?? undefined} className={css(styles.coin)} />
+      <span className={css(styles.funds)}>
         <VisuallyHidden>Funds</VisuallyHidden>
         {funds === null ? "--" : funds.toLocaleString("en-US")}
-      </Text>
-    </HStack>
+      </span>
+    </div>
   );
 }
 
@@ -223,7 +234,7 @@ function BuildRow({
       onPointerMove={followPointerCursor}
       title={disabledReason}
       type="button"
-      {...stylex.props(
+      className={css(
         boardMenuStyles.row,
         styles.row,
         spriteScale === 2 && boardMenuStyles.rowSpacious,
@@ -231,19 +242,16 @@ function BuildRow({
         !isAffordable && styles.rowUnaffordable,
       )}
     >
-      {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
       <span
         aria-hidden="true"
         style={spriteStyle ?? undefined}
-        {...stylex.props(boardMenuStyles.sprite, !isAffordable && styles.spriteOff)}
+        className={css(boardMenuStyles.sprite, !isAffordable && styles.spriteOff)}
       />
-      <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-        {option.name}
-      </Text>
-      <Stack as="span" xstyle={styles.rowCost}>
+      <span className={css(boardMenuStyles.rowName)}>{option.name}</span>
+      <span className={css({ display: "flex", flexDirection: "column" }, styles.rowCost)}>
         <VisuallyHidden>costs</VisuallyHidden>
         {option.cost.toLocaleString("en-US")}
-      </Stack>
+      </span>
     </button>
   );
 }
@@ -264,34 +272,31 @@ function LockedBuildRow({
 }) {
   const spriteStyle = unitSpriteStyle(option.unit, factionCode, 2);
   return (
-    <Tooltip content={LAB_RULE} focusTrigger="always" placement="end" touchTrigger="tap">
+    <Tooltip content={LAB_RULE} opensOnPress placement="right">
       <button
         aria-disabled="true"
         aria-label={`${option.name}, ${option.cost.toLocaleString("en-US")}`}
         onPointerMove={followPointerCursor}
         type="button"
-        {...stylex.props(
+        className={css(
           boardMenuStyles.row,
           styles.row,
           spriteScale === 2 && boardMenuStyles.rowSpacious,
           styles.rowLocked,
         )}
       >
-        {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
         <span
           aria-hidden="true"
           style={spriteStyle ?? undefined}
-          {...stylex.props(boardMenuStyles.sprite, styles.spriteOff)}
+          className={css(boardMenuStyles.sprite, styles.spriteOff)}
         />
-        <VStack as="span" xstyle={styles.lockedName}>
-          <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-            {option.name}
-          </Text>
+        <span className={css(styles.lockedName)}>
+          <span className={css(boardMenuStyles.rowName)}>{option.name}</span>
           <LabTag isLocked />
-        </VStack>
-        <Stack as="span" xstyle={styles.rowCost}>
+        </span>
+        <span className={css({ display: "flex", flexDirection: "column" }, styles.rowCost)}>
           {option.cost.toLocaleString("en-US")}
-        </Stack>
+        </span>
       </button>
     </Tooltip>
   );
@@ -305,86 +310,62 @@ function facilityLabel(site: ProductionSite): string {
     .join(" ");
 }
 
-/** The row under the cursor, on the army's ground. */
-const LIT = "rgb(255 255 255 / 0.16)";
-
-const styles = stylex.create({
-  // The army's own ground, on which every word of the menu is set.
-  ground: (ground: string, text: string) => ({
-    backgroundColor: ground,
-    color: text,
-  }),
-  header: {
-    rowGap: spacingVars["--spacing-1"],
-  },
-  sheetHeader: {
-    paddingInlineEnd: "56px",
-    minBlockSize: "56px",
-  },
-  fundsLine: {
-    flex: "0 0 auto",
-  },
-  coin: {
-    display: "block",
-    flex: "0 0 auto",
-  },
-  funds: {
+const styles = {
+  header: css.raw({ rowGap: "1" }),
+  sheetHeader: css.raw({ paddingInlineEnd: "[56px]", minBlockSize: "56px" }),
+  fundsLine: css.raw({ display: "flex", alignItems: "center", gap: "2", flex: "0 0 auto" }),
+  coin: css.raw({ display: "block", flex: "0 0 auto" }),
+  funds: css.raw({
+    textStyle: "label",
     color: "inherit",
-    fontSize: "22px",
+    fontSize: "22",
     fontStretch: "62%",
-    fontWeight: 900,
+    fontWeight: "900",
     fontVariantNumeric: "tabular-nums",
-  },
-  listCap: {
-    maxBlockSize: boardMenuLayout.buildListMaxBlockSize,
-  },
-  row: {
+  }),
+  listCap: css.raw({ maxBlockSize: boardMenuLayout.buildListMaxBlockSize }),
+  row: css.raw({
     display: "grid",
     gridTemplateColumns: "34px minmax(0, 1fr) auto",
-    gap: awbrnVars.spacing2_5,
+    gap: "2.5",
     minBlockSize: "44px",
-    paddingBlock: 0,
-    paddingInlineStart: awbrnVars.spacing3_5,
-    borderBlockStartWidth: 0,
+    paddingBlock: "0",
+    paddingInlineStart: "3.5",
+    borderBlockStartWidth: { base: "0", _firstChild: "0" },
     backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: LIT },
-      ":focus": LIT,
-      ":active": LIT,
+      base: "transparent",
+      _hover: "[rgb(255 255 255 / 0.16)]",
+      _focus: "[rgb(255 255 255 / 0.16)]",
+      _active: "[rgb(255 255 255 / 0.16)]",
     },
     color: "inherit",
-  },
-  rowUnaffordable: {
-    cursor: "not-allowed",
-    opacity: 0.72,
-  },
-  rowLocked: {
-    cursor: "default",
-    opacity: 0.72,
-  },
-  lockedName: {
+  }),
+  rowUnaffordable: css.raw({ cursor: "not-allowed", opacity: "0.72" }),
+  rowLocked: css.raw({ cursor: "default", opacity: "0.72" }),
+  lockedName: css.raw({
+    display: "flex",
+    flexDirection: "column",
     alignItems: "start",
-    gap: spacingVars["--spacing-1"],
-    paddingBlock: spacingVars["--spacing-1-5"],
-  },
-  spriteOff: {
-    filter: "grayscale(1) opacity(0.55)",
-  },
-  rowCost: {
+    gap: "1",
+    paddingBlock: "1.5",
+  }),
+  spriteOff: css.raw({ filter: "grayscale(1) opacity(0.55)" }),
+  rowCost: css.raw({
     display: "grid",
     justifyItems: "end",
-    fontSize: "20px",
+    fontSize: "20",
     fontStretch: "62%",
-    fontWeight: 900,
+    fontWeight: "900",
     fontVariantNumeric: "tabular-nums",
-    lineHeight: 1.05,
-  },
-  empty: {
-    padding: spacingVars["--spacing-3"],
-    borderWidth: borderVars["--border-width"],
+    lineHeight: "1.05",
+  }),
+  empty: css.raw({
+    textStyle: "supporting",
+    color: "text.secondary",
+    padding: "3",
+    borderWidth: "1px",
     borderStyle: "dashed",
-    borderColor: awbrnVars.ruleStrong,
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.paperWell,
-  },
-});
+    borderColor: "rule.strong",
+    backgroundColor: "paper.well",
+  }),
+};

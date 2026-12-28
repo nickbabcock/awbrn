@@ -1,21 +1,13 @@
-import { Text } from "@astryxdesign/core/Text";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import { callName, ownerNames, type MatchArmy } from "#/matches/match_armies.ts";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { lineUnit, type LineReader } from "#/matches/log_line.ts";
 import type { Viewer } from "./transition_summary.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import { rowWords, runWords, summaryWords } from "./board_announcements.ts";
 import {
@@ -28,6 +20,7 @@ import {
   type DayLine,
   type LogBoundary,
 } from "./turn_log.ts";
+import { css } from "#styled/css";
 
 /**
  * The turn being read, one line for each action, every one a review target. Live, it is the
@@ -65,9 +58,9 @@ export function TurnLog({
   const title = army ? `${callName(army, armies)}'s ${turn}` : `Day ${first.day}`;
 
   return (
-    <section aria-label={title} {...stylex.props(styles.log)}>
+    <section aria-label={title} className={css(styles.log)}>
       {army && !isHeaded(armies, lines) && army.entry.playerId !== sideSlot ? (
-        <h2 {...stylex.props(styles.title)}>
+        <h2 className={css(styles.title)}>
           <ArmyName armies={armies} army={army} />
         </h2>
       ) : null}
@@ -124,24 +117,24 @@ export function TurnLogSheet({
   return (
     <ModalSheet
       footer={
-        <Stack as="span" xstyle={styles.days}>
+        <span className={css(styles.days)}>
           <Button
-            icon={<Icon icon={IconBack} />}
+            icon={<IconBack />}
             isDisabled={previousDay === undefined}
             label={previousDay === undefined ? "Earlier day" : `Day ${previousDay}`}
             onClick={() => setShownDay(previousDay ?? null)}
             variant="secondary"
-            xstyle={styles.dayKey}
+            css={styles.dayKey}
           />
           <Button
-            endContent={<Icon icon={IconNext} />}
+            endContent={<IconNext />}
             isDisabled={nextDay === undefined}
             label={nextDay === undefined ? "Later day" : `Day ${nextDay}`}
             onClick={() => setShownDay(nextDay ?? null)}
             variant="secondary"
-            xstyle={styles.dayKey}
+            css={styles.dayKey}
           />
-        </Stack>
+        </span>
       }
       isOpen={isOpen}
       onOpenChange={onOpenChange}
@@ -182,15 +175,15 @@ export function LogMoment({
   const army = armyFor(armies, line.actingSlot);
   const reader = readerOf(armies, viewer);
   return (
-    <HStack as="span" xstyle={styles.moment}>
+    <span className={css(styles.moment)}>
       <LineArt
         factionCode={army?.entry.displayFactionCode ?? null}
         unit={line.summary ? lineUnit(line.summary) : null}
       />
-      <Text color="inherit" type="inherit" xstyle={styles.verb}>
+      <span className={css(styles.verb)}>
         {lineVerb(line, army ? callName(army, armies) : null, reader)}
-      </Text>
-    </HStack>
+      </span>
+    </span>
   );
 }
 
@@ -243,7 +236,7 @@ function LogList({
   const reader = readerOf(armies, viewer);
   const hasHeads = isHeaded(armies, lines);
   return (
-    <ol ref={listRef} {...stylex.props(styles.list, isPaper && styles.listPaper)}>
+    <ol ref={listRef} className={css(styles.list, isPaper && styles.listPaper)}>
       {logRuns(lines).map((run, at, runs) => {
         const line = run[0]!;
         const army = armyFor(armies, line.actingSlot);
@@ -282,7 +275,7 @@ function LogList({
         if (!hasHeads || runs[at - 1]?.[0]!.actingSlot === line.actingSlot) return row;
         return (
           <Fragment key={line.index}>
-            <li {...stylex.props(styles.title, styles.head)}>
+            <li className={css(styles.title, styles.head)}>
               {army ? <ArmyName armies={armies} army={army} /> : null}
             </li>
             {row}
@@ -298,7 +291,7 @@ function ArmyName({ armies, army }: { armies: readonly MatchArmy[]; army: MatchA
   return (
     <>
       <FactionLogo factionCode={army.entry.displayFactionCode} isLabelHidden size={16} />
-      <span {...stylex.props(styles.verb)}>{callName(army, armies)}</span>
+      <span className={css(styles.verb)}>{callName(army, armies)}</span>
     </>
   );
 }
@@ -342,19 +335,17 @@ const LogRow = memo(function LogRow({
           if (!isDisabled) onSeek(index);
         }}
         type="button"
-        {...stylex.props(
+        className={css(
           styles.row,
           isPaper && styles.rowPaper,
           isLater && (isPaper ? styles.laterPaper : styles.later),
           isNow && (isPaper ? styles.nowPaper : styles.now),
         )}
       >
-        <HStack as="span" xstyle={[styles.art, isLater && styles.artLater]}>
+        <span className={css(styles.art, isLater && styles.artLater)}>
           <LineArt factionCode={factionCode} unit={unit} />
-        </HStack>
-        <Text color="inherit" type="inherit" xstyle={styles.verb}>
-          {verb}
-        </Text>
+        </span>
+        <span className={css(styles.verb)}>{verb}</span>
       </button>
     </li>
   );
@@ -366,16 +357,10 @@ function LineArt({ factionCode, unit }: { factionCode: string | null; unit: Unit
     const sprite = unitSpriteStyle(unit, factionCode, 1);
     if (sprite) {
       return (
-        <Stack
-          aria-hidden="true"
-          as="span"
-          height={unitSpriteSize(1).height}
-          width={unitSpriteSize(1).width}
-          xstyle={styles.sprite}
-        >
+        <span aria-hidden="true" className={css(styles.sprite)} style={unitSpriteSize(1)}>
           {/* Raw span: an inline atlas crop. */}
-          <span style={sprite} {...stylex.props(styles.spriteArt)} />
-        </Stack>
+          <span style={sprite} className={css(styles.spriteArt)} />
+        </span>
       );
     }
   }
@@ -403,177 +388,127 @@ function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy |
   return armies.find((army) => army.entry.playerId === slot) ?? null;
 }
 
-const styles = stylex.create({
+const styles = {
   // The log takes what its side has left, and scrolls inside it, so the keys
   // under it stay put.
-  log: {
-    display: { default: "flex", [flankSize.side]: "none" },
+  log: css.raw({
+    display: { base: "flex", _flankSide: "none" },
     flexDirection: "column",
-    flexShrink: 1,
-    gap: "3px",
-    minBlockSize: 0,
+    flexShrink: "1",
+    gap: "[3px]",
+    minBlockSize: "0",
     marginBlockStart: "auto",
-  },
-  title: {
+  }),
+  title: css.raw({
     display: "flex",
     alignItems: "center",
-    flexShrink: 0,
-    gap: "9px",
-    margin: 0,
-    fontSize: { default: "13px", [flankSize.wide]: "16px" },
+    flexShrink: "0",
+    gap: "[9px]",
+    margin: "0",
+    fontSize: { base: "13", _flankWide: "16" },
     fontStretch: "100%",
-    fontWeight: 800,
-    letterSpacing: 0,
-    lineHeight: 1.2,
-  },
-  head: {
-    paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: spacingVars["--spacing-2"],
-  },
-  list: {
+    fontWeight: "800",
+    letterSpacing: "0",
+    lineHeight: "1.2",
+  }),
+  head: css.raw({ paddingBlock: "1", paddingInline: "2" }),
+  list: css.raw({
     display: "grid",
     gridAutoRows: "max-content",
     alignContent: "start",
-    minBlockSize: 0,
-    margin: 0,
-    padding: 0,
-    marginInline: "-8px",
+    minBlockSize: "0",
+    margin: "0",
+    padding: "0",
+    marginInline: "[-8px]",
     overflowY: "auto",
     scrollbarColor: "currentColor transparent",
     scrollbarWidth: "thin",
     listStyle: "none",
-  },
+  }),
   // On a phone the day scrolls under the sheet's head and above its day keys.
-  listPaper: {
-    gap: spacingVars["--spacing-0-5"],
-    marginInline: 0,
-    paddingInline: spacingVars["--spacing-2"],
+  listPaper: css.raw({
+    gap: "0.5",
+    marginInline: "0",
+    paddingInline: "2",
     maxBlockSize: "min(56dvh, 520px)",
-    paddingBlock: spacingVars["--spacing-1-5"],
-  },
-  row: {
+    paddingBlock: "1.5",
+  }),
+  row: css.raw({
     display: "grid",
     gridTemplateColumns: "16px minmax(0, 1fr)",
     alignItems: "center",
-    gap: "9px",
+    gap: "[9px]",
     inlineSize: "100%",
-    minBlockSize: {
-      default: "26px",
-      [flankSize.wide]: "30px",
-      [pageLayout.coarseMedia]: "44px",
-    },
-    margin: 0,
-    paddingBlock: 0,
-    paddingInline: spacingVars["--spacing-2"],
+    minBlockSize: { base: "26px", _flankWide: "30px", _coarse: "44px" },
+    margin: "0",
+    paddingBlock: "0",
+    paddingInline: "2",
     borderStyle: "none",
     backgroundColor: {
-      default: "transparent",
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: "color-mix(in srgb, currentColor 14%, transparent)",
-      },
-      ":active:not([aria-disabled='true'])": "color-mix(in srgb, currentColor 14%, transparent)",
+      base: "transparent",
+      _hover: "[color-mix(in srgb, currentColor 14%, transparent)]",
+      _active: "[color-mix(in srgb, currentColor 14%, transparent)]",
     },
     color: "inherit",
-    fontFamily: "inherit",
-    fontSize: { default: "13px", [flankSize.wide]: "15.5px" },
-    fontWeight: 550,
+    fontSize: { base: "13", _flankWide: "15.5" },
+    fontWeight: "550",
     textAlign: "start",
-    cursor: {
-      default: "pointer",
-      ":is([aria-disabled='true'])": "default",
-    },
+    cursor: { base: "pointer", _disabled: "default" },
     transitionProperty: "background-color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-    outlineColor: awbrnVars.mark,
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "step",
+    outlineColor: "mark",
     outlineOffset: "-2px",
-    outlineStyle: {
-      default: "none",
-      ":focus-visible": "solid",
-    },
+    outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
-  },
-  rowPaper: {
-    gap: awbrnVars.spacing2_5,
-    minBlockSize: "48px",
-    paddingInline: awbrnVars.spacing2_5,
-    backgroundColor: {
-      default: "transparent",
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: awbrnVars.paperWell,
-      },
-      ":active:not([aria-disabled='true'])": awbrnVars.paperWell,
-    },
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text14_5,
-    outlineColor: focusVars["--focus-outline-color"],
-  },
-  now: {
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
-  nowPaper: {
-    backgroundColor: {
-      default: awbrnVars.paper,
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: awbrnVars.paper,
-      },
-      ":active:not([aria-disabled='true'])": awbrnVars.paper,
-    },
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.mark}`,
-    fontWeight: 650,
-  },
-  later: {
-    opacity: 0.72,
-  },
-  laterPaper: {
-    color: awbrnVars.textTertiary,
-  },
-  art: {
+  }),
+  rowPaper: css.raw({
+    gap: "2.5",
+    minBlockSize: { base: "48px", _flankWide: "48px", _coarse: "48px" },
+    paddingInline: "2.5",
+    backgroundColor: { base: "transparent", _hover: "paper.well", _active: "paper.well" },
+    color: "text",
+    fontSize: { base: "14.5", _flankWide: "14.5" },
+    outlineColor: "mark",
+  }),
+  now: css.raw({
+    backgroundColor: { base: "ink.900", _hover: "ink.900", _active: "ink.900" },
+    color: "text",
+  }),
+  nowPaper: css.raw({
+    backgroundColor: { base: "paper", _hover: "paper", _active: "paper" },
+    boxShadow: "inset 0 0 0 1px {colors.mark}",
+    fontWeight: "650",
+  }),
+  later: css.raw({ opacity: "0.72" }),
+  laterPaper: css.raw({ color: "text.tertiary" }),
+  art: css.raw({
     display: "inline-grid",
     placeItems: "center",
     inlineSize: "16px",
     blockSize: "19px",
-    marginBlockStart: `calc(-1 * ${spacingVars["--spacing-1"]})`,
-  },
-  artLater: {
-    opacity: 0.5,
-  },
-  sprite: {
+    marginBlockStart: "[calc(-1 * {spacing.1})]",
+  }),
+  artLater: css.raw({ opacity: "0.5" }),
+  sprite: css.raw({
     position: "relative",
     display: "inline-block",
     overflow: "hidden",
-  },
-  spriteArt: {
-    position: "absolute",
-    insetBlockStart: 0,
-    insetInlineStart: 0,
-  },
-  verb: {
-    minInlineSize: 0,
+  }),
+  spriteArt: css.raw({ position: "absolute", insetBlockStart: "0", insetInlineStart: "0" }),
+  verb: css.raw({
+    minInlineSize: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  moment: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    minInlineSize: 0,
-  },
-  days: {
+  }),
+  moment: css.raw({ display: "inline-flex", alignItems: "center", gap: "2", minInlineSize: "0" }),
+  days: css.raw({
+    flexDirection: "column",
     display: "grid",
     gridTemplateColumns: "1fr 1fr",
-    gap: spacingVars["--spacing-2"],
+    gap: "2",
     inlineSize: "100%",
-  },
-  dayKey: {
-    blockSize: "48px",
-  },
-});
+  }),
+  dayKey: css.raw({ blockSize: { base: "48px", _coarse: "48px" } }),
+};

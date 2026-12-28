@@ -1,16 +1,11 @@
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useId, useState, type ReactNode } from "react";
 import { coHomeFaction } from "#/co_home.ts";
 import type { CoRosterEntry } from "#/co_roster.ts";
 import { coTierBands, type CoTierList } from "#/co_tiers.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { CoBrief, coBriefIds } from "#/play/CoBrief.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconCheck, IconClose } from "#/ui/icons.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 type TierPickerProps = {
   bannedCoIds: ReadonlySet<number>;
@@ -76,6 +71,7 @@ export function TierPicker(props: TierPickerProps) {
     return (
       // Marked rather than disabled, so a commander that cannot be pressed can still be read.
       <button
+        data-army={factionCode}
         aria-describedby={coBriefIds(briefId, co.key)}
         aria-disabled={isLocked ? true : undefined}
         aria-label={`${co.displayName}${state}`}
@@ -95,52 +91,62 @@ export function TierPicker(props: TierPickerProps) {
           if (event.pointerType === "mouse") setLookedAt(coId);
         }}
         type="button"
-        {...stylex.props(
+        className={css(
           styles.co,
           isLocked && styles.coLocked,
           isBanned && styles.coBanned,
-          isChosen &&
-            factionCode !== null &&
-            styles.chosen(
-              factionColorVar(factionCode, "accent"),
-              factionColorVar(factionCode, "on"),
-            ),
+          isChosen && factionCode !== null && { backgroundColor: "army.accent", color: "army.on" },
         )}
       >
-        <Stack as="span" xstyle={styles.tile}>
+        <span className={css(styles.tile)}>
           <CoFace
             coKey={co.key}
             factionCode={isBanned ? null : isChosen ? factionCode : coHomeFaction(co.key)}
             isDecorative
             size="md"
-            xstyle={isBanned && styles.faceBanned}
+            css={css.raw(isBanned && styles.faceBanned)}
           />
           {isInherited ? (
-            <Stack aria-hidden="true" as="span" xstyle={[styles.corner, styles.all]}>
+            <span
+              aria-hidden="true"
+              className={css(
+                { display: "flex", flexDirection: "column" },
+                styles.corner,
+                styles.all,
+              )}
+            >
               All
-            </Stack>
+            </span>
           ) : isBanned || isChosen ? (
-            <Stack aria-hidden="true" as="span" xstyle={styles.corner}>
-              <Icon color="inherit" icon={isBanned ? IconClose : IconCheck} size="xsm" />
-            </Stack>
+            <span
+              aria-hidden="true"
+              className={css({ display: "flex", flexDirection: "column" }, styles.corner)}
+            >
+              {isBanned ? <IconClose size={12} /> : <IconCheck size={12} />}
+            </span>
           ) : partial ? (
-            <Stack aria-hidden="true" as="span" xstyle={styles.partial}>
+            <span aria-hidden="true" className={css(styles.partial)}>
               {partial.mark}
-            </Stack>
+            </span>
           ) : null}
           {tier !== null ? (
-            <Stack aria-hidden="true" as="span" xstyle={styles.tierChip}>
+            <span aria-hidden="true" className={css(styles.tierChip)}>
               {tier}
-            </Stack>
+            </span>
           ) : null}
-        </Stack>
-        <span {...stylex.props(isBanned && styles.nameBanned)}>{co.displayName}</span>
+        </span>
+        <span className={css(isBanned && styles.nameBanned)}>{co.displayName}</span>
       </button>
     );
   }
 
   return (
-    <VStack gap={0} xstyle={!isPicking && styles.beside}>
+    <div
+      className={css(
+        { display: "flex", flexDirection: "column", gap: "0" },
+        !isPicking && styles.beside,
+      )}
+    >
       <CoBrief
         coId={shownCoId}
         factionCode={factionCode}
@@ -151,190 +157,176 @@ export function TierPicker(props: TierPickerProps) {
         isInSheet={!isPicking}
         isMarked={shownCoId !== null && shownCoId === chosenCoId}
       />
-      <VStack
-        gap={0}
+      <div
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) lookAway();
         }}
         onPointerLeave={(event) => {
           if (event.pointerType === "mouse") lookAway();
         }}
-        xstyle={styles.faces}
+        className={css(styles.faces)}
       >
         {bands.map(({ cos, tier }) => {
           const own = cos.map((co) => co.awbwId).filter((coId) => !inherited?.has(coId));
           const isTierBanned = own.every((coId) => bannedCoIds.has(coId));
           const word = isTierBanned ? "Allow all" : "Ban all";
           return (
-            <Stack aria-label={`Tier ${tier}`} key={tier} role="group" xstyle={styles.tier}>
+            <div aria-label={`Tier ${tier}`} key={tier} role="group" className={css(styles.tier)}>
               {props.mode === "ban" ? (
                 <button
                   aria-label={`${word}, tier ${tier}`}
                   disabled={isDisabled || own.length === 0}
                   onClick={() => props.onSetTierBanned(own, !isTierBanned)}
                   type="button"
-                  {...stylex.props(styles.tierKey)}
+                  className={css(styles.tierKey)}
                 >
-                  <b {...stylex.props(styles.tierNumber)}>{tier}</b>
+                  <b className={css(styles.tierNumber)}>{tier}</b>
                   {word}
                 </button>
               ) : (
-                <HStack aria-hidden="true" as="span" xstyle={[styles.tierNumber, styles.tierHead]}>
+                <span
+                  aria-hidden="true"
+                  className={css({ display: "flex" }, styles.tierNumber, styles.tierHead)}
+                >
                   {tier}
-                </HStack>
+                </span>
               )}
-              <Stack xstyle={styles.cos}>
+              <div className={css(styles.cos)}>
                 {cos.map((co, index) => face(co, isPicking && index === 0 ? tier : null))}
-              </Stack>
-            </Stack>
+              </div>
+            </div>
           );
         })}
-      </VStack>
-    </VStack>
+      </div>
+    </div>
   );
 }
 
-const outline = `inset 0 0 0 2px ${awbrnVars.textOnInkStrong}`;
-
-const styles = stylex.create({
-  beside: {
-    display: { default: "flex", [pageLayout.wideSheetMedia]: "grid" },
+const styles = {
+  beside: css.raw({
+    display: { base: "flex", _wideSheet: "grid" },
     gridTemplateColumns: "300px minmax(0, 1fr)",
-  },
-  faces: {
-    display: { default: "block", [pageLayout.phoneMedia]: "grid" },
+  }),
+  faces: css.raw({
+    flexDirection: "column",
+    gap: "0",
+    display: { base: "block", _phone: "grid" },
     // One run on a phone, where a chip (or the ban key) says where a tier starts.
     gridTemplateColumns: "repeat(auto-fill, minmax(64px, 1fr))",
-    paddingBlock: { default: "6px", [pageLayout.phoneMedia]: 0 },
-  },
-  tier: {
-    display: { default: "grid", [pageLayout.phoneMedia]: "contents" },
+    paddingBlock: { base: "1.5", _phone: "0" },
+  }),
+  tier: css.raw({
+    flexDirection: "column",
+    display: { base: "grid", _phone: "contents" },
     gridTemplateColumns: "72px minmax(0, 1fr)",
-  },
-  cos: {
-    display: { default: "grid", [pageLayout.phoneMedia]: "contents" },
+  }),
+  cos: css.raw({
+    flexDirection: "column",
+    display: { base: "grid", _phone: "contents" },
     gridTemplateColumns: "repeat(8, minmax(0, 1fr))",
-  },
-  tierNumber: {
-    fontSize: "24px",
+  }),
+  tierNumber: css.raw({
+    fontSize: "24",
     fontStretch: "75%",
-    fontWeight: 800,
+    fontWeight: "800",
     lineHeight: "26px",
-  },
-  tierHead: {
-    display: { default: "grid", [pageLayout.phoneMedia]: "none" },
+  }),
+  tierHead: css.raw({
+    display: { base: "grid", _phone: "none" },
     placeItems: "center",
     blockSize: "76px",
-  },
-  tierKey: {
+  }),
+  tierKey: css.raw({
     display: "grid",
     alignContent: "center",
     justifyItems: "center",
     justifySelf: "center",
     inlineSize: "60px",
     blockSize: "64px",
-    marginBlockStart: { default: "6px", [pageLayout.phoneMedia]: "3px" },
-    padding: 0,
+    marginBlockStart: { base: "1.5", _phone: "[3px]" },
+    padding: "0",
     borderStyle: "none",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink700 },
-      ":active": awbrnVars.ink700,
-    },
+    backgroundColor: { base: "transparent", _hover: "ink.700", _active: "ink.700" },
     boxShadow: {
-      default: `inset 0 0 0 2px ${awbrnVars.ruleStrong}`,
-      ":hover": { default: null, [pageLayout.hoverMedia]: outline },
-      ":focus-visible": outline,
+      base: "inset 0 0 0 2px {colors.rule.strong}",
+      _hover: "inset 0 0 0 2px {colors.text}",
+      _focusVisible: "inset 0 0 0 2px {colors.text}",
     },
-    color: { default: awbrnVars.textOnInkStrong, ":disabled": awbrnVars.textTertiary },
-    cursor: { default: "pointer", ":disabled": "default" },
-    fontFamily: awbrnVars.fontUi,
-    fontSize: awbrnVars.text12,
-    fontWeight: 750,
+    color: { base: "text", _disabled: "text.tertiary" },
+    cursor: { base: "pointer", _disabled: "default" },
+    fontSize: "12",
+    fontWeight: "750",
     lineHeight: "16px",
     outline: "none",
     whiteSpace: "nowrap",
-  },
-  co: {
+  }),
+  co: css.raw({
     display: "grid",
     justifyItems: "center",
     alignContent: "start",
-    minInlineSize: 0,
-    blockSize: { default: "92px", [pageLayout.phoneMedia]: "82px" },
-    paddingBlock: { default: "6px 0", [pageLayout.phoneMedia]: "3px 0" },
-    paddingInline: 0,
+    minInlineSize: "0",
+    blockSize: { base: "92px", _phone: "82px" },
+    paddingBlock: { base: "[6px 0]", _phone: "[3px 0]" },
+    paddingInline: "0",
     borderStyle: "none",
     backgroundColor: "transparent",
     boxShadow: {
-      default: "none",
-      ":hover": { default: null, [pageLayout.hoverMedia]: outline },
-      ":focus-visible": outline,
+      base: "none",
+      _hover: "inset 0 0 0 2px {colors.text}",
+      _focusVisible: "inset 0 0 0 2px {colors.text}",
     },
-    color: awbrnVars.textOnInkStrong,
+    color: "text",
     cursor: "pointer",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: { default: awbrnVars.text13, [pageLayout.phoneMedia]: awbrnVars.text12 },
-    fontWeight: 650,
-    lineHeight: { default: "18px", [pageLayout.phoneMedia]: "14px" },
+    fontSize: { base: "13", _phone: "12" },
+    fontWeight: "650",
+    lineHeight: { base: "18px", _phone: "14px" },
     outline: "none",
     // Clear of the briefing above and a phone's task dock below when focus scrolls here.
-    scrollMarginBlockStart: { default: "250px", [pageLayout.phoneMedia]: "310px" },
-    scrollMarginBlockEnd: { default: 0, [pageLayout.phoneMedia]: "130px" },
-  },
-  coLocked: {
-    cursor: "default",
-  },
-  coBanned: {
-    color: awbrnVars.textTertiary,
-  },
-  chosen: (color: string, on: string) => ({
-    backgroundColor: color,
-    color: on,
+    scrollMarginBlockStart: { base: "250px", _phone: "310px" },
+    scrollMarginBlockEnd: { base: "0", _phone: "130px" },
   }),
-  tile: {
+  coLocked: css.raw({ cursor: "default" }),
+  coBanned: css.raw({ color: "text.tertiary" }),
+  tile: css.raw({
+    flexDirection: "column",
     position: "relative",
     display: "block",
     blockSize: "64px",
-  },
-  faceBanned: {
-    filter: "grayscale(1) brightness(0.55)",
-  },
-  nameBanned: {
-    textDecoration: "line-through",
-  },
-  corner: {
+  }),
+  faceBanned: css.raw({ filter: "grayscale(1) brightness(0.55)" }),
+  nameBanned: css.raw({ textDecoration: "line-through" }),
+  corner: css.raw({
     position: "absolute",
-    insetBlockStart: 0,
-    insetInlineEnd: 0,
+    insetBlockStart: "0",
+    insetInlineEnd: "0",
     display: "grid",
     placeItems: "center",
     minInlineSize: "20px",
     blockSize: "20px",
-    backgroundColor: awbrnVars.ink950,
-    color: awbrnVars.textOnInkStrong,
-  },
-  all: {
-    paddingInline: "4px",
-    fontSize: awbrnVars.text12,
-    fontWeight: 750,
-  },
-  partial: {
+    backgroundColor: "ink.950",
+    color: "text",
+  }),
+  all: css.raw({ paddingInline: "1", fontSize: "12", fontWeight: "750" }),
+  partial: css.raw({
+    display: "flex",
+    flexDirection: "column",
     position: "absolute",
-    insetBlockStart: 0,
-    insetInlineEnd: 0,
-  },
-  tierChip: {
+    insetBlockStart: "0",
+    insetInlineEnd: "0",
+  }),
+  tierChip: css.raw({
+    flexDirection: "column",
     position: "absolute",
-    insetBlockEnd: 0,
-    insetInlineStart: 0,
-    display: { default: "none", [pageLayout.phoneMedia]: "grid" },
+    insetBlockEnd: "0",
+    insetInlineStart: "0",
+    display: { base: "none", _phone: "grid" },
     placeItems: "center",
     inlineSize: "16px",
     blockSize: "20px",
-    backgroundColor: awbrnVars.ink950,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text14,
+    backgroundColor: "ink.950",
+    color: "text",
+    fontSize: "14",
     fontStretch: "75%",
-    fontWeight: 800,
-  },
-});
+    fontWeight: "800",
+  }),
+};

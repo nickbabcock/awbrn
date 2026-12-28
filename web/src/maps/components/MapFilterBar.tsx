@@ -4,12 +4,8 @@
  * so the sheet's last key only closes it on the result it already counts.
  */
 
-import { Badge } from "@astryxdesign/core/Badge";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Popover } from "@astryxdesign/core/Popover";
-import { Stack } from "@astryxdesign/core/Stack";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import * as stylex from "@stylexjs/stylex";
+import { Popover } from "#/ui/Popover.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
 import { useState } from "react";
 import { MAP_RANK_FILTERS } from "#/maps/map_taxonomy.ts";
 import {
@@ -20,13 +16,12 @@ import {
   MAP_TAGS,
   type MapCatalogFilter,
 } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { Chip, ChipGroup } from "#/ui/Chip.tsx";
 import { IconFilter } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
+import { css } from "#styled/css";
 
 type Filters = Required<MapCatalogFilter>;
 
@@ -49,17 +44,15 @@ export function MapFilterBar({
   summary: string;
 }) {
   return (
-    <Stack direction="horizontal" xstyle={styles.bar}>
+    <div className={css(styles.bar)}>
       <TextInput
-        containerXstyle={styles.search}
+        css={styles.search}
         enterKeyHint="search"
-        hasAutoCorrect={false}
-        hasClear
+        autoCorrect="off"
         isLabelHidden
         label="Search the map catalog"
         onChange={onSearchChange}
         placeholder="Map name or author"
-        startIcon="search"
         type="search"
         value={search}
       />
@@ -69,7 +62,7 @@ export function MapFilterBar({
         onFiltersChange={onFiltersChange}
         summary={summary}
       />
-    </Stack>
+    </div>
   );
 }
 
@@ -90,12 +83,12 @@ function FiltersKey({
 
   const key = (
     <Button
-      endContent={isOn ? <Badge label={String(filterCount)} /> : undefined}
-      icon={<Icon icon={IconFilter} />}
+      endContent={isOn ? <span className={css(styles.count)}>{filterCount}</span> : undefined}
+      icon={<IconFilter />}
       label={isOn ? `Filters, ${filterCount} on` : "Filters"}
       onClick={isCompactTouch ? () => setIsOpen(true) : undefined}
       variant="secondary"
-      xstyle={styles.key}
+      css={styles.key}
     >
       Filters
     </Button>
@@ -119,7 +112,7 @@ function FiltersKey({
                 onClick={() => setIsOpen(false)}
                 size="lg"
                 variant="secondary"
-                xstyle={styles.show}
+                css={styles.show}
               />
             </>
           }
@@ -127,7 +120,7 @@ function FiltersKey({
           onOpenChange={setIsOpen}
           title="Filters"
         >
-          <Stack xstyle={styles.sheetBody}>{groups}</Stack>
+          <div className={css(styles.sheetBody)}>{groups}</div>
         </ModalSheet>
       </>
     );
@@ -135,21 +128,15 @@ function FiltersKey({
 
   return (
     <Popover
-      alignment="start"
       content={
-        <Stack xstyle={styles.popover}>
+        <div className={css(styles.popover)}>
           {groups}
-          {clear ? (
-            <Stack direction="horizontal" xstyle={styles.popoverFoot}>
-              {clear}
-            </Stack>
-          ) : null}
-        </Stack>
+          {clear ? <div className={css(styles.popoverFoot)}>{clear}</div> : null}
+        </div>
       }
       isOpen={isOpen}
       label="Filters"
       onOpenChange={setIsOpen}
-      padding={4}
       width={380}
     >
       {key}
@@ -165,7 +152,7 @@ function FilterGroups({
   onFiltersChange: (filters: Filters) => void;
 }) {
   return (
-    <Stack xstyle={styles.groups}>
+    <div className={css(styles.groups)}>
       <ChipRow
         label="Armies"
         labels={MAP_PLAYER_COUNT_FILTER_LABELS}
@@ -187,7 +174,7 @@ function FilterGroups({
         options={MAP_RANK_FILTERS}
         value={filters.ranks}
       />
-    </Stack>
+    </div>
   );
 }
 
@@ -224,51 +211,34 @@ function ChipRow<T extends string>({
   );
 }
 
-const styles = stylex.create({
-  bar: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    minInlineSize: 0,
-  },
-  search: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: {
-      default: "420px",
-      [pageLayout.phoneMedia]: "0%",
-    },
-    maxInlineSize: {
-      default: "420px",
-      [pageLayout.phoneMedia]: "none",
-    },
-    minInlineSize: 0,
-  },
-  key: {
-    flexShrink: 0,
-    minBlockSize: "44px",
-  },
-  groups: {
-    display: "grid",
-    gap: "18px",
-  },
-  popover: {
-    display: "grid",
-    gap: "16px",
-  },
-  popoverFoot: {
+const styles = {
+  bar: css.raw({ display: "flex", alignItems: "center", gap: "2", minInlineSize: "0" }),
+  search: css.raw({
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: { base: "420px", _phone: "0%" },
+    maxInlineSize: { base: "420px", _phone: "none" },
+    minInlineSize: "0",
+  }),
+  key: css.raw({ flexShrink: "0", minBlockSize: "44px" }),
+  count: css.raw({
+    paddingInline: "2",
+    backgroundColor: "rule",
+    color: "text.secondary",
+    fontSize: "11.5",
+    fontWeight: "700",
+    lineHeight: "20px",
+  }),
+  groups: css.raw({ display: "grid", gap: "4.5" }),
+  popover: css.raw({ display: "grid", gap: "4" }),
+  popoverFoot: css.raw({
     display: "flex",
     justifyContent: "flex-end",
-    paddingBlockStart: "12px",
-    borderBlockStartColor: awbrnVars.rule,
+    paddingBlockStart: "3",
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  sheetBody: {
-    display: "block",
-    padding: "16px",
-  },
-  show: {
-    flexGrow: 1,
-  },
-});
+  }),
+  sheetBody: css.raw({ display: "block", padding: "4" }),
+  show: css.raw({ flexGrow: "1" }),
+};

@@ -1,10 +1,5 @@
-import { Heading } from "@astryxdesign/core/Heading";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { Stack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { Token } from "@astryxdesign/core/Token";
-import { colorVars, typeScaleVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { Skeleton } from "#/ui/Skeleton.tsx";
+import { Tag } from "#/ui/Tag.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { useActor } from "#/auth/useActor.ts";
 import { MapCurationPanel, MapTagsKey } from "#/maps/components/MapCurationPanel.tsx";
@@ -16,19 +11,18 @@ import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapQueryOptions } from "#/maps/maps.queries.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
+import { Banner } from "#/ui/Banner.tsx";
+import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { visibility } from "#/ui/visibility.stylex.ts";
+import { css } from "#styled/css";
+import { twoLines } from "#/ui/clip.ts";
 
 const COLUMN_GAP = 32;
 /** The rail's own width, and the narrowest it gives way to for a 2x board. */
 const RAIL_WIDTH = 460;
 const RAIL_MIN_WIDTH = 392;
-const TABLET_MEDIA = "@media (min-width: 721px) and (max-width: 1180px)";
 
 export function MapPage({ mapId }: { mapId: string }) {
   const actor = useActor();
@@ -38,46 +32,44 @@ export function MapPage({ mapId }: { mapId: string }) {
   return (
     <Page>
       {/* The back link sits on the content at its own 8px, not the page's 24px. */}
-      <Stack xstyle={styles.flow}>
+      <div className={css(styles.flow)}>
         <BackLink label="Maps" to="/maps" />
 
         {mapQuery.isPending ? <DetailSkeleton /> : null}
 
         {mapQuery.isError ? (
-          <ProblemBanner onRetry={() => mapQuery.refetch()} title="Map failed to load" />
+          <Banner onRetry={() => mapQuery.refetch()} title="Map failed to load" />
         ) : null}
 
         {map === null ? <EmptySheet headingLevel={2} title="No such map" /> : null}
 
         {map ? (
-          <Stack xstyle={[styles.grid, styles.columns(columnsFor(map))]}>
-            <Stack direction="horizontal" xstyle={styles.head}>
-              <Stack gap={2} xstyle={styles.titleBlock}>
-                <Heading level={1} maxLines={2}>
-                  {map.name}
-                </Heading>
-                <Text
-                  as="p"
-                  color="inherit"
-                  display="block"
-                  type="inherit"
-                  xstyle={[figureStyles.figure, styles.facts]}
-                >
-                  {facts(map)}
-                </Text>
-                <Stack direction="horizontal" wrap="wrap" xstyle={styles.tags}>
+          <div
+            className={css({ display: "flex", flexDirection: "column" }, styles.grid)}
+            style={{ gridTemplateColumns: columnsFor(map) }}
+          >
+            <div className={css({ display: "flex" }, styles.head)}>
+              <div
+                className={css(
+                  { display: "flex", flexDirection: "column", gap: "2" },
+                  styles.titleBlock,
+                )}
+              >
+                <h1 className={css(twoLines)}>{map.name}</h1>
+                <p className={css(styles.facts)}>{facts(map)}</p>
+                <div className={css(styles.tags)}>
                   {map.tags.map((tag) => (
-                    <Token key={tag} label={MAP_TAG_LABELS[tag]} size="sm" />
+                    <Tag key={tag}>{MAP_TAG_LABELS[tag]}</Tag>
                   ))}
                   <MapTagsKey actor={actor} map={map} />
-                </Stack>
-              </Stack>
-              <MapRankMedal isUnrankedShown rank={map.rank} size="lg" xstyle={styles.medal} />
-            </Stack>
+                </div>
+              </div>
+              <MapRankMedal isUnrankedShown rank={map.rank} size="lg" css={styles.medal} />
+            </div>
 
-            <Stack gap={2} xstyle={styles.cta}>
+            <div className={css(styles.cta)}>
               {map.hiddenAt !== null ? (
-                <ProblemBanner
+                <Banner
                   description="Only staff see this page. Matches already on this map keep playing."
                   status="warning"
                   title="Hidden from the catalog"
@@ -101,7 +93,7 @@ export function MapPage({ mapId }: { mapId: string }) {
                   to="/maps/$mapId/edit"
                   variant="secondary"
                   width="100%"
-                  xstyle={visibility.desktopOnly}
+                  css={{ display: { base: "inline-flex", _phone: "none" } }}
                 />
               ) : (
                 <RouterButton
@@ -110,22 +102,22 @@ export function MapPage({ mapId }: { mapId: string }) {
                   to="/maps/new"
                   variant="secondary"
                   width="100%"
-                  xstyle={visibility.desktopOnly}
+                  css={{ display: { base: "inline-flex", _phone: "none" } }}
                 />
               )}
-            </Stack>
+            </div>
 
             <MapBoard map={map} />
 
-            <Stack xstyle={styles.curation}>
+            <div className={css(styles.curation)}>
               <MapCurationPanel actor={actor} map={map} />
-            </Stack>
-            <Stack xstyle={styles.record}>
+            </div>
+            <div className={css(styles.record)}>
               <MapJudgmentRecord actor={actor} map={map} />
-            </Stack>
-          </Stack>
+            </div>
+          </div>
         ) : null}
-      </Stack>
+      </div>
     </Page>
   );
 }
@@ -161,10 +153,10 @@ function columnsFor(map: MapCatalogEntry): string {
 function MapBoard({ map }: { map: MapCatalogEntry }) {
   const picture = mapScreenshotSize("full", map.width, map.height);
   return (
-    <Stack
+    <section
       aria-label={`The battlefield of ${map.name}`}
-      as="section"
-      xstyle={[styles.board, styles.boardWidth(boardWidth(map, "100%"))]}
+      className={css({ display: "flex", flexDirection: "column" }, styles.board, styles.boardWidth)}
+      style={{ "--width": boardWidth(map, "100%") }}
     >
       <MapPicture
         alt={`The battlefield of ${map.name}`}
@@ -173,139 +165,117 @@ function MapBoard({ map }: { map: MapCatalogEntry }) {
         sourceWidth={picture.width}
         src={map.screenshot.full}
       />
-    </Stack>
+    </section>
   );
 }
 
 function DetailSkeleton() {
   return (
-    <Stack xstyle={[styles.grid, styles.columns(`minmax(0, 1fr) ${RAIL_WIDTH}px`)]}>
-      <Stack xstyle={styles.head}>
-        <Stack gap={2} xstyle={styles.titleBlock}>
+    <div
+      className={css({ display: "flex", flexDirection: "column" }, styles.grid)}
+      style={{ gridTemplateColumns: `minmax(0, 1fr) ${RAIL_WIDTH}px` }}
+    >
+      <div className={css({ display: "flex", flexDirection: "column" }, styles.head)}>
+        <div
+          className={css({ display: "flex", flexDirection: "column", gap: "2" }, styles.titleBlock)}
+        >
           <Skeleton height={48} width="70%" />
           <Skeleton height={14} width="55%" />
-        </Stack>
-      </Stack>
-      <Stack xstyle={[styles.board, styles.boardLoading]} />
-    </Stack>
+        </div>
+      </div>
+      <div
+        className={css(
+          { display: "flex", flexDirection: "column" },
+          styles.board,
+          styles.boardLoading,
+        )}
+      />
+    </div>
   );
 }
 
-const styles = stylex.create({
-  flow: {
-    display: "block",
-  },
+const styles = {
+  flow: css.raw({ display: "block" }),
   // Desktop: the board spans the right column's rows, and a last 1fr row
   // takes whatever height the board has beyond them, so the right column's
   // sheets keep their 24px gaps.
-  grid: {
-    display: {
-      default: "grid",
-      [pageLayout.belowRailMedia]: "flex",
-    },
+  grid: css.raw({
+    display: { base: "grid", _belowRail: "flex" },
     flexDirection: "column",
     // Below the rail breakpoint an empty sheet slot leaves no gap.
     gridTemplateAreas: '"board head" "board cta" "board curation" "board record" "board ."',
     gridTemplateRows: "auto auto auto auto 1fr",
-    columnGap: `${COLUMN_GAP}px`,
+    columnGap: "8",
     // Width the two columns leave goes between them (see `columnsFor`).
-    justifyContent: {
-      default: "space-between",
-      [pageLayout.belowRailMedia]: "normal",
-    },
-    rowGap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-    alignItems: {
-      default: "start",
-      [pageLayout.belowRailMedia]: "stretch",
-    },
-  },
-  columns: (columns: string) => ({
-    gridTemplateColumns: columns,
+    justifyContent: { base: "space-between", _belowRail: "normal" },
+    rowGap: { base: "6", _phone: "4" },
+    alignItems: { base: "start", _belowRail: "stretch" },
   }),
+
   // The title block takes the row and the pennant is pinned to its end, so
   // a short title leaves the space before the pennant and a long one wraps
   // instead of pushing the pennant along. An unranked map's title
   // keeps the whole row.
-  head: {
+  head: css.raw({
     gridArea: "head",
     display: "flex",
     alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: "16px",
-    minInlineSize: 0,
-  },
-  titleBlock: {
+    gap: "4",
+    minInlineSize: "0",
+  }),
+  titleBlock: css.raw({
     display: "grid",
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    minInlineSize: 0,
-  },
-  medal: {
-    marginInlineStart: "auto",
-  },
-  facts: {
-    margin: 0,
-    color: colorVars["--color-text-secondary"],
-    fontSize: typeScaleVars["--text-supporting-size"],
+    flexGrow: "1",
+    flexShrink: "1",
+    flexBasis: "0",
+    minInlineSize: "0",
+  }),
+  medal: css.raw({ marginInlineStart: "auto" }),
+  facts: css.raw({
+    textStyle: "figure",
+    margin: "0",
+    color: "text.secondary",
+    fontSize: "13",
     whiteSpace: "normal",
     overflowWrap: "anywhere",
-  },
-  tags: {
+  }),
+  tags: css.raw({
+    flexWrap: "wrap",
     // A map with no tags and no Edit tags key leaves no gap behind.
-    display: {
-      default: "flex",
-      ":empty": "none",
-    },
+    display: { base: "flex", _empty: "none" },
     alignItems: "center",
-    gap: "6px",
-  },
-  cta: {
-    gridArea: "cta",
-  },
-  curation: {
+    gap: "1.5",
+  }),
+  cta: css.raw({ display: "flex", flexDirection: "column", gap: "2", gridArea: "cta" }),
+  curation: css.raw({
+    display: "flex",
+    flexDirection: "column",
     gridArea: "curation",
-    minInlineSize: 0,
-    ":empty": {
-      display: "none",
-    },
-  },
-  record: {
+    minInlineSize: "0",
+    _empty: { display: "none" },
+  }),
+  record: css.raw({
+    display: "flex",
+    flexDirection: "column",
     gridArea: "record",
-    minInlineSize: 0,
-    ":empty": {
-      display: "none",
-    },
-  },
-  board: {
+    minInlineSize: "0",
+    _empty: { display: "none" },
+  }),
+  board: css.raw({
     gridArea: "board",
     display: "grid",
     placeItems: "center",
     // Between a phone and the rail breakpoint the table is centered on its
     // own width; on a phone it runs edge to edge.
-    alignSelf: {
-      default: "start",
-      [TABLET_MEDIA]: "center",
-      [pageLayout.phoneMedia]: "stretch",
-    },
-    minInlineSize: 0,
-    marginInline: {
-      default: 0,
-      [pageLayout.phoneMedia]: `calc(${pageLayout.gutterPhone} * -1)`,
-    },
+    alignSelf: { base: "start", _tablet: "center", _phone: "stretch" },
+    minInlineSize: "0",
+    marginInline: { base: "0", _phone: "[calc(16px * -1)]" },
     overflow: "hidden",
-  },
-  boardWidth: (width: string) => ({
-    inlineSize: {
-      default: width,
-      [pageLayout.phoneMedia]: "auto",
-    },
   }),
-  boardLoading: {
-    alignSelf: "stretch",
+  boardWidth: css.raw({ inlineSize: { base: "var(--width)", _phone: "auto" } }),
+  boardLoading: css.raw({
+    alignSelf: { base: "stretch", _tablet: "stretch", _phone: "stretch" },
     minBlockSize: "480px",
-  },
-});
+  }),
+};

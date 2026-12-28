@@ -1,29 +1,21 @@
-import { HStack } from "@astryxdesign/core/Stack";
-import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { css } from "#styled/css";
 
 /** YOU, ink on white: the viewer's own row, seat or profile. */
 export function YouChip() {
-  return (
-    <HStack as="span" xstyle={styles.you}>
-      YOU
-    </HStack>
-  );
+  return <span className={css(styles.you)}>YOU</span>;
 }
 
-const styles = stylex.create({
-  you: {
+const styles = {
+  you: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    flexShrink: 0,
+    flexShrink: "0",
     blockSize: "18px",
-    paddingInline: spacingVars["--spacing-1-5"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink100,
-    color: awbrnVars.ink900,
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 750,
+    paddingInline: "1.5",
+    backgroundColor: "ink.100",
+    color: "ink.900",
+    fontSize: "11",
+    fontWeight: "750",
     letterSpacing: "0.14em",
-  },
-});
+  }),
+};

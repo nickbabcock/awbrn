@@ -1,15 +1,11 @@
-import { Stack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ClientSession } from "#/auth/session.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { AccountMenu } from "#/layouts/AccountMenu.tsx";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { AwaitingCount } from "#/ui/AwaitingCount.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { shellVars } from "#/ui/shell.stylex.ts";
 import { sectionForPath, sectionsFor } from "#/ui/site_sections.ts";
+import { css } from "#styled/css";
 
 export function TopBar({
   awaiting,
@@ -25,133 +21,116 @@ export function TopBar({
   const signInSearch = useSignInSearch();
 
   return (
-    <header {...stylex.props(styles.bar)}>
-      <Link aria-label="AWBRN home" to="/" {...stylex.props(styles.brand)}>
-        AWBRN
-      </Link>
-      <nav aria-label="Main navigation" {...stylex.props(styles.nav)}>
-        {sectionsFor(isSignedIn).map((section) => {
-          const isCurrent = current?.id === section.id;
-          return (
-            <Link
-              aria-current={isCurrent ? "page" : undefined}
-              key={section.id}
-              to={section.to}
-              {...stylex.props(
-                styles.navItem,
-                isCurrent && styles.current,
-                section.isMinor && styles.minor,
-              )}
-            >
-              {section.label}
-              {section.id === "play" ? <AwaitingCount count={awaiting} /> : null}
-            </Link>
-          );
-        })}
-      </nav>
-      <Stack as="span" direction="horizontal" xstyle={styles.end}>
-        {session ? (
-          <AccountMenu session={session} />
-        ) : pathname.startsWith("/auth") ? null : (
-          <RouterButton
-            label="Sign in"
-            search={signInSearch}
-            size="sm"
-            to="/auth"
-            variant="secondary"
-          />
-        )}
-      </Stack>
+    <header className={css(styles.header)}>
+      <div className={css(styles.bar)}>
+        <Link aria-label="AWBRN home" to="/" className={css(styles.brand)}>
+          AWBRN
+        </Link>
+        <nav aria-label="Main navigation" className={css(styles.nav)}>
+          {sectionsFor(isSignedIn).map((section) => {
+            const isCurrent = current?.id === section.id;
+            return (
+              <Link
+                aria-current={isCurrent ? "page" : undefined}
+                key={section.id}
+                to={section.to}
+                className={css(
+                  styles.navItem,
+                  isCurrent && styles.current,
+                  section.isMinor && styles.minor,
+                )}
+              >
+                {section.label}
+                {section.id === "play" ? <AwaitingCount count={awaiting} /> : null}
+              </Link>
+            );
+          })}
+        </nav>
+        <span className={css(styles.end)}>
+          {session ? (
+            <AccountMenu session={session} />
+          ) : pathname.startsWith("/auth") ? null : (
+            <RouterButton
+              label="Sign in"
+              search={signInSearch}
+              size="sm"
+              to="/auth"
+              variant="secondary"
+            />
+          )}
+        </span>
+      </div>
     </header>
   );
 }
 
-const styles = stylex.create({
-  bar: {
-    display: shellVars.topBarDisplay,
+const styles = {
+  // Its ground runs under the status bar and to the screen's sides, as a phone app's does.
+  header: css.raw({
+    position: "sticky",
+    insetBlockStart: "0",
+    zIndex: "10",
+    paddingBlockStart: "[env(safe-area-inset-top, 0px)]",
+    paddingInline: "[env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px)]",
+    backgroundColor: "ink.900",
+  }),
+  bar: css.raw({
+    display: "var(--top-bar-display)",
     alignItems: "center",
-    gap: {
-      default: "22px",
-      [pageLayout.belowRailMedia]: "12px",
-    },
+    gap: { base: "[22px]", _belowRail: "3" },
     inlineSize: "100%",
-    blockSize: pageLayout.topBarHeight,
-    paddingInline: {
-      default: "24px",
-      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
-    },
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInk,
-  },
-  brand: {
+    blockSize: "{sizes.topBar}",
+    paddingInline: { base: "6", _phone: "4" },
+    color: "text.body",
+  }),
+  brand: css.raw({
     position: "relative",
     alignSelf: "stretch",
     display: "inline-flex",
     alignItems: "center",
-    gap: "10px",
-    flexShrink: 0,
-    color: awbrnVars.textOnInk,
+    gap: "2.5",
+    flexShrink: "0",
+    color: "text.body",
     textDecoration: "none",
-    fontFamily: awbrnVars.fontUi,
-    fontSize: {
-      default: "20px",
-      [pageLayout.phoneMedia]: "18px",
-    },
-    fontWeight: 900,
+    fontSize: { base: "20", _phone: "18" },
+    fontWeight: "900",
     fontStretch: "125%",
     letterSpacing: "-0.025em",
-  },
-  nav: {
-    display: {
-      default: "flex",
-      [pageLayout.phoneMedia]: "none",
-    },
+  }),
+  nav: css.raw({
+    display: { base: "flex", _phone: "none" },
     alignItems: "stretch",
     alignSelf: "stretch",
-    gap: "2px",
-  },
-  navItem: {
+    gap: "0.5",
+  }),
+  navItem: css.raw({
     position: "relative",
     display: "inline-flex",
     alignItems: "center",
-    gap: "8px",
-    paddingInline: "12px",
-    color: {
-      default: awbrnVars.textOnInk,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.textOnInkStrong },
-      ":active": awbrnVars.textOnInkStrong,
-    },
+    gap: "2",
+    paddingInline: "3",
+    color: { base: "text.body", _hover: "text", _active: "text" },
     textDecoration: "none",
-    fontSize: awbrnVars.text15,
-    fontWeight: 650,
+    fontSize: "15",
+    fontWeight: "650",
     whiteSpace: "nowrap",
     transitionProperty: "color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
-  },
+    transitionDuration: { base: "90ms", _reducedMotion: "0s" },
+    transitionTimingFunction: "step",
+  }),
   // The full bar needs about 900px signed in; home keeps these a press away.
-  minor: {
-    display: { default: "inline-flex", "@media (max-width: 940px)": "none" },
-  },
-  current: {
-    color: awbrnVars.textOnInkStrong,
-    fontWeight: 850,
-    "::after": {
+  minor: css.raw({ display: { base: "inline-flex", _narrowTopBar: "none" } }),
+  current: css.raw({
+    color: { base: "text", _hover: "text", _active: "text" },
+    fontWeight: "850",
+    _after: {
       content: '""',
       position: "absolute",
       insetInline: "10px",
-      insetBlockEnd: 0,
-      blockSize: awbrnVars.currentMark,
-      backgroundColor: awbrnVars.textOnInkStrong,
+      insetBlockEnd: "0",
+      blockSize: "3px",
+      backgroundColor: "text",
     },
-  },
-  end: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    marginInlineStart: "auto",
-  },
-});
+  }),
+  end: css.raw({ display: "flex", alignItems: "center", gap: "3", marginInlineStart: "auto" }),
+};

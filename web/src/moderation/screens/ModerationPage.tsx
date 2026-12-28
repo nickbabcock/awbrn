@@ -8,15 +8,9 @@
  * behind the console asks for the role again.
  */
 
-import { Heading } from "@astryxdesign/core/Heading";
-import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { Token } from "@astryxdesign/core/Token";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
-import * as stylex from "@stylexjs/stylex";
+import { RadioList } from "#/ui/RadioList.tsx";
+import { TextInput } from "#/ui/TextInput.tsx";
+import { Tag } from "#/ui/Tag.tsx";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -54,17 +48,18 @@ import {
 } from "#/moderation/schemas.ts";
 import { parseLookup, type PastedSubject } from "#/moderation/subject_link.ts";
 import { dayKey, formatDay, formatShortDay, formatTime, formatWhen } from "#/moderation/when.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { RouterButton } from "#/ui/astryx-links.tsx";
+import { RouterButton } from "#/ui/links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { Banner } from "#/ui/Banner.tsx";
+import { EmptySheet } from "#/ui/EmptySheet.tsx";
 import { RouterListRow } from "#/ui/ListRow.tsx";
-import { Page, PageHeader } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { Page, PageHeader, tabStyles } from "#/ui/Page.tsx";
 import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 import { UserFacingError } from "#/user_facing_error.ts";
+import { css } from "#styled/css";
+import { HStack, Stack } from "#styled/jsx";
 
 /** How many acts the console's front page lists. */
 export const RECENT_LOG_LIMIT = 10;
@@ -103,21 +98,29 @@ export function lookupOf(query: string): PastedSubject {
 }
 
 export function ModerationPage({ search }: { search: ModerationSearch }) {
-  const navigate = useNavigate();
   const isLog = search.view === "log";
   return (
     <Page>
       <PageHeader title="Moderation" />
-      <TabList
-        hasDivider
-        onChange={(value) =>
-          void navigate({ to: "/moderation", search: value === "log" ? { view: "log" } : {} })
-        }
-        value={isLog ? "log" : "find"}
-      >
-        <Tab label="Find" value="find" />
-        <Tab label="Log" value="log" />
-      </TabList>
+      <nav aria-label="Moderation" className={css(tabStyles.tabs)}>
+        <Link
+          // Else the router marks it current on the log too.
+          activeOptions={{ exact: true }}
+          aria-current={isLog ? undefined : "page"}
+          className={css(tabStyles.tab, !isLog && tabStyles.tabSelected)}
+          to="/moderation"
+        >
+          Find
+        </Link>
+        <Link
+          aria-current={isLog ? "page" : undefined}
+          className={css(tabStyles.tab, isLog && tabStyles.tabSelected)}
+          search={{ view: "log" }}
+          to="/moderation"
+        >
+          Log
+        </Link>
+      </nav>
       {isLog ? (
         <LogView by={search.by ?? null} />
       ) : (
@@ -141,17 +144,17 @@ function FindView({ player, query }: { player: string | null; query: string | nu
       {query === null && player === null ? (
         <RecentActs />
       ) : (
-        <section {...stylex.props(styles.split, query === null && styles.splitAlone)}>
+        <section className={css(styles.split, query === null && styles.splitAlone)}>
           {query !== null ? (
-            <section {...stylex.props(styles.column, player !== null && styles.hideBelowRail)}>
+            <section className={css(styles.column, player !== null && styles.hideBelowRail)}>
               <Results lastPicked={lastPicked} picked={player} query={query} />
             </section>
           ) : null}
-          <section {...stylex.props(styles.column, player === null && styles.hideBelowRail)}>
+          <section className={css(styles.column, player === null && styles.hideBelowRail)}>
             {player !== null ? (
               <>
                 {query !== null ? (
-                  <section {...stylex.props(styles.onlyBelowRail)}>
+                  <section className={css(styles.onlyBelowRail)}>
                     <BackLink label="Results" search={{ q: query }} to="/moderation" />
                   </section>
                 ) : null}
@@ -214,29 +217,27 @@ function Lookup({ query }: { query: string | null }) {
 
   return (
     <HStack
-      align="end"
+      align="flex-end"
+      gap="2"
       as="form"
       data-moderation-pick=""
-      gap={2}
       onSubmit={(event: FormEvent) => void handleSubmit(event)}
       role="search"
     >
-      <StackItem size="fill">
+      <div className={css({ flexGrow: "1", minInlineSize: "0" })}>
         <TextInput
           autoComplete="off"
           description="A player's name or id, or a link to a profile, map, lobby or match."
           enterKeyHint="search"
-          hasAutoCorrect={false}
-          hasClear
-          hasSpellCheck={false}
+          autoCorrect="off"
+          spellCheck={false}
           label="Find a player"
           onChange={(value) => setTyped(value.slice(0, MODERATION_LOOKUP_MAX_LENGTH))}
           type="search"
           value={typed}
-          width="100%"
         />
-      </StackItem>
-      <Button label="Find" type="submit" variant="secondary" xstyle={styles.noShrink} />
+      </div>
+      <Button label="Find" type="submit" variant="secondary" css={styles.noShrink} />
     </HStack>
   );
 }
@@ -263,12 +264,14 @@ function Results({
     return (
       <Sheet aria-labelledby="moderation-results">
         <SheetHead>
-          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+          <h2 className={css({ textStyle: "h3" })} id="moderation-results">
             A map link
-          </Heading>
+          </h2>
         </SheetHead>
         <SheetBody>
-          <Text type="supporting">Maps are hidden and put back from their own page.</Text>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            Maps are hidden and put back from their own page.
+          </span>
           <RouterButton
             label="Open the map page"
             params={{ mapId: subject.id }}
@@ -324,19 +327,21 @@ function LinkedPlayer({
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner onRetry={() => linked.refetch()} title="The search didn't run" />
+      <Banner onRetry={() => linked.refetch()} title="The search didn't run" />
     );
   }
   if (linked.isPending) return <SkeletonSheet rows={1} />;
   return (
     <Sheet aria-labelledby="moderation-results">
       <SheetHead>
-        <VStack gap={1}>
-          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+        <Stack gap="1">
+          <h2 className={css({ textStyle: "h3" })} id="moderation-results">
             From the link you pasted
-          </Heading>
-          <Text type="supporting">A profile link opens that player.</Text>
-        </VStack>
+          </h2>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            A profile link opens that player.
+          </span>
+        </Stack>
       </SheetHead>
       <PlayerRows listRef={listRef} picked={picked} players={[linked.data.player]} query={query} />
     </Sheet>
@@ -359,7 +364,7 @@ function PlayerResults({
   const listRef = useRefocusPicked(lastPicked, picked, results.data);
 
   if (results.isError) {
-    return <ProblemBanner onRetry={() => results.refetch()} title="The search didn't run" />;
+    return <Banner onRetry={() => results.refetch()} title="The search didn't run" />;
   }
   if (results.isPending) return <SkeletonSheet rows={3} />;
   const players = results.data.players;
@@ -376,12 +381,14 @@ function PlayerResults({
   return (
     <Sheet aria-labelledby="moderation-results">
       <SheetHead>
-        <VStack gap={1}>
-          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+        <Stack gap="1">
+          <h2 className={css({ textStyle: "h3" })} id="moderation-results">
             {`Players matching "${lookup}"`}
-          </Heading>
-          <Text type="supporting">{count(players.length, "player", "players")}</Text>
-        </VStack>
+          </h2>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            {count(players.length, "player", "players")}
+          </span>
+        </Stack>
       </SheetHead>
       <PlayerRows listRef={listRef} picked={picked} players={players} query={query} />
     </Sheet>
@@ -401,23 +408,23 @@ function PlayerRows({
 }) {
   const actor = useActor();
   return (
-    <ul data-moderation-pick="" ref={listRef} {...stylex.props(styles.rows)}>
+    <ul data-moderation-pick="" ref={listRef} className={css(styles.rows)}>
       {players.map((row) => {
         const isPicked = row.id === picked;
         return (
-          <li key={row.id} {...stylex.props(styles.row, isPicked && styles.picked)}>
+          <li key={row.id} className={css(styles.row, isPicked && styles.picked)}>
             <RouterListRow
               aria-current={isPicked ? "true" : undefined}
               data-player-id={row.id}
               end={row.id === actor?.userId ? <YouChip /> : undefined}
               meta={
-                <HStack align="center" as="span" gap={2} wrap="wrap">
+                <HStack align="center" gap="2" wrap="wrap" as="span">
                   <RoleToken role={row.role} />
                   <StandingToken player={row} />
                 </HStack>
               }
               search={{ q: query, player: row.id }}
-              title={<span {...stylex.props(styles.userText)}>{row.name}</span>}
+              title={<span className={css(styles.userText)}>{row.name}</span>}
               to="/moderation"
             />
           </li>
@@ -446,7 +453,7 @@ function MatchPlayers({
         <EmptySheet headingLevel={3} title="No match has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner onRetry={() => match.refetch()} title="The match didn't load" />
+      <Banner onRetry={() => match.refetch()} title="The match didn't load" />
     );
   }
   if (match.isPending) return <SkeletonSheet rows={2} />;
@@ -455,29 +462,33 @@ function MatchPlayers({
   return (
     <Sheet aria-labelledby="moderation-results">
       <SheetHead>
-        <VStack gap={1}>
-          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+        <Stack gap="1">
+          <h2 className={css({ textStyle: "h3" })} id="moderation-results">
             Players in this match
-          </Heading>
-          <Text type="supporting">
-            <span {...stylex.props(styles.userText)}>"{data.name}"</span> ·{" "}
+          </h2>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            <span className={css(styles.userText)}>"{data.name}"</span> ·{" "}
             {PHASE_WORDS[data.phase] ?? data.phase}
             {data.startedAt ? ` · started ${formatShortDay(data.startedAt)}` : ""}
             {data.completedAt ? ` · ended ${formatShortDay(data.completedAt)}` : ""}. Pick a player
             to act on them.
-          </Text>
-        </VStack>
+          </span>
+        </Stack>
       </SheetHead>
       {data.players.length === 0 ? (
         <SheetBody>
-          <Text type="supporting">Nobody holds a seat in it.</Text>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            Nobody holds a seat in it.
+          </span>
         </SheetBody>
       ) : (
         <PlayerRows listRef={listRef} picked={picked} players={data.players} query={query} />
       )}
       {isLobby ? (
         <SheetFoot>
-          <Text type="supporting">An open lobby is closed from its own page.</Text>
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+            An open lobby is closed from its own page.
+          </span>
           <RouterButton
             label="Open the lobby page"
             params={{ matchId }}
@@ -535,7 +546,7 @@ function PlayerPanel({ userId }: { userId: string }) {
         <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
       </Sheet>
     ) : (
-      <ProblemBanner onRetry={() => detailQuery.refetch()} title="The player didn't load" />
+      <Banner onRetry={() => detailQuery.refetch()} title="The player didn't load" />
     );
   }
 
@@ -550,38 +561,43 @@ function PlayerPanel({ userId }: { userId: string }) {
   return (
     <Sheet aria-labelledby="moderation-player">
       <SheetHead>
-        <section {...stylex.props(styles.panelHead)}>
-          <HStack align="center" gap={3} xstyle={styles.identity}>
-            <VStack gap={2} xstyle={styles.minZero}>
-              <HStack align="center" gap={2} wrap="wrap">
-                <Heading
-                  accessibilityLevel={2}
+        <section className={css(styles.panelHead)}>
+          <div className={css(styles.identity)}>
+            <div
+              className={css(
+                { display: "flex", flexDirection: "column", gap: "2" },
+                styles.minZero,
+              )}
+            >
+              <HStack align="center" gap="2" wrap="wrap">
+                <h2
                   id="moderation-player"
-                  level={3}
                   ref={headingRef}
                   tabIndex={-1}
-                  xstyle={styles.name}
+                  className={css(styles.name)}
                 >
                   {player.name}
-                </Heading>
+                </h2>
                 {isYou ? <YouChip /> : null}
               </HStack>
-              <HStack align="center" as="p" gap={2} wrap="wrap" xstyle={styles.metaLine}>
+              <p className={css(styles.metaLine)}>
                 <RoleToken role={player.role} />
                 <StandingToken player={player} />
-                <Text type="supporting">Joined {formatShortDay(player.joinedAt)}</Text>
+                <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+                  Joined {formatShortDay(player.joinedAt)}
+                </span>
                 <Link
                   params={{ playerId: player.id }}
                   to="/players/$playerId"
-                  {...stylex.props(styles.textKey)}
+                  className={css(styles.textKey)}
                 >
                   Profile
                 </Link>
-              </HStack>
-            </VStack>
-          </HStack>
+              </p>
+            </div>
+          </div>
           {mayAct ? (
-            <HStack align="center" gap={2} wrap="wrap">
+            <HStack align="center" gap="2" wrap="wrap">
               {player.banned ? (
                 <UnbanKey
                   onDone={() => setDone({ kind: "unban" })}
@@ -618,7 +634,7 @@ function PlayerPanel({ userId }: { userId: string }) {
         <SheetBody>
           {!mayAct ? <RankGuard actor={actor} player={player} /> : null}
           {done ? (
-            <div ref={doneRef} role="status" tabIndex={-1} {...stylex.props(styles.done)}>
+            <div ref={doneRef} role="status" tabIndex={-1} className={css(styles.done)}>
               <DoneBanner done={done} player={player} />
             </div>
           ) : null}
@@ -639,7 +655,7 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
       "Each act is in the log with your reason.",
     ];
     return (
-      <ProblemBanner
+      <Banner
         description={sentences.join(" ")}
         status={hasLeftovers(outcome) ? "warning" : "success"}
         title={
@@ -654,7 +670,7 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
   }
   if (done.kind === "unban") {
     return (
-      <ProblemBanner
+      <Banner
         description="They can sign in and play again. The ban stays in the log, and maps hidden with it stay hidden until put back."
         status="success"
         title="Unbanned"
@@ -663,7 +679,7 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
   }
   if (done.kind === "rename") {
     return (
-      <ProblemBanner
+      <Banner
         description={`Their name was ${done.from}. Both names are in the log with your reason.`}
         status="success"
         title={`Now ${player.name}`}
@@ -671,7 +687,7 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
     );
   }
   return (
-    <ProblemBanner
+    <Banner
       description="The change is in the log with your reason."
       status="success"
       title={`Now ${done.role === "admin" ? "an admin" : done.role === "moderator" ? "a moderator" : "a player"}`}
@@ -696,7 +712,7 @@ function RankGuard({ actor, player }: { actor: Actor | null; player: ModerationP
             "You can't act on this account",
             `${player.name} is a moderator, like you. Ask an admin to ban, unban or rename them, or change their role.`,
           ];
-  return <ProblemBanner description={description} status="info" title={title} />;
+  return <Banner description={description} status="info" title={title} />;
 }
 
 function UnbanKey({
@@ -767,7 +783,7 @@ function RenameKey({
       <TextInput
         autoComplete="off"
         description={DISPLAY_NAME_HINT}
-        hasSpellCheck={false}
+        spellCheck={false}
         label="New name"
         onChange={setName}
         type="text"
@@ -821,11 +837,12 @@ function RoleKey({
           : undefined
       }
     >
-      <RadioList label="New role" onChange={(value) => setPicked(value as RoleName)} value={role}>
-        {choices.map((name) => (
-          <RadioListItem key={name} label={ROLE_LABELS[name]} value={name} />
-        ))}
-      </RadioList>
+      <RadioList
+        label="New role"
+        onChange={setPicked}
+        options={choices.map((name) => ({ value: name, label: ROLE_LABELS[name] }))}
+        value={role}
+      />
     </ReasonedActKey>
   );
 }
@@ -850,7 +867,7 @@ function PlayerContent({
     <Section title="What they posted">
       {isEmpty ? (
         <SheetRow>
-          <p {...stylex.props(styles.note)}>No maps or open lobbies.</p>
+          <p className={css(styles.note)}>No maps or open lobbies.</p>
         </SheetRow>
       ) : null}
       {detail.maps.map((map) => (
@@ -875,7 +892,7 @@ function PlayerContent({
             <Link
               params={{ mapId: map.mapId }}
               to="/maps/$mapId"
-              {...stylex.props(styles.subjectLink)}
+              className={css(styles.subjectLink)}
             >
               {map.name}
             </Link>
@@ -899,7 +916,7 @@ function PlayerContent({
             <Link
               params={{ matchId: lobby.matchId }}
               to="/matches/$matchId"
-              {...stylex.props(styles.subjectLink)}
+              className={css(styles.subjectLink)}
             >
               {lobby.name}
             </Link>
@@ -908,7 +925,7 @@ function PlayerContent({
       ))}
       {capped.length > 0 ? (
         <SheetRow>
-          <p {...stylex.props(styles.note)}>Showing their newest {capped.join(" and ")}.</p>
+          <p className={css(styles.note)}>Showing their newest {capped.join(" and ")}.</p>
         </SheetRow>
       ) : null}
     </Section>
@@ -928,14 +945,16 @@ function ContentRow({
 }) {
   return (
     <SheetRow>
-      <section {...stylex.props(styles.contentRow)}>
-        <VStack gap={1} xstyle={styles.grow}>
-          <span {...stylex.props(styles.userText)}>{name}</span>
-          <HStack align="center" as="span" gap={2} wrap="wrap">
-            <KindToken kind={kind} />
-            <Text type="supporting">{meta}</Text>
+      <section className={css(styles.contentRow)}>
+        <div className={css(styles.grow)}>
+          <span className={css(styles.userText)}>{name}</span>
+          <HStack align="center" gap="2" wrap="wrap" as="span">
+            <Tag>{kind}</Tag>
+            <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+              {meta}
+            </span>
           </HStack>
-        </VStack>
+        </div>
         {act}
       </section>
     </SheetRow>
@@ -949,15 +968,15 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
     <Section title="Record">
       {record.isError ? (
         <SheetRow>
-          <section {...stylex.props(styles.pad)}>
-            <ProblemBanner onRetry={() => record.refetch()} title="The record didn't load" />
+          <section className={css(styles.pad)}>
+            <Banner onRetry={() => record.refetch()} title="The record didn't load" />
           </section>
         </SheetRow>
       ) : record.isPending ? (
         <SkeletonRows rows={2} />
       ) : record.data.actions.length === 0 ? (
         <SheetRow>
-          <p {...stylex.props(styles.note)}>
+          <p className={css(styles.note)}>
             Nothing on record. Acts on them, their maps and their lobbies land here.
           </p>
         </SheetRow>
@@ -970,9 +989,7 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
           ))}
           {record.data.actions.length >= MODERATION_RECORD_LIMIT ? (
             <SheetRow>
-              <p {...stylex.props(styles.note)}>
-                Showing the newest {MODERATION_RECORD_LIMIT} acts.
-              </p>
+              <p className={css(styles.note)}>Showing the newest {MODERATION_RECORD_LIMIT} acts.</p>
             </SheetRow>
           ) : null}
         </>
@@ -984,10 +1001,8 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
     <SheetRows>
-      <SheetRow xstyle={styles.sectionHead}>
-        <Heading accessibilityLevel={3} level={4}>
-          {title}
-        </Heading>
+      <SheetRow css={styles.sectionHead}>
+        <h3 className={css({ textStyle: "h4" })}>{title}</h3>
       </SheetRow>
       {children}
     </SheetRows>
@@ -1002,14 +1017,14 @@ function RecentActs() {
     <Sheet aria-labelledby="moderation-recent">
       <SheetHead
         actions={
-          <Link search={{ view: "log" }} to="/moderation" {...stylex.props(styles.textKey)}>
+          <Link search={{ view: "log" }} to="/moderation" className={css(styles.textKey)}>
             Full log
           </Link>
         }
       >
-        <Heading accessibilityLevel={2} id="moderation-recent" level={3}>
+        <h2 className={css({ textStyle: "h3" })} id="moderation-recent">
           Recent acts
-        </Heading>
+        </h2>
       </SheetHead>
       <LogBody
         emptyText="No acts yet"
@@ -1035,15 +1050,17 @@ function LogView({ by }: { by: string | null }) {
   }, [by]);
 
   return (
-    <VStack gap={3}>
+    <Stack gap="3">
       {by === null ? (
-        <Text type="supporting">Pick a moderator's name to see only their acts.</Text>
+        <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+          Pick a moderator's name to see only their acts.
+        </span>
       ) : (
-        <HStack align="center" gap={3} wrap="wrap">
-          <Text as="p" ref={filterRef} tabIndex={-1} xstyle={styles.filterLine}>
+        <HStack align="center" gap="3" wrap="wrap">
+          <p ref={filterRef} tabIndex={-1} className={css(styles.filterLine)}>
             Acts by <b>{byName ?? "this moderator"}</b>
-          </Text>
-          <Link search={{ view: "log" }} to="/moderation" {...stylex.props(styles.textKey)}>
+          </p>
+          <Link search={{ view: "log" }} to="/moderation" className={css(styles.textKey)}>
             Show every moderator
           </Link>
         </HStack>
@@ -1057,9 +1074,9 @@ function LogView({ by }: { by: string | null }) {
         />
         {entries && entries.length > 0 ? (
           <SheetFoot>
-            <Text type="supporting">
+            <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
               Every act, with its reason. Nothing here can be edited or removed.
-            </Text>
+            </span>
             {log.hasNextPage ? (
               <Button
                 clickAction={async () => {
@@ -1073,7 +1090,7 @@ function LogView({ by }: { by: string | null }) {
           </SheetFoot>
         ) : null}
       </Sheet>
-    </VStack>
+    </Stack>
   );
 }
 
@@ -1091,7 +1108,7 @@ function LogBody({
   if (isFailed) {
     return (
       <SheetBody>
-        <ProblemBanner onRetry={onRetry} title="The log didn't load" />
+        <Banner onRetry={onRetry} title="The log didn't load" />
       </SheetBody>
     );
   }
@@ -1099,7 +1116,9 @@ function LogBody({
   if (entries.length === 0) {
     return (
       <SheetBody>
-        <Text type="supporting">{emptyText}</Text>
+        <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
+          {emptyText}
+        </span>
       </SheetBody>
     );
   }
@@ -1109,10 +1128,10 @@ function LogBody({
     <>
       {days.map(([day, rows]) => (
         <SheetRows key={day}>
-          <SheetRow xstyle={styles.dayHead}>
-            <Heading accessibilityLevel={3} level={5}>
+          <SheetRow css={styles.dayHead}>
+            <h3 className={css({ textStyle: "h5", color: "text.secondary" })}>
               {formatDay(rows[0]!.createdAt)}
-            </Heading>
+            </h3>
           </SheetRow>
           {rows.map((entry) => (
             <SheetRow key={entry.id}>
@@ -1153,47 +1172,47 @@ function ActRow({
   const isAboutOwner = entry.subjectType === "user" && entry.subjectId === ownerId;
   const extra = actExtra(entry);
   return (
-    <article id={`act-${entry.id}`} {...stylex.props(styles.act)}>
-      <Text type="supporting" xstyle={styles.time}>
+    <article id={`act-${entry.id}`} className={css(styles.act)}>
+      <span className={css(styles.time)}>
         {showsDay ? `${formatShortDay(entry.createdAt)}, ` : ""}
         {formatTime(entry.createdAt)}
-        <span {...stylex.props(styles.utc)}> UTC</span>
-      </Text>
-      <VStack gap={1} xstyle={styles.minZero}>
-        <Text>
+        <span className={css(styles.utc)}> UTC</span>
+      </span>
+      <div className={css({ display: "flex", flexDirection: "column", gap: "1" }, styles.minZero)}>
+        <span className={css({ textStyle: "body", color: "text" })}>
           <Link
             aria-label={`Show only acts by ${entry.actorName}`}
             data-actor-filter=""
             search={{ view: "log", by: entry.actorUserId }}
             title="Show only their acts"
             to="/moderation"
-            {...stylex.props(styles.actor)}
+            className={css(styles.actor)}
           >
             {entry.actorName}
           </Link>{" "}
           <ActSentence entry={entry} isAboutOwner={isAboutOwner} ownerId={ownerId} />
-        </Text>
+        </span>
         {entry.reverses ? (
-          <Text type="supporting">
+          <span className={css({ textStyle: "supporting", color: "text.secondary" })}>
             {shown.has(entry.reverses.id) ? (
-              <a href={`#act-${entry.reverses.id}`} {...stylex.props(styles.subjectLink)}>
+              <a href={`#act-${entry.reverses.id}`} className={css(styles.subjectLink)}>
                 {reversalText(entry)}
               </a>
             ) : (
               reversalText(entry)
             )}
-          </Text>
+          </span>
         ) : null}
-        <Text type="supporting" xstyle={styles.reason}>
+        <span className={css(styles.reason)}>
           {/* Inline, so the tag starts the line the reason runs on and never sits alone. */}
           {isAboutOwner ? null : (
-            <span {...stylex.props(styles.inlineToken)}>
-              <KindToken kind={subjectKind(entry)} />
+            <span className={css(styles.inlineToken)}>
+              <Tag>{subjectKind(entry)}</Tag>
             </span>
           )}
           "{entry.reason}"{extra.length > 0 ? ` · ${extra.join(" · ")}` : ""}
-        </Text>
-      </VStack>
+        </span>
+      </div>
     </article>
   );
 }
@@ -1268,16 +1287,14 @@ function ActSentence({
 
 /** Where a logged act points, named, as a link a moderator can follow. */
 function SubjectLink({ entry }: { entry: ModerationLogEntry }) {
-  const name = (
-    <span {...stylex.props(styles.userText)}>{entry.subjectName ?? entry.subjectId}</span>
-  );
+  const name = <span className={css(styles.userText)}>{entry.subjectName ?? entry.subjectId}</span>;
   switch (entry.subjectType) {
     case "user":
       return (
         <Link
           search={{ player: entry.subjectId }}
           to="/moderation"
-          {...stylex.props(styles.subjectLink)}
+          className={css(styles.subjectLink)}
         >
           {name}
         </Link>
@@ -1288,7 +1305,7 @@ function SubjectLink({ entry }: { entry: ModerationLogEntry }) {
         <Link
           params={{ mapId: entry.subjectId.split(":")[0]! }}
           to="/maps/$mapId"
-          {...stylex.props(styles.subjectLink)}
+          className={css(styles.subjectLink)}
         >
           {name}
         </Link>
@@ -1298,7 +1315,7 @@ function SubjectLink({ entry }: { entry: ModerationLogEntry }) {
         <Link
           params={{ matchId: entry.subjectId }}
           to="/matches/$matchId"
-          {...stylex.props(styles.subjectLink)}
+          className={css(styles.subjectLink)}
         >
           {name}
         </Link>
@@ -1352,29 +1369,19 @@ function topRole(role: string): RoleName {
 function RoleToken({ role }: { role: string }) {
   const top = topRole(role);
   return top === "user" ? (
-    <Token label={ROLE_LABELS.user} size="sm" />
+    <Tag>{ROLE_LABELS.user}</Tag>
   ) : (
-    <Token color="purple" label={ROLE_LABELS[top]} size="sm" />
+    <Tag tone="staff">{ROLE_LABELS[top]}</Tag>
   );
 }
 
 function StandingToken({ player }: { player: ModerationPlayer }) {
-  if (!player.banned) return <Token color="green" label="Not banned" size="sm" />;
+  if (!player.banned) return <Tag tone="ok">Not banned</Tag>;
   return (
-    <Token
-      color="red"
-      label={
-        player.banExpires ? `Banned until ${formatShortDay(player.banExpires)}` : "Banned, no end"
-      }
-      size="sm"
-    />
+    <Tag tone="danger">
+      {player.banExpires ? `Banned until ${formatShortDay(player.banExpires)}` : "Banned, no end"}
+    </Tag>
   );
-}
-
-function KindToken({ kind }: { kind: "Player" | "Map" | "Lobby" | "Match" }) {
-  const color =
-    kind === "Map" ? "teal" : kind === "Lobby" ? "blue" : kind === "Match" ? "gray" : "default";
-  return <Token color={color} label={kind} size="sm" />;
 }
 
 function SkeletonSheet({ rows }: { rows: number }) {
@@ -1391,10 +1398,10 @@ function SkeletonRows({ rows }: { rows: number }) {
     <SheetRows hasTopRule={false}>
       {Array.from({ length: rows }, (_, index) => (
         <SheetRow key={index}>
-          <VStack gap={2} xstyle={styles.pad}>
-            <span {...stylex.props(styles.skeletonLine, styles.skeletonTitle)} />
-            <span {...stylex.props(styles.skeletonLine, styles.skeletonMeta)} />
-          </VStack>
+          <div className={css({ display: "flex", flexDirection: "column", gap: "2" }, styles.pad)}>
+            <span className={css(styles.skeletonLine, styles.skeletonTitle)} />
+            <span className={css(styles.skeletonLine, styles.skeletonMeta)} />
+          </div>
         </SheetRow>
       ))}
     </SheetRows>
@@ -1405,178 +1412,132 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-const gutter = { default: "20px", [pageLayout.phoneMedia]: "16px" } as const;
-
-const styles = stylex.create({
-  split: {
+const styles = {
+  split: css.raw({
     display: "grid",
-    gridTemplateColumns: {
-      default: `${pageLayout.railWidth} minmax(0, 1fr)`,
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
+    gridTemplateColumns: { base: "{sizes.rail} minmax(0, 1fr)", _belowRail: "minmax(0, 1fr)" },
     alignItems: "start",
-    gap: { default: "24px", [pageLayout.phoneMedia]: "16px" },
-  },
-  noShrink: {
-    flexShrink: 0,
-  },
-  splitAlone: {
-    gridTemplateColumns: "minmax(0, 1fr)",
-  },
-  column: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-    minInlineSize: 0,
-  },
-  hideBelowRail: {
-    display: { default: "flex", [pageLayout.belowRailMedia]: "none" },
-  },
-  onlyBelowRail: {
-    display: { default: "none", [pageLayout.belowRailMedia]: "flex" },
-  },
-  rows: {
-    margin: 0,
-    padding: 0,
+    gap: { base: "6", _phone: "4" },
+  }),
+  noShrink: css.raw({ flexShrink: "0" }),
+  splitAlone: css.raw({
+    gridTemplateColumns: { base: "minmax(0, 1fr)", _belowRail: "minmax(0, 1fr)" },
+  }),
+  column: css.raw({ display: "flex", flexDirection: "column", gap: "2", minInlineSize: "0" }),
+  hideBelowRail: css.raw({ display: { base: "flex", _belowRail: "none" } }),
+  onlyBelowRail: css.raw({ display: { base: "none", _belowRail: "flex" } }),
+  rows: css.raw({
+    margin: "0",
+    padding: "0",
     listStyle: "none",
-    borderBlockStartColor: awbrnVars.rule,
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  row: {
-    borderBlockStartColor: awbrnVars.rule,
+  }),
+  row: css.raw({
+    borderBlockStartColor: "rule",
     borderBlockStartStyle: "solid",
-    borderBlockStartWidth: { default: "1px", ":first-child": 0 },
-  },
+    borderBlockStartWidth: { base: "1px", _firstChild: "0" },
+  }),
   // Paper and an outline, so the pick never rides on color alone.
-  picked: {
-    backgroundColor: awbrnVars.paper,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
-  },
-  panelHead: {
+  picked: css.raw({ backgroundColor: "paper", boxShadow: "inset 0 0 0 2px {colors.mark}" }),
+  panelHead: css.raw({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "12px 16px",
+    gap: "[12px 16px]",
     inlineSize: "100%",
-  },
-  identity: {
-    flexGrow: 1,
+  }),
+  identity: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "3",
+    flexGrow: "1",
     flexBasis: "280px",
-    minInlineSize: 0,
-  },
-  name: {
-    overflowWrap: "anywhere",
-    outline: "none",
-  },
-  metaLine: {
-    margin: 0,
-  },
-  minZero: {
-    minInlineSize: 0,
-  },
-  grow: {
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  done: {
-    outline: "none",
-  },
+    minInlineSize: "0",
+  }),
+  name: css.raw({ textStyle: "h3", overflowWrap: "anywhere", outline: "none" }),
+  metaLine: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    flexWrap: "wrap",
+    margin: "0",
+  }),
+  minZero: css.raw({ minInlineSize: "0" }),
+  grow: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    gap: "1",
+    flexGrow: "1",
+    minInlineSize: "0",
+  }),
+  done: css.raw({ outline: "none" }),
   // A text key in a line of text, with a hit area a thumb can find.
-  textKey: {
+  textKey: css.raw({
     display: "inline-flex",
     alignItems: "center",
-    minBlockSize: { default: "28px", [pageLayout.coarseMedia]: "44px" },
-    marginBlock: { default: "-4px", [pageLayout.coarseMedia]: "-12px" },
-    color: awbrnVars.mark,
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
+    minBlockSize: { base: "28px", _coarse: "44px" },
+    marginBlock: { base: "[-4px]", _coarse: "[-12px]" },
+    color: "mark",
+    fontSize: "13.5",
+    fontWeight: "600",
     textDecorationLine: "underline",
     textUnderlineOffset: "3px",
-  },
-  sectionHead: {
-    paddingBlock: "14px 6px",
-    paddingInline: gutter,
-  },
-  dayHead: {
-    paddingBlock: "10px 4px",
-    paddingInline: gutter,
-    backgroundColor: awbrnVars.paper,
-  },
-  contentRow: {
+  }),
+  sectionHead: css.raw({ paddingBlock: "[14px 6px]", paddingInline: { base: "5", _phone: "4" } }),
+  dayHead: css.raw({
+    paddingBlock: "[10px 4px]",
+    paddingInline: { base: "5", _phone: "4" },
+    backgroundColor: "paper",
+  }),
+  contentRow: css.raw({
     display: "flex",
-    alignItems: { default: "center", [pageLayout.phoneMedia]: "flex-start" },
-    flexDirection: { default: "row", [pageLayout.phoneMedia]: "column" },
-    gap: "12px",
-    paddingBlock: "12px",
-    paddingInline: gutter,
-  },
-  userText: {
-    overflowWrap: "anywhere",
-    fontWeight: 600,
-  },
-  subjectLink: {
-    color: awbrnVars.mark,
-    textDecorationLine: { default: "none", ":hover": "underline", ":focus-visible": "underline" },
-  },
-  actor: {
-    color: colorVars["--color-text-primary"],
-    fontWeight: 700,
+    alignItems: { base: "center", _phone: "flex-start" },
+    flexDirection: { base: "row", _phone: "column" },
+    gap: "3",
+    paddingBlock: "3",
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  userText: css.raw({ overflowWrap: "anywhere", fontWeight: "600" }),
+  subjectLink: css.raw({
+    color: "mark",
+    textDecorationLine: { base: "none", _hover: "underline", _focusVisible: "underline" },
+  }),
+  actor: css.raw({
+    color: "text",
+    fontWeight: "700",
     textDecorationLine: "underline",
-    textDecorationColor: awbrnVars.ruleStrong,
+    textDecorationColor: "{colors.rule.strong}",
     textUnderlineOffset: "3px",
-  },
-  act: {
+  }),
+  act: css.raw({
     display: "grid",
-    gridTemplateColumns: {
-      default: "112px minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
-    },
-    gap: { default: "16px", [pageLayout.phoneMedia]: "2px" },
-    paddingBlock: "12px",
-    paddingInline: gutter,
-  },
-  time: {
+    gridTemplateColumns: { base: "112px minmax(0, 1fr)", _phone: "minmax(0, 1fr)" },
+    gap: { base: "4", _phone: "0.5" },
+    paddingBlock: "3",
+    paddingInline: { base: "5", _phone: "4" },
+  }),
+  time: css.raw({
+    textStyle: "supporting",
+    color: "text.secondary",
     fontVariantNumeric: "tabular-nums",
-    paddingBlockStart: "2px",
-  },
-  utc: {
-    fontSize: awbrnVars.text12,
-  },
-  reason: {
-    overflowWrap: "anywhere",
-  },
-  inlineToken: {
-    display: "inline-flex",
-    marginInlineEnd: "8px",
-    verticalAlign: "middle",
-  },
-  filterLine: {
-    margin: 0,
-    outline: "none",
-  },
-  note: {
-    margin: 0,
-    paddingBlock: "12px",
-    paddingInline: gutter,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
-  },
-  pad: {
-    paddingBlock: "12px",
-    paddingInline: gutter,
-  },
-  skeletonLine: {
-    display: "block",
-    backgroundColor: awbrnVars.paperWell,
-  },
-  skeletonTitle: {
-    blockSize: "16px",
-    inlineSize: "40%",
-  },
-  skeletonMeta: {
-    blockSize: "12px",
-    inlineSize: "64%",
-  },
-});
+    paddingBlockStart: "0.5",
+  }),
+  utc: css.raw({ fontSize: "12" }),
+  reason: css.raw({ textStyle: "supporting", color: "text.secondary", overflowWrap: "anywhere" }),
+  inlineToken: css.raw({ display: "inline-flex", marginInlineEnd: "2", verticalAlign: "middle" }),
+  filterLine: css.raw({ textStyle: "body", color: "text", margin: "0", outline: "none" }),
+  note: css.raw({
+    margin: "0",
+    paddingBlock: "3",
+    paddingInline: { base: "5", _phone: "4" },
+    color: "text.secondary",
+    fontSize: "13.5",
+  }),
+  pad: css.raw({ paddingBlock: "3", paddingInline: { base: "5", _phone: "4" } }),
+  skeletonLine: css.raw({ display: "block", backgroundColor: "paper.well" }),
+  skeletonTitle: css.raw({ blockSize: "16px", inlineSize: "40%" }),
+  skeletonMeta: css.raw({ blockSize: "12px", inlineSize: "64%" }),
+};

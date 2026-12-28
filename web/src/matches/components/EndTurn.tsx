@@ -1,16 +1,11 @@
-import { VStack } from "@astryxdesign/core/Stack";
-import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useState } from "react";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { factionColorVar } from "#/ui/faction_colors.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { endTurnAnswer } from "#/matches/turn_residue.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { css } from "#styled/css";
 
 /**
  * End turn: a raised key in one fixed place. It sinks flat when it is not yours to press, and turns white when nothing is
@@ -40,6 +35,7 @@ export function EndTurnKey({
   const isLit = isSpent && !isDisabled;
   return (
     <Button
+      data-army={factionCode}
       {...{ [END_TURN_KEY]: "" }}
       isDisabled={isDisabled}
       isLoading={isLoading}
@@ -47,19 +43,25 @@ export function EndTurnKey({
       onClick={onPress}
       tooltip={tooltip}
       variant="secondary"
-      xstyle={[
+      css={css.raw(
         styles.key,
-        styles.keyColors(
-          factionColorVar(factionCode, "soft"),
-          factionColorVar(factionCode, "text"),
-        ),
+        {
+          backgroundColor: {
+            base: "army.soft",
+            _hover: "[color-mix(in oklab, {colors.army.soft}, white 10%)]",
+            _active: "army.soft",
+          },
+          borderColor: "army.text",
+          boxShadow: { base: "inset 0 -5px 0 {colors.army.text}", _active: "none" },
+          color: "text",
+        },
         isQuiet && styles.keyQuiet,
         isLit && styles.keyLit,
         isDisabled && styles.keyOff,
         isDock && styles.keyDock,
-      ]}
+      )}
     >
-      <b {...stylex.props(styles.keyName, isDock && styles.keyNameDock)}>End turn</b>
+      <b className={css(styles.keyName, isDock && styles.keyNameDock)}>End turn</b>
     </Button>
   );
 }
@@ -115,7 +117,7 @@ export function EndTurnDialog({
               onOpenChange(false);
             }}
             variant="secondary"
-            xstyle={isCompactTouch && styles.underThumb}
+            css={css.raw(isCompactTouch && styles.underThumb)}
           />
           <Button
             isLoading={isEnding}
@@ -124,7 +126,7 @@ export function EndTurnDialog({
               if (pressGuard(guard, "questionEndTurn", event) === "act") onConfirm();
             }}
             variant="primary"
-            xstyle={isCompactTouch && styles.overThumb}
+            css={css.raw(isCompactTouch && styles.overThumb)}
           />
         </>
       }
@@ -135,81 +137,69 @@ export function EndTurnDialog({
       title="End your turn?"
     >
       {shown === null ? null : (
-        <VStack xstyle={styles.question}>
-          <b {...stylex.props(styles.residue)}>{shown}</b>
-        </VStack>
+        <div className={css(styles.question)}>
+          <b className={css(styles.residue)}>{shown}</b>
+        </div>
       )}
     </ModalSheet>
   );
 }
 
-const styles = stylex.create({
-  residue: {
-    fontSize: awbrnVars.text17,
-    fontWeight: 750,
-  },
-  key: {
-    flexShrink: 0,
+const styles = {
+  residue: css.raw({ fontSize: "17", fontWeight: "750" }),
+  key: css.raw({
+    flexShrink: "0",
     inlineSize: "100%",
-    minBlockSize: { default: "58px", [flankSize.wide]: "70px", [flankSize.side]: "52px" },
-    paddingBlock: "0 5px",
-    borderRadius: 0,
-    transform: { default: null, ":active:not([aria-disabled='true'])": "translateY(4px)" },
-  },
-  keyColors: (ground: string, edge: string) => ({
-    backgroundColor: {
-      default: ground,
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: `color-mix(in oklab, ${ground}, white 10%)`,
-      },
+    minBlockSize: { base: "58px", _flankWide: "70px", _flankSide: "52px" },
+    paddingBlock: "[0 5px]",
+    transform: {
+      _active: "translateY(4px)",
+      _canHover: { _active: "translateY(4px)" },
+      _reducedMotion: { _active: "translateY(4px)" },
     },
-    borderColor: edge,
-    boxShadow: { default: `inset 0 -5px 0 ${edge}`, ":active": "none" },
-    color: awbrnVars.textOnInkStrong,
   }),
-  keyLit: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.mark,
-    boxShadow: { default: `inset 0 -5px 0 ${awbrnVars.ink300}`, ":active": "none" },
-    color: awbrnVars.ink900,
-  },
+  keyLit: css.raw({
+    borderColor: "mark",
+    backgroundColor: { base: "mark", _hover: "mark", _active: "mark" },
+    boxShadow: { base: "inset 0 -5px 0 {colors.ink.300}", _active: "none" },
+    color: "ink.900",
+  }),
   // Not yours to press: flat in the ground.
-  keyQuiet: {
+  keyQuiet: css.raw({
     borderColor: "transparent",
-    backgroundColor: "rgb(0 0 0 / 0.28)",
-    boxShadow: "none",
-  },
-  keyOff: {
-    paddingBlock: 0,
+    backgroundColor: {
+      base: "[rgb(0 0 0 / 0.28)]",
+      _hover: "[rgb(0 0 0 / 0.28)]",
+      _active: "[rgb(0 0 0 / 0.28)]",
+    },
+    boxShadow: { base: "none", _active: "none" },
+  }),
+  keyOff: css.raw({
+    paddingBlock: "0",
     borderColor: "transparent",
-    backgroundColor: "rgb(0 0 0 / 0.27)",
-    boxShadow: "none",
-    opacity: 0.75,
-  },
-  keyDock: {
-    minBlockSize: 0,
-    blockSize: "56px",
-    paddingInline: 0,
-  },
-  keyName: {
-    fontSize: { default: "21px", [flankSize.wide]: "27px", [flankSize.side]: "17px" },
+    backgroundColor: {
+      base: "[rgb(0 0 0 / 0.27)]",
+      _hover: "[rgb(0 0 0 / 0.27)]",
+      _active: "[rgb(0 0 0 / 0.27)]",
+    },
+    boxShadow: { base: "none", _active: "none" },
+    opacity: { base: "0.75", _disabled: "0.75" },
+  }),
+  keyDock: css.raw({
+    minBlockSize: { base: "0", _flankWide: "0", _flankSide: "0" },
+    blockSize: { base: "56px", _coarse: "56px" },
+    paddingInline: "0",
+  }),
+  keyName: css.raw({
+    fontSize: { base: "[21px]", _flankWide: "[27px]", _flankSide: "17" },
     fontStretch: "118%",
-    fontWeight: 900,
-  },
-  keyNameDock: {
-    fontSize: "16px",
+    fontWeight: "900",
+  }),
+  keyNameDock: css.raw({
+    fontSize: { base: "16", _flankWide: "16", _flankSide: "16" },
     fontStretch: "105%",
-  },
-  question: {
-    gap: awbrnVars.spacing2_5,
-    padding: awbrnVars.spacing4_5,
-  },
-  underThumb: {
-    inlineSize: "100%",
-    blockSize: "52px",
-  },
-  overThumb: {
-    inlineSize: "100%",
-  },
-});
+  }),
+  question: css.raw({ display: "flex", flexDirection: "column", gap: "2.5", padding: "4.5" }),
+  underThumb: css.raw({ inlineSize: "100%", blockSize: { base: "52px", _coarse: "52px" } }),
+  overThumb: css.raw({ inlineSize: "100%" }),
+};
