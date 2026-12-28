@@ -27,11 +27,12 @@ pub(crate) struct Distances {
 impl Distances {
     pub(crate) fn build(&mut self, board: &Board) {
         let tiles = || board.tiles().map(|tile| tile.terrain);
-        if tiles().eq(self.terrain.iter().copied()) {
+        let width = usize::from(board.dimensions().width());
+        if self.width == width && tiles().eq(self.terrain.iter().copied()) {
             return;
         }
         self.terrain = tiles().collect();
-        self.width = usize::from(board.dimensions().width());
+        self.width = width;
         self.points = (0..self.terrain.len())
             .filter(|cell| ruleset::terrain_has(self.terrain[*cell], TerrainTrait::Capturable))
             .map(|cell| CLASSES.map(|class| self.routes(cell, class)))

@@ -321,7 +321,9 @@ mise run ai:fit:value -- value.bin value.rows <data>/g?.pos
 
 Set `"position_value": "<file>"` in a planner of a plan to play another fit.
 `value.rows` has rows of the fit for the test of the Rust network. The present
-file came from these maps, in this order:
+file came from the maps below, in this order. Its data gave the playouts that
+end in a draw a label from their value, where `selfplay` now gives 0. That was
+at most 0.6% of the positions of playouts in earlier data of the same kind.
 
 ```text
 107315,107389,107495,111121,116119,118575,121735,126720,128648,131227,133055,

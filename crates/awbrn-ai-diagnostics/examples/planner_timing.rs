@@ -20,7 +20,8 @@
 //! equal in the two builds.
 //!
 //! `medium` and `hard` are the planners that those profiles seat, and `v9` is
-//! the planner that Hard seated before.
+//! the planner that Hard seated before, with its higher work threshold for two
+//! seats.
 //!
 //! ```text
 //! cargo build --release -p awbrn-ai-diagnostics --example planner_timing \
@@ -107,6 +108,13 @@ fn main() {
         "v9" => PlannerConfig::V9,
         other => panic!("unknown mode {other}"),
     };
+    let duel = PlannerConfig {
+        turn_work: match mode.as_str() {
+            "v9" => Some(16_000),
+            _ => config.turn_work,
+        },
+        ..config
+    };
     let registry = MapRegistry::load(&MapManifest::read(manifest).expect("manifest reads"))
         .expect("maps load");
 
@@ -119,9 +127,7 @@ fn main() {
                 let mut state = map.state(match_seed).expect("state builds");
                 state.settings.fog = fog;
                 let name = format!("map {map_id} pair {pair} seat {planner_seat}");
-                two_seat.play(&name, state, match_seed, config, |seat| {
-                    seat == planner_seat
-                });
+                two_seat.play(&name, state, match_seed, duel, |seat| seat == planner_seat);
             }
         }
     }

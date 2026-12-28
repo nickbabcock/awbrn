@@ -10,7 +10,8 @@ The first fit has the result of the game or the playout as its target, and
 values each position with networks that did not see its map. In the second
 fit, which is the model, the target of a position between two turns of a game
 is a mix of the values of the later positions and the result (TD(lambda)),
-which has less noise. Prints the held-out error of both.
+which has less noise. Prints the held-out error of both. That of the second is
+a little low: its targets come from networks that saw the held-out maps.
 """
 
 import sys

@@ -153,6 +153,7 @@ fn write_line(
     let value = recent(&trace, *first);
     let label = match winner(line.state()) {
         Some(winner) => (winner, 1.0),
+        None if !active(line.state()) => (*first, 0.0),
         None if value.abs() > DECIDED => (*first, value.signum()),
         None => (*first, (value / OPEN).tanh()),
     };

@@ -25,7 +25,7 @@ pub const EXPERIMENT_PLAN_SCHEMA_VERSION: u16 = 1;
 
 /// A candidate agent configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[expect(clippy::large_enum_variant, reason = "a plan has two")]
 pub enum AgentSpec {
     /// A versioned opponent profile stored in match records.
@@ -515,6 +515,8 @@ mod tests {
             assert!(spec.materialize().is_err());
             input.as_object_mut().unwrap().remove(key);
         }
+        input["misspelled"] = serde_json::json!(0);
+        serde_json::from_value::<super::AgentSpec>(input).unwrap_err();
     }
 
     use super::*;
