@@ -35,24 +35,23 @@ export function countLabel(count: number): string {
 }
 
 const INK = "#131118";
-const GRASS = "#c0e030";
+const GOLD = "#f6c544";
 
-/** The tank on a 16-pixel grid: hull, turret and gun, then the gaps in its tracks. */
+/** The Blue Moon tank from `units.png`, cut to its 13 by 13 pixels. */
 const TANK =
-  "M7 3h6v1h1v3h1v5h-1v1H2v-1H1V9h1V8h2V7h3V6H1V4h6zM3 10h2v2H3zM7 10h2v2H7zM11 10h2v2h-2z";
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA0AAAANCAYAAABy6+R8AAAA30lEQVR4nI2QoXICMRRFz2OYAdd8Bn9Qi2skrsjI4lZW8glIZD9hXcMfRCKRdaVucUE9RNjNLrNpe2feTHJz77svTxiHFngAmYwZbIjYEOHtzOMZ0Mm9a1c2RPwxd6gWqfqYAqgqh8sV+94MxDjTcdaZPB+gvonsTonwHw3WGT6fZxwu10HCy9MMEUlJ1szzyz5SLUA2P8VNTNs09jEx2xp7XBYN7XhwX0ALv6rLjvM6m3wTy8IerJmnPwGDzf2FLqn2gZX7+lWs36+ISL4Dqqpa+6BrV42eW530G/13uhsi4WnHoRiOrgAAAABJRU5ErkJggg==";
 
 /**
- * The brand mark: a tank on the board's grass.
+ * The brand mark: a Blue Moon tank on gold.
  * The same picture is `public/favicon.svg`, the tab's icon before the page
  * runs, and `public/icon-192.png`, for push alerts and link previews.
  */
 export function brandMarkSvg(badge = ""): string {
-  // Under a badge the tank sits lower, so its gun stays in sight.
-  const place = badge === "" ? "scale(2)" : "translate(0 4) scale(2)";
+  // At twice its size and an even offset, the tank is pixel for pixel in a 16-pixel tab icon.
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">` +
-    `<rect width="32" height="32" fill="${GRASS}"/>` +
-    `<path transform="${place}" d="${TANK}" fill="${INK}" fill-rule="evenodd"/>` +
+    `<rect width="32" height="32" fill="${GOLD}"/>` +
+    `<image x="4" y="4" width="26" height="26" image-rendering="pixelated" href="${TANK}"/>` +
     badge +
     `</svg>`
   );
