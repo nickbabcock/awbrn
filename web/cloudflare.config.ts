@@ -51,7 +51,7 @@ export default defineConfig(({ mode = "production" }) => {
       // data, where sign-in fails its origin check and the edge cache does nothing.
       workersDev: false,
       previewUrls: false,
-      domains: [new URL(SITE_URL).hostname],
+      domains: LOCAL_URLS[mode] ? [] : [new URL(SITE_URL).hostname],
       // An AI turn can compute for about 10 seconds, and one wake of a match
       // may play several. The default limit of 30 seconds could stop the object in
       // the middle, so this is the most that Cloudflare allows. The turn_work

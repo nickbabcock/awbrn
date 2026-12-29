@@ -101,11 +101,10 @@ describe("checking auth's deployment", () => {
     expect(refusal(() => production("play.example.com"))).toMatch(/is not a URL/);
   });
 
-  it("starts production on the config's address, which is the domain it is served from", () => {
+  it("starts production on the config's address", () => {
     const shipped = builtWith("production").AUTH_URL.value;
 
     expect(production(shipped).baseURL).toBe(shipped);
-    expect(workerBuiltWith("production").domains).toEqual([new URL(shipped).hostname]);
   });
 
   it("refuses production with no secret", () => {
@@ -178,6 +177,13 @@ describe("checking auth's deployment", () => {
     const { AUTH_URL, AUTH_LOCAL_PREVIEW } = builtWith("local-preview");
     expect(AUTH_LOCAL_PREVIEW).toMatchObject({ value: "true" });
     expect(production(AUTH_URL.value, strongSecret, preview).baseURL).toBe(AUTH_URL.value);
+  });
+
+  it("claims the site's domain only for production", () => {
+    const { domains, env } = workerBuiltWith("production");
+
+    expect(domains).toEqual([new URL(env.AUTH_URL.value).hostname]);
+    expect(workerBuiltWith("local-preview").domains).toEqual([]);
   });
 
   // Both builds go to the one folder that `cf deploy --prebuilt` ships.
