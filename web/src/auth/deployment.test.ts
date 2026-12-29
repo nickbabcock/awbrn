@@ -101,14 +101,11 @@ describe("checking auth's deployment", () => {
     expect(refusal(() => production("play.example.com"))).toMatch(/is not a URL/);
   });
 
-  it("refuses the config's placeholder address, and accepts the address that replaces it", () => {
+  it("starts production on the config's address, which is the domain it is served from", () => {
     const shipped = builtWith("production").AUTH_URL.value;
 
-    if (shipped.endsWith(".invalid")) {
-      expect(refusal(() => production(shipped))).toMatch(/placeholder host/);
-    } else {
-      expect(production(shipped).baseURL).toBe(shipped);
-    }
+    expect(production(shipped).baseURL).toBe(shipped);
+    expect(workerBuiltWith("production").domains).toEqual([new URL(shipped).hostname]);
   });
 
   it("refuses production with no secret", () => {

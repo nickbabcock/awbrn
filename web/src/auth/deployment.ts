@@ -102,8 +102,7 @@ function authUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
 
 /**
  * A host no visitor reaches the site at: this machine, or a name reserved so
- * that it never resolves (RFC 6761), such as the `.invalid` placeholder that
- * cloudflare.config.ts ships with.
+ * that it never resolves (RFC 6761), such as `.invalid`.
  */
 function isLocalOrPlaceholderHost(hostname: string): boolean {
   const host = normalHost(hostname);
