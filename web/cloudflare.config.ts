@@ -1,9 +1,8 @@
 import { bindings, defineConfig, defineWorker, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/server.ts" with { type: "cf-worker" };
 
-// TODO(owner): the site's public https:// address, the same host as the
-// domain below. A production build refuses to start auth on this placeholder.
-const SITE_URL = "https://replace-me.invalid";
+// The site's public address, and the only origin that auth trusts.
+const SITE_URL = "https://awbrn.nickb.dev";
 
 // Where the modes that never deploy sign in. Vite sets "development", Vitest
 // "test" and `pnpm run preview` "local-preview". A dev server on another port
@@ -52,10 +51,7 @@ export default defineConfig(({ mode = "production" }) => {
       // data, where sign-in fails its origin check and the edge cache does nothing.
       workersDev: false,
       previewUrls: false,
-      // TODO(owner): the site's custom domain, once chosen. Until then a deploy
-      // uploads the Worker but nothing routes to it.
-      // domains: ["<domain>"],
-      //
+      domains: LOCAL_URLS[mode] ? [] : [new URL(SITE_URL).hostname],
       // An AI turn can compute for about 10 seconds, and one wake of a match
       // may play several. The default limit of 30 seconds could stop the object in
       // the middle, so this is the most that Cloudflare allows. The turn_work
