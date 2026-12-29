@@ -4,6 +4,7 @@ import {
   DEFAULT_CACHE_CONTROL,
   PERMISSIONS_POLICY,
   STRICT_TRANSPORT_SECURITY,
+  pageContentSecurityPolicy,
   withSecurityHeaders,
 } from "./security_headers.ts";
 
@@ -103,3 +104,53 @@ describe("withSecurityHeaders", () => {
     expect(PERMISSIONS_POLICY).not.toMatch(/fullscreen|clipboard/);
   });
 });
+
+describe("the page's content policy", () => {
+  const html = () =>
+    new Response("<!doctype html>", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+
+  it("runs only the site's scripts and the page's own, and closes what default-src leaves open", () => {
+    const response = withSecurityHeaders(
+      new Request("https://awbrn.example/replay"),
+      html(),
+      "n0nce",
+    );
+
+    expect(directives(response.headers.get("Content-Security-Policy"))).toMatchObject({
+      "default-src": "'self'",
+      "script-src": "'self' 'nonce-n0nce' 'wasm-unsafe-eval'",
+      "object-src": "'none'",
+      "base-uri": "'none'",
+      "form-action": "'self'",
+      "frame-ancestors": "'none'",
+    });
+  });
+
+  it.each([
+    ["http://localhost:5173/", "'self' ws://localhost:5173"],
+    ["https://awbrn.example:8443/x", "'self' wss://awbrn.example:8443"],
+  ])("lets %s reach the sockets of its own host only", (url, connect) => {
+    expect(directives(pageContentSecurityPolicy(url, "n"))["connect-src"]).toBe(connect);
+  });
+
+  it("is only sent with a page", () => {
+    const json = withSecurityHeaders(
+      new Request("https://awbrn.example/api/maps"),
+      Response.json({}),
+      "n0nce",
+    );
+    expect(json.headers.get("Content-Security-Policy")).toBe(CONTENT_SECURITY_POLICY);
+
+    const unnonced = withSecurityHeaders(new Request("https://awbrn.example/"), html());
+    expect(unnonced.headers.get("Content-Security-Policy")).toBe(CONTENT_SECURITY_POLICY);
+  });
+});
+
+function directives(policy: string | null): Record<string, string> {
+  return Object.fromEntries(
+    (policy ?? "").split(";").map((directive) => {
+      const [name = "", ...values] = directive.trim().split(/\s+/);
+      return [name, values.join(" ")];
+    }),
+  );
+}

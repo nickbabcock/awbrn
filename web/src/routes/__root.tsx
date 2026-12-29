@@ -12,6 +12,10 @@ import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
 import archivoUrl from "@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2?url";
 import styles from "#/styles/index.css?url";
 
+// Stops Zod's probe for eval, which the content policy refuses and the console logs. It is inline
+// because the bundler runs chunks that define schemas before a module could call z.config().
+const ZOD_JITLESS = "globalThis.__zod_globalConfig = { jitless: true };";
+
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
 }>()({
@@ -37,6 +41,7 @@ export const Route = createRootRouteWithContext<{
       },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
+    scripts: [{ children: ZOD_JITLESS }],
   }),
   loader: async ({ context }) => {
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());

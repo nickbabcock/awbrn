@@ -10,7 +10,7 @@ import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
 import { deleteExpiredAuthRows } from "#/auth/expired_rows.server.ts";
 import { limitRequestBody } from "#/request_body_limit.ts";
-import { withSecurityHeaders } from "#/security_headers.ts";
+import { createCspNonce, withSecurityHeaders } from "#/security_headers.ts";
 import { crossSiteUpgrade } from "#/sockets/socket_limits.ts";
 
 export {
@@ -31,7 +31,7 @@ const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
 });
 
 const routes = createServerEntry({
-  async fetch(request) {
+  async fetch(request, opts) {
     // Answered first: an uptime check needs no session, seeding or router.
     if (new URL(request.url).pathname === "/api/health") {
       return Response.json(
@@ -64,7 +64,7 @@ const routes = createServerEntry({
 
     const bounded = await limitRequestBody(request);
     if (bounded instanceof Response) return bounded;
-    return handler.fetch(bounded);
+    return handler.fetch(bounded, opts);
   },
 });
 
@@ -74,7 +74,10 @@ const routes = createServerEntry({
  */
 const site = {
   async fetch(request: Request): Promise<Response> {
-    return withSecurityHeaders(request, await routes.fetch(request));
+    const cspNonce = createCspNonce();
+    // src/router.tsx reads the nonce from this context.
+    const response = await routes.fetch(request, { context: { nonce: cspNonce } });
+    return withSecurityHeaders(request, response, cspNonce);
   },
 };
 
