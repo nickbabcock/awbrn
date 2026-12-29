@@ -440,21 +440,26 @@ impl PlannerConfig {
     /// - Lines sampled from the greedy policy, the rest of the last plan as a
     ///   line, fewer kill and reroute plans, and a race of the lines in place
     ///   of the rollout check ([`SearchConfig`]).
+    /// - The best line improves in one area at a time
+    ///   ([`SearchConfig::refine`]), and one plan uses at most half of the work
+    ///   left in the turn.
     /// - The fitted value of a position ([`Duel::value`]).
     /// - A plan goes on after a luck roll that changes no more than one shown
-    ///   health point ([`SearchConfig::keep_within`]).
+    ///   health point ([`SearchConfig::keep_within`]), and, without fog, after a
+    ///   build or a kill, which rename the enemy units in the view.
     pub const V10: Self = Self {
         identifier: "planner-v10",
         duel: Some(Duel {
             search: SearchConfig {
                 kill_plans: 3,
                 reroutes: 3,
-                samples: 14,
+                samples: 8,
                 noise: 0.4,
-                lines: 16,
-                finalists: 6,
+                lines: 12,
+                finalists: 3,
                 turns: 3,
                 keep_within: 10,
+                refine: 50,
             },
             value: ValueModel::Fitted,
         }),
@@ -542,6 +547,8 @@ pub enum Generator {
     Sample,
     /// The rest of the last plan of the turn.
     Carry,
+    /// The best line with other orders in one area ([`SearchConfig::refine`]).
+    Refine,
 }
 
 /// Counters for one agent over a match.
@@ -910,19 +917,18 @@ impl PlannerAgent {
             .state()
             .players
             .seat(&session.state().turn.active_player)?;
+        let duel = self.config.duel(session.state().players.len());
+        let share = duel.map_or(1, |_| search::PLAN_SHARE);
         let work_left = self
             .config
             .turn_work
-            .map(|limit| limit.saturating_sub(self.work_this_turn));
+            .map(|limit| limit.saturating_sub(self.work_this_turn).div_ceil(share));
         let modeled = self.modeled(session);
         let planning = modeled.as_ref().unwrap_or(session);
         let carry = std::mem::take(&mut self.carry);
         let mut planner = TurnPlanner {
             config: &self.config,
-            duel: self
-                .config
-                .duel(session.state().players.len())
-                .map(|duel| duel.after(self.plans_this_turn, session.state().settings.fog)),
+            duel: duel.map(|duel| duel.after(self.plans_this_turn, session.state().settings.fog)),
             played: &self.played,
             rollout: self.rollout.take(),
             seed: Rng::mix(self.seed ^ u64::from(self.plans_this_turn)),
@@ -989,7 +995,7 @@ impl PlannerAgent {
             && self
                 .positions
                 .get(self.next)
-                .is_some_and(|expected| search::luck_change(expected, session.state(), within));
+                .is_some_and(|expected| position::luck_change(expected, session.state(), within));
         if !small || self.next >= self.plan.len() {
             return false;
         }
@@ -1053,10 +1059,11 @@ impl PlannerAgent {
             self.meter
                 .start_turn(session.state(), seat, session.state().turn.day);
         }
+        let cargo = self.config.duel(session.state().players.len()).is_some();
         let on_plan = self
             .positions
             .get(self.next)
-            .is_some_and(|expected| position::matches(expected, session.state()));
+            .is_some_and(|expected| position::matches(expected, session.state(), cargo));
         if !on_plan && !self.keep_plan(session) {
             if !self.positions.is_empty() {
                 self.stats.mismatches += 1;

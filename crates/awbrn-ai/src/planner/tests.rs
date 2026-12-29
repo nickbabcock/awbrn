@@ -76,7 +76,7 @@ fn equivalent_positions_remap_actors_and_reject_changed_unit_facts() {
     ])
     .unwrap();
     current.next_unit_id = Some(5);
-    assert!(position::matches(&expected, &current));
+    assert!(position::matches(&expected, &current, false));
     let destination = current
         .board
         .dimensions()
@@ -88,7 +88,56 @@ fn equivalent_positions_remap_actors_and_reject_changed_unit_facts() {
     assert_eq!(mapped.kind(), play.kind());
     assert_eq!(mapped.destination(), destination);
     current.units.get_mut(UnitId::new(4)).unwrap().hp = 90;
-    assert!(!position::matches(&expected, &current));
+    assert!(!position::matches(&expected, &current, false));
+}
+
+/// The names of units can change after a build or a kill. The planner with a
+/// race pairs the units also when a transport is loaded.
+#[test]
+fn renamed_positions_pair_the_cargo() {
+    use awvm::ruleset::UnitKind::{Infantry, TCopter, Tank};
+    use awvm::semantic::{Pos, UnitStore};
+    let (mut expected, ours, theirs) = empty_board(1);
+    let on = |x, y| Location::Board {
+        position: Pos::new(x, y),
+    };
+    let cargo = |transport| Location::Cargo {
+        transport: UnitId::new(transport),
+        slot: 0,
+    };
+    let units = |names: [u32; 5], cargo_of: u32| {
+        UnitStore::new(vec![
+            board_unit(names[0], TCopter, ours, on(3, 10)),
+            board_unit(names[1], Infantry, ours, cargo(names[0])),
+            board_unit(names[2], TCopter, theirs, on(3, 13)),
+            board_unit(names[3], TCopter, theirs, on(3, 12)),
+            board_unit(names[4], Tank, theirs, cargo(cargo_of)),
+        ])
+        .unwrap()
+    };
+    expected.units = units([1, 2, 3, 4, 5], 3);
+    expected.next_unit_id = Some(6);
+    let mut current = expected.clone();
+    current.units = units([4, 5, 6, 7, 8], 6);
+    current.next_unit_id = Some(9);
+    assert!(!position::matches(&expected, &current, false));
+    assert!(position::matches(&expected, &current, true));
+    let cell = expected.board.dimensions().cell_index(Pos::new(3, 9));
+    let unload =
+        |unit, cargo| Play::unload(UnitId::new(unit), UnitId::new(cargo), cell.unwrap(), 0);
+    assert_eq!(
+        position::remap(&expected, &current, unload(1, 2)),
+        Some(unload(4, 5))
+    );
+
+    current.units.get_mut(UnitId::new(7)).unwrap().hp = 95;
+    assert!(!position::matches(&expected, &current, true));
+    assert!(position::luck_change(&expected, &current, 5));
+    assert!(!position::luck_change(&expected, &current, 4));
+
+    // The cargo is in the other transport.
+    current.units = units([4, 5, 6, 7, 8], 7);
+    assert!(!position::luck_change(&expected, &current, 5));
 }
 
 #[test]
@@ -601,14 +650,16 @@ fn the_configuration_fingerprints_do_not_change() {
 
 /// The seated planners stop at their work threshold. A simulation that has
 /// started finishes, so a turn can pass it by the decisions of one line or
-/// rollout. The limits of planner-v9 and planner-v10 end a turn in the rollouts.
-/// The greedy policy plays the rest of the turn.
+/// rollout. The limit of planner-v9 ends a turn in the rollouts, and that of
+/// planner-v10 in the tries on the best line. Each plan of planner-v10 takes at most
+/// half of the work left, so its turns stay below the threshold. The greedy policy plays the rest of a turn
+/// after its threshold.
 #[test]
 fn the_seated_planners_stop_at_the_work_threshold() {
-    for (config, limit, most) in [
-        (PlannerConfig::V8_MOVE, 100, 200),
-        (PlannerConfig::V9, 600, 200),
-        (PlannerConfig::V10, 800, 100),
+    for (config, limit, most_work) in [
+        (PlannerConfig::V8_MOVE, 100, 100..300),
+        (PlannerConfig::V9, 600, 600..800),
+        (PlannerConfig::V10, 800, 800 / search::PLAN_SHARE..700),
     ] {
         let config = PlannerConfig {
             turn_work: Some(limit),
@@ -619,7 +670,7 @@ fn the_seated_planners_stop_at_the_work_threshold() {
         assert_eq!(invalid, 0, "{}", config.identifier);
         for stats in stats {
             assert!(
-                (limit..limit + most).contains(&stats.max_turn_work),
+                most_work.contains(&stats.max_turn_work),
                 "{}: {}",
                 config.identifier,
                 stats.max_turn_work
@@ -3220,10 +3271,10 @@ fn the_seated_planners_play_the_pinned_games() {
         (Planner::V8_MOVE, arena(true, 3), 8, 115, "9a91aa70975ee6c8"),
         (Planner::V9, arena(false, 3), 8, 176, "e878a9ab52f1e805"),
         (Planner::V9, arena(true, 3), 8, 174, "2f264b03f9542b56"),
-        (Planner::V10, arena(false, 3), 8, 174, "84b50d740c8f712f"),
-        (Planner::V10, arena(true, 3), 8, 174, "1b353459d99a87f7"),
+        (Planner::V10, arena(false, 3), 8, 172, "de782a0edc16ba82"),
+        (Planner::V10, arena(true, 3), 8, 164, "ee0348779e7094f2"),
         // A plan that goes on after a luck roll can become illegal here.
-        (Planner::V10, day8, 10, 100, "8f5f2276fab07c3c"),
+        (Planner::V10, day8, 10, 104, "eb7e4ec60b412f69"),
     ];
     let expected = pins.each_ref().map(|(config, _, _, commands, digest)| {
         (config.identifier, *commands, (*digest).to_owned())
@@ -3270,29 +3321,33 @@ fn map_start(id: u32) -> State {
 
 /// Without fog and with mean luck, the engine plays what the planner
 /// simulates, up to the enemy health that the planner is not shown. In games of
-/// planner-v9 against itself and against planner-v8-move, from the first day of
-/// three maps and from each position of a played game, the host refuses no play,
-/// each decision has a plan, no rollout fails, and each position that a plan
-/// predicts is the position that the agent then observes, with the two known
-/// exceptions below.
+/// planner-v9 against itself and against planner-v8-move, and of planner-v10
+/// against itself, from the first day of three maps and from each position of a
+/// played game, the host refuses no play, each decision has a plan, no rollout
+/// fails, and each position that a plan predicts is the position that the agent
+/// then observes, with the two known exceptions below.
 ///
 /// The planner takes each enemy unit to be at the top of the bar it is shown
 /// in. A strike on a unit lower in its bar can leave it a bar lower, or
 /// destroy it, or draw a weaker counter, and then the agent plans again.
 ///
-/// The projection can rename units. [`position::matches`] refuses to rename
-/// units when any unit is loaded in a transport, so a plan whose projection
-/// renamed units while a unit was loaded also counts mismatches.
+/// The projection can rename units. For planner-v9 and planner-v8-move,
+/// [`position::matches`] refuses to rename units when any unit is loaded in a
+/// transport, so a plan whose projection renamed units while a unit was loaded
+/// also counts mismatches. planner-v10 pairs them, so it counts none in the game
+/// where planner-v9 counts eight.
 /// The last column pins the mismatches of each seat.
 #[test]
 fn the_planners_predict_their_games_with_mean_luck() {
     let (v9, medium) = (PlannerConfig::V9, PlannerConfig::V8_MOVE);
+    let v10 = PlannerConfig::V10;
     let mut games = vec![
         (arena(false, 3), [v9, v9], 1, 10, [1, 2]),
         (arena(false, 3), [v9, medium], 3, 10, [0, 0]),
         (arena(false, 3), [medium, v9], 5, 10, [0, 1]),
         (map_start(159_501), [v9, v9], 7, 10, [6, 2]),
         (map_start(126_428), [medium, v9], 9, 10, [4, 2]),
+        (map_start(159_501), [v10, v10], 7, 10, [0, 0]),
     ];
     let mismatches = [[0, 1], [0, 0], [0, 2], [3, 1], [3, 3], [2, 3]];
     for (index, (day, mismatches)) in (6..=11).zip(mismatches).enumerate() {
@@ -3827,7 +3882,8 @@ fn the_race_subtracts_the_penalty_of_a_line() {
     let state = replay_fixture("amber-valley-day10");
     let seat = active_seat(&state).unwrap();
     let config = PlannerConfig::V10;
-    let duel = config.duel(2).unwrap();
+    let mut duel = config.duel(2).unwrap();
+    duel.search.refine = 0;
     let mut evaluator = Evaluator::new(config.eval_weights);
     let mut replay = ReplayReader::new(config.replay_score, false);
     let mut planner = probe_planner(&config, &mut evaluator, &mut replay, seat);
@@ -3841,4 +3897,37 @@ fn the_race_subtracts_the_penalty_of_a_line() {
         planner.race(&mut session, seed, lines, &duel).generator
     });
     assert_eq!(winner, [Generator::Sample, Generator::Seed]);
+}
+
+/// A try orders the units of one area again and keeps the other orders.
+#[test]
+fn the_race_improves_one_area_of_its_best_line() {
+    let state = replay_fixture("amber-valley-day10");
+    let seat = active_seat(&state).unwrap();
+    let config = PlannerConfig::V10;
+    let mut duel = config.duel(2).unwrap();
+    duel.search.refine = 1;
+    let mut evaluator = Evaluator::new(config.eval_weights);
+    let mut replay = ReplayReader::new(config.replay_score, false);
+    let mut planner = probe_planner(&config, &mut evaluator, &mut replay, seat);
+    let mut session = Session::new(state);
+    let seed = planner.line(&mut session, Generator::Seed, &[]).unwrap();
+    let orders: Vec<Play> = seed
+        .plays
+        .iter()
+        .filter(|play| play.unit().is_some())
+        .copied()
+        .collect();
+    let refined = planner.race(&mut session, seed, Vec::new(), &duel);
+    assert_eq!(refined.generator, Generator::Refine);
+    let changed = orders
+        .iter()
+        .filter(|play| !refined.plays.contains(play))
+        .count();
+    let most = search::AREA_UNITS as usize;
+    assert!(
+        orders.len() > most && (1..=most).contains(&changed),
+        "{changed} of {}",
+        orders.len()
+    );
 }

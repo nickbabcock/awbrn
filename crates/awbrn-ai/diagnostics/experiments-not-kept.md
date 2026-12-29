@@ -74,9 +74,10 @@ to +1.
   maps). A gain is not proven, and the code was not kept.
 - The sum of the rival strengths: placement −0.171 ± 0.182 (12 pairs).
 
-For `planner-v10` with two seats (December 2026), Andy mirror, no fog unless
-told, 84 to 153 pairs with new seeds for each run. A time is the turn time over
-that of `planner-v10` without the change:
+For `planner-v10` with two seats before it improved its best line (`refine`,
+December 2026), Andy mirror, no fog unless told, 84 to 153 pairs with new seeds
+for each run. A time is the turn time over that of `planner-v10` without the
+change:
 
 - 24 sampled turns, 24 lines and 8 finalists: +0.033 ± 0.112 at 1.35. Noise of
   0.6: +0.007 ± 0.109.
@@ -85,6 +86,22 @@ that of `planner-v10` without the change:
 - A work threshold of 4,000: −0.108 ± 0.080 at 0.89.
 - In fog, half the lines of a plan without fog, not a third: +0.058 ± 0.131 at
   1.19.
+
+Changes tried on the way to `refine`, against the same `planner-v10`, as points
+with the standard error, 84 pairs unless told. `pace` is the limit of half of the
+work left for each plan, and `renames` lets a plan go on after a build or a kill:
+
+- `refine` 100 alone: 60.7% ± 3.6 at 1.87. The first plan left no work for later
+  ones, so the greedy policy played 5.8 orders of a turn. With `pace`: 74.1% ±
+  3.0 at 1.69.
+- `refine` 100, `pace` and `renames` with the larger race: 66.7% ± 2.0 at 1.24,
+  and 68.9% ± 1.8 at 2.04 in fog (280 pairs each). The smaller race
+  that `planner-v10` now has scores about the same in less time.
+- `refine` 100 and `pace` with a work threshold of 4,000: 47.6% ± 3.4 at 0.90.
+- `renames` alone: 41.1% ± 3.6 at 0.58.
+- `pace` and a race of 32 sampled turns, 36 lines, 12 finalists, 6 kill plans
+  and 6 reroutes: 54.2% ± 3.7 at 1.63, and 61.3% ± 3.3 at 1.52 in fog.
+- In fog, 6 sampled turns and `refine` 12: 51.3% ± 2.0 at 1.01 (280 pairs).
 
 Against an earlier `planner-v10` without the sampled turns:
 
