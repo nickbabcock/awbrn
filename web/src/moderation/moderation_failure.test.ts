@@ -16,12 +16,11 @@ describe("actRefusal", () => {
       needsReload: true,
       outcome: "unchanged",
     });
-    expect(
-      actRefusal(new Response("Map is already hidden", { status: 409 }), {
-        act: "the map was hidden",
-        subject: "map",
-      }),
-    ).toMatchObject({ title: "The map changed a moment ago", outcome: "unchanged" });
+    for (const subject of ["map", "match"] as const) {
+      expect(
+        actRefusal(new Response("Already done", { status: 409 }), { act: "it was done", subject }),
+      ).toMatchObject({ title: `The ${subject} changed a moment ago`, outcome: "unchanged" });
+    }
   });
 
   it("reads a lobby that is no longer open from its status", () => {

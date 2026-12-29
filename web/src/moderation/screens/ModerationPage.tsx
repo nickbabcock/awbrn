@@ -25,6 +25,7 @@ import { useActor } from "#/auth/useActor.ts";
 import { MapVisibilityKey } from "#/maps/components/MapCurationPanel.tsx";
 import { describeWave, hasLeftovers, type BanOutcome } from "#/moderation/ban_wave.ts";
 import { BanKey } from "#/moderation/components/BanKey.tsx";
+import { VoidMatch } from "#/moderation/components/VoidMatch.tsx";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { ReasonedActKey } from "#/moderation/components/ReasonedActKey.tsx";
 import { renameUserFn, setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
@@ -497,7 +498,9 @@ function MatchPlayers({
             variant="secondary"
           />
         </SheetFoot>
-      ) : null}
+      ) : (
+        <VoidMatch key={matchId} match={data} />
+      )}
     </Sheet>
   );
 }

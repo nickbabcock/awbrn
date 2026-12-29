@@ -1,31 +1,10 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getAuth } from "#/auth/auth.server.ts";
+import { callServerFn, type ServerFnHandler, type ServerFnOutcome } from "../../test/server_fn.ts";
 import { defaultMatchClock } from "./schemas.ts";
 
-/**
- * Runs `createMatchFn` through its real middleware, validator and handler, in
- * production's order, with a session cookie better-auth set.
- *
- * The test runner cannot resolve a server function's HTTP route, so this leans
- * on TanStack Start internals (1.169) that an upgrade may rename: the
- * `?tss-serverfn-split` module, its `<name>_createServerFn_handler` export, and
- * the two `tanstack-start:*` stores on `globalThis`. A rename shows up as an
- * import error or "has not registered", not a failed assertion.
- */
-interface ContextStore {
-  run<T>(store: unknown, callback: () => T): T;
-}
-
-function store(key: string): ContextStore {
-  const found = (globalThis as Record<symbol, unknown>)[Symbol.for(key)];
-  if (!found) throw new Error(`TanStack Start has not registered ${key}`);
-  return found as ContextStore;
-}
-
-type ServerFnResult = { result: unknown } | { error: unknown };
-
-let createMatchHandler: (opts: unknown) => Promise<ServerFnResult>;
+let createMatchHandler: ServerFnHandler;
 
 // The first import compiles all the module reaches, which can outlast a test's
 // own timeout on a busy machine.
@@ -37,26 +16,9 @@ beforeAll(async () => {
   createMatchHandler = split.createMatchFn_createServerFn_handler;
 }, 60_000);
 
-async function callCreateMatch(data: unknown): Promise<ServerFnResult> {
-  const request = new Request("http://localhost/_serverFn/createMatchFn", {
-    method: "POST",
-    headers: { Cookie: cookie },
-  });
-  return store("tanstack-start:event-storage").run({ request }, () =>
-    store("tanstack-start:start-storage-context").run(
-      {
-        request,
-        startOptions: {},
-        contextAfterGlobalMiddlewares: {},
-        executedRequestMiddlewares: new Set(),
-        handlerType: "serverFn",
-      },
-      () => createMatchHandler({ data, method: "POST", context: {} }),
-    ),
-  );
-}
+const callCreateMatch = (data: unknown) => callServerFn(createMatchHandler, cookie, data);
 
-function errorOf(outcome: ServerFnResult): string {
+function errorOf(outcome: ServerFnOutcome): string {
   if (!("error" in outcome)) throw new Error("the call succeeded");
   return outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
 }

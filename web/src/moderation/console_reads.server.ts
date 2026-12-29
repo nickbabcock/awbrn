@@ -11,6 +11,7 @@ import {
   mapRevisions,
   matchParticipants,
   matches,
+  matchVoids,
   maps,
   moderationActions,
   user,
@@ -105,8 +106,10 @@ export async function readMatchPlayers(
       phase: matches.phase,
       startedAt: matches.startedAt,
       completedAt: matches.completedAt,
+      void: { publicReason: matchVoids.publicReason, voidedAt: matchVoids.voidedAt },
     })
     .from(matches)
+    .leftJoin(matchVoids, eq(matchVoids.matchId, matches.id))
     .where(eq(matches.id, matchId))
     .get();
   if (!match) return null;
@@ -123,6 +126,7 @@ export async function readMatchPlayers(
     ...match,
     startedAt: match.startedAt?.toISOString() ?? null,
     completedAt: match.completedAt?.toISOString() ?? null,
+    void: match.void && { ...match.void, voidedAt: match.void.voidedAt.toISOString() },
     players: rows.map((row) => toModerationPlayer(row, now)),
   };
 }

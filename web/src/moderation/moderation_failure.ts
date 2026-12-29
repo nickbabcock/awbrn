@@ -12,7 +12,7 @@
 import { UserFacingError } from "#/user_facing_error.ts";
 
 /** What an act was done to, which picks the words for a refusal. */
-export type ActSubject = "account" | "map" | "lobby";
+export type ActSubject = "account" | "map" | "lobby" | "match";
 
 export interface ActRefusal {
   title: string;
@@ -79,7 +79,7 @@ export function actRefusal(
             outcome: "unchanged",
           }
         : {
-            title: "The map changed a moment ago",
+            title: `The ${subject} changed a moment ago`,
             description: "Someone else changed it first. Nothing was changed.",
             needsReload: true,
             outcome: "unchanged",
