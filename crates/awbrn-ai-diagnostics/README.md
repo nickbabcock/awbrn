@@ -270,17 +270,38 @@ A decision takes several times as long as one of `planner-v8-move`;
 `planner-v10` (configuration `v10`) is `planner-v9` with another search in a
 match of two seats (`planner/search.rs`). Turns sampled from the greedy policy
 with noise join the lines. All lines play one rollout turn, and only the best
-play three. A fitted position value (below) scores each turn, and a plan goes
-on after a small luck roll. In larger matches it plays as `planner-v9`.
-The Hard profile (`ai-hard-v5`) seats it.
+play three. The units of one area at a time then play again, and the best line
+keeps each change that the rollouts prefer (`refine`). A fitted position value
+(below) scores each turn. A plan uses at most half of the work left in the turn,
+and it goes on after a small luck roll and, without fog, after a build or a
+kill. In larger matches it plays as `planner-v9`. The Hard profile
+(`ai-hard-v5`) seats it.
 
-The final test ran on 7 maps without fog and 4 Fog of War maps of the Global
-League holdout, which no fit or choice of `planner-v10` used. The first two
-rows are the plans `planner-v10-vs-v9-fixed140.json` and
-`planner-v10-vs-v9-fog-fixed140.json`. The other rows are the first plan with
-28 pairs, the `commanders` and the `run_seed` of the row. Mean pair
-differential with the descriptive 95% half width, and the native mean time of a
-complete turn over that of `planner-v9` in the same run; no command was invalid:
+Before `refine`, `planner-v10` had a larger race (14 sampled turns, 16 lines and
+6 finalists), no limit for each plan, and new plans after many builds and kills.
+Points of the present planner against that one, with the standard error, and the
+native mean time of a turn over that of the earlier one in the same run. The
+settings were screened on other run seeds:
+
+| Maps | Commanders | Run seed | Pairs | Points | Time |
+| --- | --- | --- | --- | --- | --- |
+| 14 development, no fog | Andy, Andy | 2026122911001 | 280 | 66.6% ± 1.9 | 0.99 |
+| 14 development, fog | Andy, Andy | 2026122913002 | 280 | 66.7% ± 2.0 | 1.51 |
+| 7 final, no fog | Andy, Andy | 2026122912001 | 84 | 66.1% ± 3.5 | 0.99 |
+| 4 final, fog | Andy, Andy | 2026122912002 | 84 | 58.3% ± 3.6 | 1.38 |
+| 14 development, no fog | Max, Sami | 2026122912003 | 56 | 66.5% ± 3.6 | 1.04 |
+| 14 development, fog | Hawke, Sasha | 2026122912004 | 56 | 67.4% ± 4.7 | 1.48 |
+
+The final maps are those of the test below, so they were not new here.
+
+The final test of the earlier `planner-v10` against `planner-v9` ran on 7 maps
+without fog and 4 Fog of War maps of the Global League holdout, which no fit or
+choice of `planner-v10` used. The first two rows are the plans
+`planner-v10-vs-v9-fixed140.json` and `planner-v10-vs-v9-fog-fixed140.json`. The
+other rows are the first plan with 28 pairs, the `commanders` and the `run_seed`
+of the row. Mean pair differential with the descriptive 95% half width, and the
+native mean time of a complete turn over that of `planner-v9` in the same run;
+no command was invalid:
 
 | Games | Commanders | Run seed | Pairs | Score | Time |
 | --- | --- | --- | --- | --- | --- |
@@ -361,6 +382,8 @@ that has started finishes, and no turn passed the threshold by more than 200
 decisions. With two seats, `planner-v10` at 8,000 scored +0.007 ± 0.029 against
 itself at 16,000. Its race can pass the threshold by the last two rollout turns
 of the seed and six lines: by about 200 decisions at most in the final test.
+Both figures are of the earlier `planner-v10`. The present one has three such
+lines, and it can also pass the threshold by one try on the best line.
 
 With the thresholds, `planner_timing` in Wasm on the same machine, with little
 other work, took these CPU seconds for each turn of one game to day 35:
@@ -389,9 +412,12 @@ up to 1.2 ms in fog, and one of Medium at most 0.22 ms. On the development
 maps, for two seats, the longest turn of `planner-v9` was 6.38 s, at 0.4 ms for
 each decision. The most in 16 consecutive turns was 64 s.
 
-On the same maps without fog, also in Wasm, the turns of `planner-v10` with the
-present fit took 0.29 s on average, 0.80 s at p95 and 1.54 s at most (one pair
-for each map).
+On the same maps without fog, also in Wasm, the turns of the earlier
+`planner-v10` with the present fit took 0.29 s on average, 0.80 s at p95 and
+1.54 s at most (one pair for each map). In a later run on a busier host, where
+the earlier one took 0.48 s on average without fog and 0.33 s in fog, the
+present one took 0.51 s and 0.38 s. The longest turns of the present one were
+2.15 s and 2.56 s, against 3.27 s and 1.87 s.
 
 The times of Hard in the table are of `planner-v9`, before its fog memory. With
 more than two seats, Hard plays as `planner-v9`. In one fog game on each of five

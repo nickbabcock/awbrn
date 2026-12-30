@@ -1,6 +1,7 @@
 use awvm::semantic::{
-    Board, Location, Match, Roster, RulesetRef, Settings, State, Team, Turn, Weather,
+    Board, Location, Match, Roster, RulesetRef, Settings, State, Team, Turn, Unit, UnitId, Weather,
 };
+use awvm::session::OrderKind;
 
 use crate::agent::Play;
 
@@ -43,13 +44,13 @@ fn context(state: &State) -> Context<'_> {
     }
 }
 
-fn can_rename(state: &State) -> bool {
+/// `cargo` allows units in transports.
+fn can_rename(state: &State, cargo: bool) -> bool {
     if state.settings.fog
         || state.players.len() != 2
-        || state
-            .units
-            .iter()
-            .any(|unit| unit.owner.get() >= 2 || matches!(unit.location, Location::Cargo { .. }))
+        || state.units.iter().any(|unit| {
+            unit.owner.get() >= 2 || !cargo && matches!(unit.location, Location::Cargo { .. })
+        })
     {
         return false;
     }
@@ -70,54 +71,88 @@ fn can_rename(state: &State) -> bool {
         .is_some_and(|next| next <= highest || next > u32::MAX - 65_025)
 }
 
+/// The unit of `current` with the owner of the unit `id` of `expected`, and with
+/// its place in the units of that owner.
+fn counterpart<'a>(expected: &State, current: &'a State, id: UnitId) -> Option<&'a Unit> {
+    let owner = expected.units.get(id)?.owner;
+    let of_owner = |unit: &&Unit| unit.owner == owner;
+    let place = expected
+        .units
+        .iter()
+        .filter(of_owner)
+        .position(|unit| unit.id == id)?;
+    current.units.iter().filter(of_owner).nth(place)
+}
+
+/// Whether each unit of `expected`, with the names of `current`, is the `same`
+/// as its [`counterpart`].
+fn pair(expected: &State, current: &State, same: impl Fn(&Unit, &Unit) -> bool) -> bool {
+    let pairs = |unit: &Unit| {
+        let other = counterpart(expected, current, unit.id)?;
+        let mut renamed = *unit;
+        renamed.id = other.id;
+        if let Location::Cargo { transport, .. } = &mut renamed.location {
+            *transport = counterpart(expected, current, *transport)?.id;
+        }
+        Some(same(&renamed, other))
+    };
+    expected.units.len() == current.units.len()
+        && expected
+            .units
+            .iter()
+            .all(|unit| pairs(unit).unwrap_or(false))
+}
+
 /// Keep each owner's unit order for target and turn processing.
 /// Unit names and storage order between owners can change after projection.
-pub(super) fn matches(expected: &State, current: &State) -> bool {
-    if expected == current {
-        return true;
-    }
-    if !can_rename(expected)
-        || !can_rename(current)
-        || context(expected) != context(current)
-        || expected.units.len() != current.units.len()
-    {
-        return false;
-    }
-    for (owner, _) in expected.players.seats() {
-        let mut current = current.units.iter().filter(|unit| unit.owner == owner);
-        for unit in expected.units.iter().filter(|unit| unit.owner == owner) {
-            let Some(other) = current.next() else {
-                return false;
-            };
-            let mut renamed = *unit;
-            renamed.id = other.id;
-            if renamed != *other {
-                return false;
-            }
+/// Without `cargo`, a renamed position with a loaded transport does not match.
+pub(super) fn matches(expected: &State, current: &State, cargo: bool) -> bool {
+    expected == current
+        || can_rename(expected, cargo)
+            && can_rename(current, cargo)
+            && context(expected) == context(current)
+            && pair(expected, current, |unit, other| unit == other)
+}
+
+/// Whether `current` is `expected` but for the health of units, by at most
+/// `points` each, and the funds and power meters. Without fog, where
+/// [`can_rename`] allows it, the names of units can differ too.
+pub(super) fn luck_change(expected: &State, current: &State, points: u8) -> bool {
+    let near = |old: &Unit, new: &Unit| {
+        let mut same = *old;
+        same.hp = new.hp;
+        same == *new && old.hp.abs_diff(new.hp) <= points
+    };
+    expected.board == current.board
+        && expected.turn == current.turn
+        && expected.match_state == current.match_state
+        && expected.weather == current.weather
+        && if can_rename(expected, true) && can_rename(current, true) {
+            pair(expected, current, near)
+        } else {
+            expected.units.len() == current.units.len()
+                && expected
+                    .units
+                    .iter()
+                    .zip(current.units.iter())
+                    .all(|(old, new)| near(old, new))
         }
-        if current.next().is_some() {
-            return false;
-        }
-    }
-    true
 }
 
 /// Translate a play between positions that `matches` accepted.
 pub(super) fn remap(expected: &State, current: &State, play: Play) -> Option<Play> {
-    if expected == current || play.unit().is_none() {
+    let Some(unit) = play.unit() else {
+        return Some(play);
+    };
+    if expected == current {
         return Some(play);
     }
-    let id = play.unit()?;
-    let owner = expected.units.get(id)?.owner;
-    let ordinal = expected
-        .units
-        .iter()
-        .filter(|unit| unit.owner == owner)
-        .position(|unit| unit.id == id)?;
-    let unit = current
-        .units
-        .iter()
-        .filter(|unit| unit.owner == owner)
-        .nth(ordinal)?;
-    Some(Play::new(unit.id, play.destination(), play.kind()))
+    let name = |id| Some(counterpart(expected, current, id)?.id);
+    let unit = name(unit)?;
+    Some(match (play.cargo(), play.kind()) {
+        (Some(cargo), OrderKind::Unload(slot)) => {
+            Play::unload(unit, name(cargo)?, play.destination(), slot)
+        }
+        (_, kind) => Play::new(unit, play.destination(), kind),
+    })
 }
