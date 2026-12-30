@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { makeSignature } from "better-auth/crypto";
 import { AWBW_GATEWAY_BUSY_HEADER, AWBW_REQUESTER_HEADER } from "./awbw_gateway.ts";
 import { getAuth } from "#/auth/auth.server.ts";
@@ -69,9 +69,9 @@ describe("awbw edge caching", () => {
 
     // The gateway is replaced with the mock, because a response made here
     // cannot be read in the durable object that the real gateway runs in.
-    vi.spyOn(env.AWBW_GATEWAY, "getByName").mockReturnValue({
+    vi.spyOn(exports.AwbwGatewayDurableObject, "getByName").mockReturnValue({
       fetch: fetchMock,
-    } as unknown as ReturnType<typeof env.AWBW_GATEWAY.getByName>);
+    } as unknown as ReturnType<typeof exports.AwbwGatewayDurableObject.getByName>);
     vi.stubGlobal("caches", {
       default: {
         match: cacheMatchMock,
@@ -503,9 +503,9 @@ describe("awbw rate limit keys", () => {
   beforeEach(() => {
     fetchMock.mockReset();
     fetchMock.mockResolvedValue(new Response("<html>No game</html>"));
-    vi.spyOn(env.AWBW_GATEWAY, "getByName").mockReturnValue({
+    vi.spyOn(exports.AwbwGatewayDurableObject, "getByName").mockReturnValue({
       fetch: fetchMock,
-    } as unknown as ReturnType<typeof env.AWBW_GATEWAY.getByName>);
+    } as unknown as ReturnType<typeof exports.AwbwGatewayDurableObject.getByName>);
     vi.stubGlobal("caches", undefined);
   });
 

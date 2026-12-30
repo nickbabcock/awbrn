@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import type { RankedPool } from "#/matches/schemas.ts";
 
 export type RatingsStub = DurableObjectStub<
@@ -17,9 +18,6 @@ export function ratingsDurableObjectName(pool: RankedPool): string {
   return `ratings:${pool}`;
 }
 
-export function getRatingsStub(
-  binding: DurableObjectNamespace<import("./ratings_durable_object.ts").RatingsDurableObject>,
-  pool: RankedPool,
-): RatingsStub {
-  return binding.getByName(ratingsDurableObjectName(pool));
+export function getRatingsStub(pool: RankedPool): RatingsStub {
+  return exports.RatingsDurableObject.getByName(ratingsDurableObjectName(pool));
 }

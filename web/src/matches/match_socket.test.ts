@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { makeSignature } from "better-auth/crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -124,7 +124,7 @@ function upgrade(id: string, cookie: string | null, query = ""): Request {
   return new Request(`https://awbrn.test/api/matches/${id}/ws${query}`, { headers });
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 describe("a match socket upgrade in the worker", () => {
   it("refuses an id the site would not hand out", async () => {
@@ -245,7 +245,9 @@ describe("who the match lets watch", () => {
     // The same answer the worker gives for a match that does not exist.
     const refused = [missing.status, await missing.text()];
     expect(refused[0]).toBe(404);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -291,7 +293,9 @@ describe("who the match lets watch", () => {
       joinSlug: null,
     });
     const setup = { matchId: id, players: [{ userId: owner.userId }] } as unknown as MatchSetup;
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       expect(await instance["mayWatch"](upgrade(id, stranger.cookie), stranger.userId, setup)).toBe(
@@ -315,7 +319,9 @@ describe("who the match lets watch", () => {
       joinSlug: `slug-${crypto.randomUUID()}`,
     });
     const setup = { matchId: id, players: [{ userId: owner.userId }] } as unknown as MatchSetup;
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       expect(await instance["mayWatch"](upgrade(id, former.cookie), former.userId, setup)).toBe(
@@ -327,7 +333,9 @@ describe("who the match lets watch", () => {
 
 describe("how many sockets one person keeps on a match", () => {
   it("closes their oldest beyond four, and nobody else's", async () => {
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       const socket = (userId: string, openedAt: number) => ({
@@ -429,7 +437,9 @@ describe("somebody watching a fogged match", () => {
 
   it("opens on the map alone, told the match is fogged, with null for the board", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         const host = readHostSends(instance);
@@ -458,7 +468,9 @@ describe("somebody watching a fogged match", () => {
 
   it("is sent the clock as a turn ends, and not as a seat acts within it", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       try {
@@ -495,7 +507,9 @@ describe("somebody watching a fogged match", () => {
 
   it("is refused every reading of the past, and the match is not rebuilt to say so", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
@@ -532,7 +546,9 @@ describe("somebody watching a fogged match", () => {
 
   it("is still shown an open match's board on reading it back", async () => {
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
@@ -576,7 +592,9 @@ describe("somebody watching a fogged match", () => {
 
   it("is refused by the review when the host's own check lets the question through", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     // The host's early answer, which would spare the rebuild, says yes.
     vi.spyOn(WasmMatch.prototype, "showsWatchers").mockReturnValue(true);
     await runInDurableObject(stub, async (instance) => {
@@ -606,7 +624,9 @@ describe("somebody watching a fogged match", () => {
     // has to ask the engine on connecting and on every question of the past,
     // and never decide from the setup's fog flag.
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     const rule = vi.spyOn(WasmMatch.prototype, "showsWatchers").mockReturnValue(false);
     await runInDurableObject(stub, async (instance) => {
       try {
@@ -651,7 +671,9 @@ describe("somebody watching a fogged match", () => {
 describe("a match that is not set up yet", () => {
   it("refuses a question about its past as that question, and an order as an error", async () => {
     // The page reads an untied error as its own move refused, and undoes it.
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       const { ws, sent } = socket(0, "someone");
       for (const message of [
@@ -676,7 +698,9 @@ describe("a match that is not set up yet", () => {
 describe("an order a seat sends", () => {
   it("is taken only as the match writes it, and never as the host's timeout", async () => {
     const setup = fogSetup(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -720,7 +744,9 @@ describe("an order a seat sends", () => {
 
   it("is never needed to time a seat out: the host does that on its own way in", async () => {
     const setup = fogSetup(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -747,7 +773,9 @@ describe("what everyone connected is sent of one action", () => {
 
   it("is each message written once, and the board sent a watcher once", async () => {
     const setup = fogSetup(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         const host = readHostSends(instance);
@@ -833,7 +861,9 @@ describe("an answer to a seek", () => {
         const arrival = oracle.seek(latest, index, slotIndex)?.arrival;
         return arrival ? arrivalBoard(arrival) : null;
       };
-      const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+      const stub = exports.MatchDurableObject.get(
+        exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+      );
       try {
         await runInDurableObject(stub, async (instance) => {
           instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -875,7 +905,9 @@ describe("two people reading the same match back", () => {
     // Both seats read at once. Each one's step is one action on from their
     // own last answer, wherever the other left the review standing.
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
@@ -926,7 +958,9 @@ describe("the number a seek carries", () => {
 
   it("is said back on its answer and on its refusal, only to the socket that asked", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -996,7 +1030,9 @@ describe("a reader's place in the match's past", () => {
     // goes on: one action back from a later end is a jump, not a step over an
     // action the board is already past.
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events.slice(0, 3)) {
@@ -1030,7 +1066,9 @@ describe("a reader's place in the match's past", () => {
       ...base,
       players: [base.players[0]!, { ...base.players[1]!, userId: "user_os" }],
     };
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       try {
@@ -1069,7 +1107,9 @@ describe("a page of another build than the site's", () => {
 
   it("is told to reload, and sent nothing of the match", async () => {
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -1110,7 +1150,9 @@ describe("a page of another build than the site's", () => {
 
   it("is told to reload when the host wakes on a new build, unless it is of that build", async () => {
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -1159,7 +1201,9 @@ describe("a page of another build than the site's", () => {
 
   it("is told to reload, not answered, when it asks a host of a new build", async () => {
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -1184,7 +1228,9 @@ describe("a page of another build than the site's", () => {
 
   it("is answered on the same build, or by a dev host", async () => {
     const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       try {
         const host = readHostSends(instance);
@@ -1225,7 +1271,9 @@ async function withFogMatch(
   ) => Promise<void>,
 ) {
   const { setup, events } = playFogTurn(false);
-  const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+  const stub = exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+  );
   await runInDurableObject(stub, async (instance: MatchDurableObject, state) => {
     try {
       instance["appendEvent"]({ kind: "setup", payload: setup });

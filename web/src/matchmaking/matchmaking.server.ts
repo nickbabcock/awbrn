@@ -142,7 +142,7 @@ export async function startSeek(
   // Not a refusal: the row was just written, so its absence is the database's fault.
   if (!row) throw new Error("failed to save ranked seek");
 
-  await getMatchmakerStub(env.MATCHMAKERS, pool).kick(pool);
+  await getMatchmakerStub(pool).kick(pool);
   return { ...row, createdAt: row.createdAt.toISOString() };
 }
 
@@ -273,7 +273,7 @@ export async function updateRankedConfirmation(
       }
       // The decline is saved by now. A matchmaker that fails to pair the two
       // players again is not a reason to tell the player it failed.
-      await getMatchmakerStub(env.MATCHMAKERS, participant.pool)
+      await getMatchmakerStub(participant.pool)
         .kick(participant.pool)
         .catch((error: unknown) => {
           logFailure("matchmaking.wake_failed", { matchId }, error);

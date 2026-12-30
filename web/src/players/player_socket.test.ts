@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAuth } from "#/auth/auth.server.ts";
 import { forwardPlayerSocket } from "./player_socket.ts";
@@ -32,7 +32,7 @@ describe("a player socket upgrade in the worker", () => {
   });
 
   it("refuses a page that names no build before it asks who is signed in or wakes their object", async () => {
-    const wake = vi.spyOn(env.PLAYERS, "getByName");
+    const wake = vi.spyOn(exports.PlayerDurableObject, "getByName");
     const limit = vi.spyOn(env.WS_UPGRADE_RATE_LIMITER, "limit");
     // From before builds were named: refused outright, so it never opens a
     // socket to retry at once after. Past the check, it would be a 401.
@@ -46,7 +46,7 @@ describe("a player socket upgrade in the worker", () => {
     // A worker of the last build may serve a page of the next during a
     // rollout: it is not the one to tell that page to reload.
     expect((await forwardPlayerSocket(upgrade("?build=build-1"), "build-2")).status).toBe(401);
-    const wake = vi.spyOn(env.PLAYERS, "getByName");
+    const wake = vi.spyOn(exports.PlayerDurableObject, "getByName");
     const cookie = await signedIn();
     const response = await forwardPlayerSocket(upgrade("?build=build-1", cookie), "build-2");
     expect(response.status).toBe(101);

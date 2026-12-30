@@ -1,4 +1,4 @@
-import { env, waitUntil } from "cloudflare:workers";
+import { exports, waitUntil } from "cloudflare:workers";
 import { parseAwbwGame, parseAwbwUsername } from "./parsers";
 import { awbwMapDataSchema, type AwbwGameSnapshot, type AwbwMapData } from "./schemas";
 import { AWBW_GATEWAY_BUSY_HEADER, AWBW_REQUESTER_HEADER } from "./awbw_gateway";
@@ -243,7 +243,7 @@ async function fetchThroughGateway(
   requester: string,
   signal: AbortSignal,
 ): Promise<Response> {
-  const stub = env.AWBW_GATEWAY.getByName("global");
+  const stub = exports.AwbwGatewayDurableObject.getByName("global");
   return stub.fetch(`https://awbw-gateway/${kind}/${id}`, {
     headers: { [AWBW_REQUESTER_HEADER]: requester },
     signal,

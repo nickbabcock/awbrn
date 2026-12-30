@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 
 import type { PlayerDurableObject } from "./player_durable_object.ts";
 
@@ -16,13 +16,5 @@ export function playerDurableObjectName(userId: string): string {
  * right object straight away.
  */
 export function getPlayerStub(userId: string): PlayerStub {
-  return env.PLAYERS.getByName(playerDurableObjectName(userId));
-}
-
-/** The same object, reached from another durable object's bindings. */
-export function getPlayerStubFrom(
-  binding: DurableObjectNamespace<PlayerDurableObject>,
-  userId: string,
-): PlayerStub {
-  return binding.getByName(playerDurableObjectName(userId));
+  return exports.PlayerDurableObject.getByName(playerDurableObjectName(userId));
 }

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import map162795 from "../../../assets/maps/162795.json";
@@ -56,12 +56,14 @@ function turnsAfterPerson(setup: MatchSetup): StoredActionEvent[][] {
   return [[command], ...turnsInARow(game)];
 }
 
-type Host = ReturnType<typeof env.MATCHES.get>;
+type Host = ReturnType<typeof exports.MatchDurableObject.get>;
 
 /** Start a match as its creator's call does, but with the setup's own seed. */
 async function start(setup: MatchSetup): Promise<Host> {
   const { rngSeed, ...created } = setup;
-  const host = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+  const host = exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+  );
   await runInDurableObject(host, async (instance) => {
     vi.spyOn(crypto, "getRandomValues").mockImplementationOnce((bytes) => {
       (bytes as Uint8Array).set(rngSeed.match(/../g)!.map((byte) => Number.parseInt(byte, 16)));
@@ -114,7 +116,7 @@ function failNextTurn() {
   });
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 describe("the server's seats", () => {
   beforeEach(() => {
