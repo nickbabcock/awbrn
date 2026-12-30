@@ -3931,3 +3931,32 @@ fn the_race_improves_one_area_of_its_best_line() {
         orders.len()
     );
 }
+
+/// A try that takes the enemy headquarters replaces a line that waits on it.
+#[test]
+fn the_race_keeps_a_try_that_wins_the_match() {
+    use awvm::ruleset::{CommanderKind, UnitKind};
+    use awvm::semantic::Pos;
+    let (mut state, ours, theirs) = march_board(CommanderKind::Andy, CommanderKind::Andy);
+    let headquarters = Pos::new(9, 2);
+    add_unit(&mut state, UnitKind::Infantry, ours, headquarters);
+    for x in [6, 7, 8] {
+        add_unit(&mut state, UnitKind::MdTank, theirs, Pos::new(x, 4));
+    }
+    state.board.tile_mut(headquarters).capture_points = Some(5);
+    let unit = state.units.iter().find(|unit| unit.owner == ours).unwrap();
+    let cell = state.board.dimensions().cell_index(headquarters).unwrap();
+    let wait = Play::new(unit.id, cell, OrderKind::Wait);
+    let config = PlannerConfig::V10;
+    let duel = config.duel(2).unwrap();
+    let mut evaluator = Evaluator::new(config.eval_weights);
+    let mut replay = ReplayReader::new(config.replay_score, false);
+    let mut planner = probe_planner(&config, &mut evaluator, &mut replay, ours);
+    let mut session = Session::new(state);
+    let seed = planner
+        .line(&mut session, Generator::Seed, &[wait])
+        .unwrap();
+    assert!(matches!(seed.end_state.match_state, Match::Active { .. }));
+    let best = planner.race(&mut session, seed, Vec::new(), &duel);
+    assert!(matches!(best.end_state.match_state, Match::Finished { .. }));
+}

@@ -96,7 +96,7 @@ struct Rollout {
     chances: Option<f64>,
     /// The value of the rollout so far, from -1 to 1.
     value: f64,
-    /// The value after the first turn.
+    /// The value after the first turn, or of a line that ends the match.
     first: f64,
 }
 
@@ -313,7 +313,8 @@ impl TurnPlanner<'_> {
         });
         rollout.chances = value.map(|_| chances);
         rollout.value = value.map_or(-1.0, chance);
-        if rollout.turns == 1 {
+        // A line that ends the match plays no turn.
+        if rollout.turns <= 1 {
             rollout.first = rollout.value;
         }
     }
