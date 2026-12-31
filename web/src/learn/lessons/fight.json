@@ -243,22 +243,22 @@
     },
     {
       "id": "village",
-      "text": "Have two units at the cities on day 4",
-      "by": 4,
+      "text": "Capture two cities",
+      "by": 5,
       "when": {
-        "day": 4,
-        "units": {
-          "army": "red",
-          "in": [2, 3, 5, 5]
-        },
-        "min": 2
+        "own": [
+          [2, 3],
+          [4, 3],
+          [4, 5]
+        ],
+        "atLeast": 2
       },
       "hints": [
         {
           "say": [
             {
               "who": "nell",
-              "text": "Units take less damage in woods, and even less in cities. Put ours there and let Olaf come to us. I'll put the kettle on."
+              "text": "Only Infantry and Mechs can capture. Put each Infantry on a city and choose Capture, today and again tomorrow. Tanks can stand guard!"
             }
           ]
         },
@@ -266,10 +266,10 @@
           "say": [
             {
               "who": "nell",
-              "text": "Put foot soldiers in the marked city and in the village city just north of it. Then put a Tank in the woods beside each one."
+              "text": "The marked city is the safest one. Put an Infantry there and choose Capture, and do it again tomorrow. Send another to the city just east."
             }
           ],
-          "mark": [4, 5]
+          "mark": [2, 3]
         }
       ]
     },
@@ -349,7 +349,25 @@
         [
           {
             "who": "nell",
-            "text": "The unit you attack shoots back if it survives, so I like to go first! Each unit gets one order a day. When you're done, press End turn."
+            "text": "The unit you attack shoots back if it survives, so I like to go first! Next, put an Infantry on a city and choose Capture."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "half",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "The capture has started! A healthy Infantry needs two days, so leave it there and choose Capture again tomorrow."
           }
         ]
       ]
@@ -363,7 +381,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf wants our village! That's these three cities and the woods beside them. Have two units there on day 4, and it stays ours."
+            "text": "Each unit gets one order a day. When ours have all had one, press End turn. Let's own two of these cities before Olaf does!"
           }
         ]
       ]
@@ -457,7 +475,7 @@
         [
           {
             "who": "nell",
-            "text": "We held the village! Now park a unit on each of the two bridges. Hold both of them on day 6 or later, and you win!"
+            "text": "Two cities are ours! A hurt unit that starts its day on one gets 2 HP back. Now hold both bridges on day 6 or later, and you win!"
           }
         ]
       ]
@@ -560,7 +578,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf's army is here, so never mind that Infantry. Put two units in our village, on the three cities or the woods beside them, by day 4!"
+            "text": "Olaf's army is here, so never mind that Infantry. Put our own Infantry on two of the cities, and choose Capture today and tomorrow!"
           }
         ]
       ]

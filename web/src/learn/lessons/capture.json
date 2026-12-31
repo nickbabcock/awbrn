@@ -179,32 +179,6 @@
   ],
   "goals": [
     {
-      "id": "city",
-      "text": "Capture a city with the marked Infantry",
-      "when": {
-        "own": [[5, 4]]
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "A healthy Infantry needs two days to capture a city. Choose Capture today, leave it there, and choose Capture again tomorrow."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "Move an Infantry onto the marked city and choose Capture. Do exactly the same thing tomorrow. Simple plans are my favorite kind!"
-            }
-          ],
-          "mark": [5, 4]
-        }
-      ]
-    },
-    {
       "id": "town",
       "text": "Own three cities and build a unit",
       "when": {
@@ -283,7 +257,7 @@
         [
           {
             "who": "sami",
-            "text": "Only Infantry and Mechs can capture a city. Select the marked Infantry, move it onto the city just ahead, and choose Capture!"
+            "text": "Every city we own pays us, and that money builds Tanks! Select the marked Infantry, move it onto the city just ahead, and choose Capture."
           },
           {
             "who": "nell",
@@ -364,7 +338,15 @@
     {
       "id": "income",
       "when": {
-        "goal": "city"
+        "own": [
+          [5, 4],
+          [2, 3],
+          [5, 1],
+          [8, 5],
+          [8, 8],
+          [11, 6]
+        ],
+        "atLeast": 1
       },
       "say": [
         [
