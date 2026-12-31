@@ -5,8 +5,10 @@ import { vi } from "vitest";
 
 const testEnv = env as typeof env & { TEST_MIGRATIONS: D1Migration[] };
 
-// The files share a runtime. Each starts with no stored rows and loads its own
-// modules, so neither data nor a `vi.mock` passes from one file to the next.
+// The files share a runtime. Each starts with no stored rows, real globals and
+// modules of its own, so nothing passes from one file to the next.
+vi.useRealTimers();
+vi.unstubAllGlobals();
 vi.resetModules();
 await reset();
 await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);

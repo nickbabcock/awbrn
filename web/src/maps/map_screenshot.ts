@@ -41,7 +41,7 @@ export const MAP_SCREENSHOT_TILE_SIZE: Record<MapScreenshotKind, number> = {
  * The size of a picture, from the size of the map it draws.
  *
  * The full picture carries the terrain overhang as one more row above the
- * board; the small picture has no overhang. `map_screenshot.test.ts` holds the
+ * board; the small picture has no overhang. `map_screenshot.worker.test.ts` holds the
  * renderer to both.
  */
 export function mapScreenshotSize(

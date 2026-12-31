@@ -51,6 +51,7 @@ export default defineProject(async () => {
       // share a few. `test/reset.ts` clears what the last file left.
       isolate: false,
       maxWorkers: 4,
+      // Vitest asks for a group of its own where `maxWorkers` differs.
       sequence: { groupOrder: 1 },
       setupFiles: ["./test/reset.ts"],
     },
