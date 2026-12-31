@@ -249,7 +249,7 @@ export function armyFigures(entry: PlayerRosterEntry): { label: string; value: s
     { label: "Funds", value: funds, sign: "" },
     { label: "Income", value: income, sign: "+" },
     { label: "Units", value: unitCount, sign: "" },
-    { label: "Worth", value: unitValue, sign: "" },
+    { label: "Value", value: unitValue, sign: "" },
   ].flatMap(({ label, sign, value }) =>
     value === undefined ? [] : [{ label, value: `${sign}${formatFigure(value)}` }],
   );

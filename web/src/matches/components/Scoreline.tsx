@@ -8,7 +8,7 @@ import {
   powerName,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
-import { otherLabel } from "#/matches/components/Flank.tsx";
+import { ledgerWords, otherLabel } from "#/matches/components/Flank.tsx";
 import type { Flanks } from "#/matches/components/flanks.ts";
 import { TeamTag } from "#/matches/components/Teams.tsx";
 import { teamFromId } from "#/matches/teams.ts";
@@ -190,19 +190,26 @@ function Half({
           {team === null ? null : (
             <TeamTag isMine={team === viewerTeam} onInk size={18} team={team} />
           )}
+          {clock && !entry.eliminated ? (
+            <b className={css(styles.clock, isFar && styles.clockFar)}>
+              <VisuallyHidden>{clock.label}</VisuallyHidden>
+              <span
+                aria-hidden="true"
+                className={css(clock.pressure === "critical" && isOn && styles.critical)}
+              >
+                {clock.value}
+              </span>
+            </b>
+          ) : null}
         </span>
-      </span>
-      {clock && !entry.eliminated ? (
-        <b className={css(styles.clock)}>
-          <VisuallyHidden>{clock.label}</VisuallyHidden>
-          <span
-            aria-hidden="true"
-            className={css(clock.pressure === "critical" && isOn && styles.critical)}
-          >
-            {clock.value}
+        {entry.eliminated || view.isRecordOnly ? null : (
+          <span className={css({ display: "flex" }, styles.ledger)}>
+            {ledgerWords(entry).map((words) => (
+              <span key={words}>{words} </span>
+            ))}
           </span>
-        </b>
-      ) : null}
+        )}
+      </span>
     </button>
   );
 }
@@ -215,7 +222,7 @@ const styles = {
     flexGrow: "1",
     flexBasis: "0",
     minInlineSize: "0",
-    blockSize: "56px",
+    blockSize: "68px",
     padding: "0",
     paddingInlineEnd: "2",
     borderStyle: "none",
@@ -239,7 +246,7 @@ const styles = {
     placeItems: "center",
     flexShrink: "0",
     inlineSize: "52px",
-    blockSize: "56px",
+    blockSize: "68px",
     overflow: "hidden",
   }),
   turned: css.raw({ transform: "scaleX(-1)" }),
@@ -253,8 +260,9 @@ const styles = {
     minInlineSize: "0",
   }),
   textFar: css.raw({ alignItems: "flex-end" }),
-  underName: css.raw({ alignItems: "center", gap: "[5px]" }),
+  underName: css.raw({ alignItems: "center", gap: "[5px]", inlineSize: "100%" }),
   underNameFar: css.raw({ flexDirection: "row-reverse" }),
+  clockFar: css.raw({ marginInlineStart: "0", marginInlineEnd: "auto" }),
   name: css.raw({
     maxInlineSize: "100%",
     minInlineSize: "0",
@@ -276,8 +284,19 @@ const styles = {
     lineHeight: "0.95",
     whiteSpace: "nowrap",
   }),
+  ledger: css.raw({
+    gap: "1.5",
+    // As much as a narrow phone has room for beside the face.
+    fontSize: "[min(12px, 3vw)]",
+    fontStretch: "62%",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: "700",
+    lineHeight: "1.1",
+    whiteSpace: "nowrap",
+  }),
   clock: css.raw({
     flexShrink: "0",
+    marginInlineStart: "auto",
     fontSize: "[19px]",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",

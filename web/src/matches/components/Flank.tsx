@@ -3,10 +3,10 @@ import { CoArt } from "#/components/CoArt.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import {
   activateLabel,
+  armyFigures,
   ArmyFace,
   coName,
   coPower,
-  formatFigure,
   fundsOf,
   outMark,
   powerName,
@@ -81,9 +81,13 @@ export function ArmyFlank({
   const isOn = isLit ?? army.isActive;
   const team = teamFromId(entry.team);
   const funds = fundsOf(view);
-  const income = view.isRecordOnly ? undefined : entry.stats.income;
   // An army with nothing to spend and nothing to come is told of no money.
-  const hasMoney = funds !== null && (entry.stats.funds !== 0 || income !== 0);
+  const hasMoney = funds !== null && (entry.stats.funds !== 0 || entry.stats.income !== 0);
+  const ledger = view.isRecordOnly
+    ? []
+    : armyFigures(entry).filter(
+        ({ label }) => label !== "Funds" && (hasMoney || label !== "Income"),
+      );
   const speaks = words !== undefined;
   return (
     <section
@@ -165,19 +169,26 @@ export function ArmyFlank({
         </span>
         {entry.eliminated ? (
           <span className={css(styles.out)}>{fall?.reason ?? "Out"}</span>
-        ) : hasMoney ? (
-          <span className={css(styles.money)}>
-            <b key={funds} className={css(styles.figure)}>
-              <VisuallyHidden>Funds: </VisuallyHidden>
-              {funds}
-            </b>
-            {income === undefined ? null : (
-              <span key={`+${income}`} className={css(styles.figure, styles.income)}>
-                <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
-              </span>
-            )}
-          </span>
-        ) : null}
+        ) : (
+          <>
+            {hasMoney ? (
+              <b key={funds} className={css(styles.funds)}>
+                <VisuallyHidden>Funds: </VisuallyHidden>
+                {funds}
+              </b>
+            ) : null}
+            {ledger.length > 0 ? (
+              <dl className={css(styles.ledger)}>
+                {ledger.map(({ label, value }) => (
+                  <div key={label}>
+                    <dt className={css(styles.ledgerLabel)}>{label}</dt>
+                    <dd className={css(styles.ledgerFigure)}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+          </>
+        )}
       </div>
       {view.isRecordOnly || entry.eliminated ? null : (
         <PowerBlock entry={entry} gain={gain} power={power} />
@@ -366,8 +377,15 @@ export function OtherArmies({
                 >
                   {army.name}
                 </b>
-                <span className={css(styles.otherFigure)}>
-                  {entry.eliminated ? "Out" : (fundsOf(view) ?? entry.coName ?? "")}
+                <span className={css(styles.otherFigures)}>
+                  <span className={css(styles.otherFigure)}>
+                    {entry.eliminated ? "Out" : (fundsOf(view) ?? entry.coName ?? "")}
+                  </span>
+                  {entry.eliminated || view.isRecordOnly ? null : (
+                    <span className={css(styles.otherLedger)}>
+                      {ledgerWords(entry).join(" · ")}
+                    </span>
+                  )}
                 </span>
               </span>
               {team === null ? null : (
@@ -382,6 +400,17 @@ export function OtherArmies({
       })}
     </ol>
   );
+}
+
+/** `+3,000`, `12 units` and `40,000 value`: what the viewer is told of an army, in one line. */
+export function ledgerWords(entry: PlayerRosterEntry): string[] {
+  return armyFigures(entry)
+    .filter(({ label }) => label !== "Funds")
+    .map(({ label, value }) =>
+      label === "Income"
+        ? value
+        : `${value} ${label === "Units" && value === "1" ? "unit" : label.toLowerCase()}`,
+    );
 }
 
 /** An army named with its figures, for a cell that opens its sheet. */
@@ -623,22 +652,8 @@ const styles = {
     backgroundColor: "ink.900",
     color: "text",
   }),
-  // The funds and what the next turn adds to them.
-  money: css.raw({
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "baseline",
-    gap: "[4px 10px]",
+  funds: css.raw({
     marginBlockStart: { base: "2.5", _flankSide: "1.5" },
-    // Clear of the head's cut corner, or of the picture.
-    paddingInlineEnd: {
-      base: "[34px]",
-      _flankWide: "5",
-      _flankShorterRoomy: "[96px]",
-      _flankSide: "0",
-    },
-  }),
-  figure: css.raw({
     fontSize: { base: "[min(46px, 17cqi)]", _flankWide: "[72px]" },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
@@ -649,9 +664,29 @@ const styles = {
     animationDuration: "280ms",
     animationTimingFunction: "[cubic-bezier(.2, .8, .2, 1)]",
   }),
-  income: css.raw({
-    fontSize: { base: "[min(24px, 9cqi)]", _flankWide: "[34px]" },
-    fontWeight: "700",
+  // The three columns hold their places as the figures grow.
+  ledger: css.raw({
+    display: "grid",
+    gridTemplateColumns: "4fr 3fr 4fr",
+    gap: "2",
+    marginBlock: { base: "[10px 0]", _flankWide: "[18px 0]", _flankSide: "[8px 0]" },
+    // Clear of the head's cut corner, or of the picture.
+    paddingInlineEnd: { base: "[34px]", _flankShorterRoomy: "[96px]", _flankSide: "0" },
+  }),
+  ledgerLabel: css.raw({
+    fontSize: { base: "12", _flankWide: "15", _flankSide: "11" },
+    fontStretch: "75%",
+    fontWeight: "650",
+    lineHeight: "1.2",
+  }),
+  ledgerFigure: css.raw({
+    margin: "0",
+    fontSize: { base: "[min(20px, 7.5cqi)]", _flankWide: "[30px]", _flankSide: "15" },
+    fontStretch: "62%",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: "800",
+    lineHeight: "1",
+    whiteSpace: "nowrap",
   }),
   // Yours to use: the block turns to ink and stands out from the ground.
   // Held sideways it gives way and scrolls, so the keys under it never leave.
@@ -802,6 +837,17 @@ const styles = {
     fontSize: "14",
     fontStretch: "75%",
     fontWeight: "800",
+  }),
+  otherFigures: css.raw({ display: "flex", alignItems: "baseline", gap: "2" }),
+  otherLedger: css.raw({
+    display: { base: "inline", _flankSide: "none" },
+    overflow: "hidden",
+    fontSize: "13",
+    fontStretch: "75%",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: "600",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   }),
   otherClock: css.raw({
     textStyle: "figure",
