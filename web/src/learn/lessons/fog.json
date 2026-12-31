@@ -3,7 +3,7 @@
   "region": "Fog",
   "title": "Blackout",
   "speaker": "sonja",
-  "brief": "We're in fog. You can always see the land, but enemies stay hidden until one of our units gets close enough to see them.",
+  "brief": "In fog, enemies stay hidden until one of our units gets close.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -160,7 +160,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "Artillery can shoot three spaces, but it sees only one. Another unit has to find the enemy first. High ground is best."
+              "text": "Artillery shoots three spaces but sees only one. Another unit has to find the enemy first."
             }
           ]
         },
@@ -168,7 +168,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "Move an Infantry onto the marked mountain. Then select the Artillery next to it, don't move it, and fire at what you found."
+              "text": "Move an Infantry onto the marked mountain. Then Fire the Artillery without moving it."
             }
           ],
           "mark": [2, 3]
@@ -191,7 +191,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "Look with one unit, then shoot with another. Send a foot soldier up to the trees, and let the Artillery fire at whatever it finds."
+              "text": "Look with one unit, then shoot with another. Send a foot soldier up to the trees."
             }
           ]
         },
@@ -199,7 +199,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "Put one foot soldier on the marked tile and another two spaces south of it. They're the lookouts. Keep both Artillery behind them."
+              "text": "Put a foot soldier on the marked tile and another two spaces south. Keep the Artillery behind."
             }
           ],
           "mark": [4, 4]
@@ -214,7 +214,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "Send the Recon ahead of everybody else. It sees five spaces, more than any other unit we have. Woods still hide things, so I count trees."
+              "text": "Send the Recon first. It sees five spaces, more than any other unit we have."
             }
           ]
         },
@@ -222,7 +222,7 @@
           "say": [
             {
               "who": "sonja",
-              "text": "The marked building is their headquarters. Bring a foot soldier to capture it, and check for an Artillery hidden nearby."
+              "text": "Bring a foot soldier to the marked headquarters. Watch for an Artillery hidden nearby."
             }
           ],
           "mark": [12, 1]
@@ -240,7 +240,7 @@
         [
           {
             "who": "sonja",
-            "text": "In fog, enemies stay hidden until a unit gets close enough to see them. Infantry sees farther from a mountain, so move the marked one up!"
+            "text": "Fog hides enemies until we get close. Infantry sees farther from a mountain, so climb!"
           }
         ]
       ]
@@ -258,11 +258,11 @@
         [
           {
             "who": "sonja",
-            "text": "There's an enemy Artillery! Ours can shoot three spaces but see only one, so it needed a lookout. Now it can fire."
+            "text": "An enemy Artillery! We can see it now, so ours can fire."
           },
           {
             "who": "kanbei",
-            "text": "My daughter found the enemy by LOOKING first! Brilliant! I must try it!"
+            "text": "My daughter LOOKED first! Brilliant! I must try it!"
           }
         ]
       ]
@@ -276,7 +276,7 @@
         [
           {
             "who": "sonja",
-            "text": "More enemies will come through the woods. We can't see a unit in woods unless we're right next to it. It works the same for ours."
+            "text": "More are coming through the woods. We can't see a unit there until we're right next to it."
           }
         ]
       ]
@@ -293,13 +293,13 @@
         [
           {
             "who": "sonja",
-            "text": "Our unit bumped into an enemy it couldn't see, so it had to stop. It can't do anything else today. That's called an ambush."
+            "text": "Our unit bumped into a hidden enemy, so its day is over. That's called an ambush."
           }
         ],
         [
           {
             "who": "sonja",
-            "text": "That's an ambush: a hidden enemy was in the way, and our unit lost its order. Send the Recon first. It sees five spaces."
+            "text": "Another ambush. Send the Recon first. It sees five spaces."
           }
         ]
       ]
@@ -317,11 +317,11 @@
         [
           {
             "who": "kanbei",
-            "text": "We have lost a brave unit. I shall remember it at dawn!"
+            "text": "We have lost a brave unit!"
           },
           {
             "who": "sonja",
-            "text": "Look with one unit, Father, then shoot with another. Woods hide a unit until we're right next to it."
+            "text": "Look with one unit, Father, then shoot with another."
           }
         ]
       ]
@@ -335,7 +335,7 @@
         [
           {
             "who": "sonja",
-            "text": "Three enemy units are gone! Olaf's headquarters is in the northeast. Take the north road or go around the south, and capture it."
+            "text": "Three enemies are gone! Now capture Olaf's headquarters in the northeast."
           }
         ]
       ]
@@ -349,7 +349,7 @@
         [
           {
             "who": "olaf",
-            "text": "Who turned on this fog? I cannot see you EITHER! I shouted at a tree for ten minutes, and it did not even salute!"
+            "text": "Who turned on this fog? I shouted at a tree for ten minutes!"
           }
         ]
       ]
@@ -368,7 +368,7 @@
         [
           {
             "who": "olaf",
-            "text": "Somebody is capturing my HEADQUARTERS! I cannot see who it is! It is YOU, is it not?"
+            "text": "Somebody is capturing my HEADQUARTERS! It is YOU, is it not?"
           }
         ]
       ]
@@ -379,7 +379,7 @@
         [
           {
             "who": "sonja",
-            "text": "You found their headquarters in the fog and captured it! It went exactly as I calculated, except for the part where Father sang."
+            "text": "You found their headquarters in the fog! It went exactly as I calculated."
           },
           {
             "who": "kanbei",
@@ -394,7 +394,7 @@
         [
           {
             "who": "sonja",
-            "text": "That was their last unit, so we've won. I predicted you'd find most of them in this fog, not all of them. I'm annoyed."
+            "text": "That was their last unit, so we've won. I hadn't predicted that. I'm annoyed."
           },
           {
             "who": "kanbei",
@@ -409,7 +409,7 @@
         [
           {
             "who": "olaf",
-            "text": "I could not see you, and I was STILL nervous! You are becoming a real problem! Next time I shall wear my very best boots!"
+            "text": "I could not see you, and I was STILL nervous!"
           }
         ]
       ]
@@ -427,7 +427,7 @@
         [
           {
             "who": "sonja",
-            "text": "We can't fire at an enemy we can't see. Send another unit forward to look first. Then this Artillery can fire."
+            "text": "We can't fire at an enemy we can't see. Send another unit forward to look first."
           }
         ]
       ]
@@ -446,7 +446,7 @@
         [
           {
             "who": "sonja",
-            "text": "We've lost more units, so let's slow down. Look with one unit, then shoot with another. I'm keeping a list of trees I don't trust."
+            "text": "We've lost more units, so let's slow down. Look with one unit, then shoot with another."
           }
         ]
       ]
@@ -457,13 +457,13 @@
         [
           {
             "who": "sonja",
-            "text": "They found us before we found them. Put lookouts in front, keep the Artillery behind them, and let Olaf walk into our shots."
+            "text": "They found us first. Put lookouts in front, and keep the Artillery behind them."
           }
         ],
         [
           {
             "who": "sonja",
-            "text": "We lost, and I hadn't planned for that. Move one unit, see what it finds, and then decide about the next one. Father, no charging."
+            "text": "We lost. Move one unit, see what it finds, and then decide. Father, no charging."
           }
         ]
       ]
@@ -474,7 +474,7 @@
         [
           {
             "who": "sonja",
-            "text": "The enemy won't wait for us to look, so they're coming through the woods. Use foot soldiers as lookouts, and destroy what they find."
+            "text": "They're coming through the woods. Use foot soldiers as lookouts, and destroy what they find."
           }
         ]
       ]
@@ -485,7 +485,7 @@
         [
           {
             "who": "olaf",
-            "text": "I WON, and I could not see a thing! Is the student all right? I ask only because I am so very mean!"
+            "text": "I WON, and I could not see a thing!"
           }
         ]
       ]
@@ -496,7 +496,7 @@
         [
           {
             "who": "sonja",
-            "text": "That order is undone, and the fog is back. You still remember what you saw out there, though. I'd call that research."
+            "text": "That order is undone. You still remember what you saw, though. I'd call that research."
           }
         ]
       ]
@@ -507,7 +507,7 @@
         [
           {
             "who": "sonja",
-            "text": "We're back on an earlier morning, and the fog hides the same places. Use what you learned. I've put it all in my notes."
+            "text": "We're back on an earlier morning. Use what you learned. I took notes."
           }
         ]
       ]

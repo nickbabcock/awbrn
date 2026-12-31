@@ -3,7 +3,7 @@
   "region": "Olaf's headquarters",
   "title": "Olaf's last stand",
   "speaker": "nell",
-  "brief": "This is a real match, and it's perfectly even. You and Olaf have the same units, the same money and the same land.",
+  "brief": "A real match, and a fair one: same units, same money, same land.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -92,11 +92,11 @@
         [
           {
             "who": "nell",
-            "text": "This is a real match, and it's perfectly even. Capture Olaf's headquarters or destroy his whole army. I'll try very hard not to help!"
+            "text": "A real match, and a fair one! Capture Olaf's headquarters or destroy his army."
           },
           {
             "who": "olaf",
-            "text": "Now you face the GREAT Olaf, in his best boots, in front of everyone! I did not sleep at all!"
+            "text": "Now you face the GREAT Olaf! I did not sleep at all!"
           }
         ]
       ]
@@ -119,7 +119,7 @@
         [
           {
             "who": "max",
-            "text": "You built a Tank! That's exactly what I would've done! I'm not crying, that's sweat!"
+            "text": "You built a Tank! I'm not crying, that's sweat!"
           }
         ]
       ]
@@ -143,7 +143,7 @@
         [
           {
             "who": "max",
-            "text": "I would've built a Tank. But hey, foot soldiers capture cities, and cities pay for Tanks. So this is a Tank that takes longer!"
+            "text": "Not a Tank? Fine. Foot soldiers capture cities, and cities pay for Tanks!"
           }
         ]
       ]
@@ -163,7 +163,7 @@
         [
           {
             "who": "olaf",
-            "text": "You destroyed my Tank! That was a clean, clever, well-planned... I mean, it was AWFUL! Awful!"
+            "text": "My Tank! That was a clean, clever... I mean, it was AWFUL!"
           }
         ]
       ]
@@ -182,7 +182,7 @@
         [
           {
             "who": "olaf",
-            "text": "I destroyed your Tank! It fought very bravely, and I took off my hat. For the BREEZE!"
+            "text": "I destroyed your Tank! I took off my hat. For the BREEZE!"
           }
         ]
       ]
@@ -206,11 +206,11 @@
         [
           {
             "who": "sami",
-            "text": "You own four of the eight cities you're both fighting over! They pay 4,000 a day, and foot soldiers did it. Chocolate for all of them!"
+            "text": "You own four of these eight cities! That's 4,000 a day. Chocolate for everyone!"
           },
           {
             "who": "olaf",
-            "text": "You own FOUR cities? In my day, students were polite and lost!"
+            "text": "FOUR? In my day, students were polite and lost!"
           }
         ]
       ]
@@ -228,11 +228,11 @@
         [
           {
             "who": "olaf",
-            "text": "Behold, SNOW! Until my next turn, crossing open plains takes your Tanks twice as much movement!"
+            "text": "Behold, SNOW! Your Tanks will crawl across the plains!"
           },
           {
             "who": "nell",
-            "text": "Snow doesn't slow anybody on the roads, Olaf."
+            "text": "Not on the roads, Olaf."
           },
           {
             "who": "olaf",
@@ -260,7 +260,7 @@
         [
           {
             "who": "grit",
-            "text": "Olaf's down to three units or fewer, partner. Finish up nice and easy. I'd like to be home for supper."
+            "text": "Olaf's almost out of units, partner. I'd like to be home for supper."
           }
         ]
       ]
@@ -279,7 +279,7 @@
         [
           {
             "who": "olaf",
-            "text": "A soldier is capturing my headquarters! If that finishes, I lose the match! Grit, wake UP!"
+            "text": "A soldier is capturing my headquarters! Grit, wake UP!"
           }
         ]
       ]
@@ -298,7 +298,7 @@
         [
           {
             "who": "nell",
-            "text": "You lost a unit, and that happens in every match. Keep building at your Base. Olaf has lost plenty of battles, and he still shows up!"
+            "text": "You lost a unit, and that happens in every match. Keep building at your Base."
           }
         ]
       ]
@@ -309,21 +309,21 @@
         [
           {
             "who": "olaf",
-            "text": "I WON! Please play again. Nobody else gives me this much trouble, and it was the best day I have had all year!"
+            "text": "I WON! Please play again. It was the best day I have had all year!"
           },
           {
             "who": "nell",
-            "text": "You had him worried! Take more cities in the first few days, so you can build more than he can. Shall we play again?"
+            "text": "You had him worried! Take more cities in the first few days."
           }
         ],
         [
           {
             "who": "olaf",
-            "text": "Another win for the GREAT Olaf! You came closer than you think. I chewed through a glove!"
+            "text": "The GREAT Olaf wins again! I chewed through a glove!"
           },
           {
             "who": "nell",
-            "text": "Keep one unit near your headquarters, and repair your hurt Tanks in cities you own. You can beat him, I know it!"
+            "text": "Keep one unit near your headquarters. You can beat him!"
           }
         ]
       ]
@@ -334,7 +334,7 @@
         [
           {
             "who": "nell",
-            "text": "That order is undone. Olaf didn't notice, he's busy polishing his boots."
+            "text": "That order is undone. Olaf didn't notice, he's polishing his boots."
           }
         ]
       ]
@@ -345,7 +345,7 @@
         [
           {
             "who": "nell",
-            "text": "We're back on the first morning, and the whole match is still ahead of you. I've made a fresh pot of tea."
+            "text": "We're back on the first morning. I've made a fresh pot of tea."
           }
         ]
       ]
@@ -356,7 +356,7 @@
         [
           {
             "who": "nell",
-            "text": "You captured Olaf's headquarters without any hints! You're ready for real people now. Luck changes each hit a little there!"
+            "text": "You did it without any hints! You're ready for real people now."
           }
         ]
       ]
@@ -367,7 +367,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf has no units left, and you had no hints! You're ready for real people now. Luck changes each hit a little there!"
+            "text": "Olaf has no units left! You're ready for real people now."
           }
         ]
       ]
@@ -378,7 +378,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have no excuse this time, Commander. You were simply BETTER than me today. Now press Rematch, because I want ANOTHER try!"
+            "text": "You were simply BETTER than me today. Now press Rematch, because I want ANOTHER try!"
           }
         ]
       ]

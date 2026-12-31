@@ -206,7 +206,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "Load both soldiers first, then sail. The boat can let them both off when it lands, and it's all done in one day."
+              "text": "Load both soldiers first, then sail. The boat can drop them both off the same day."
             }
           ]
         },
@@ -214,7 +214,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "Move the Infantry and the Mech onto the Black Boat and choose Load for each. Then sail to the marked beach and choose Unload twice."
+              "text": "Load the Infantry and the Mech, sail to the marked beach, and choose Unload twice."
             }
           ],
           "mark": [10, 2]
@@ -238,7 +238,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "The Tank needs the Lander, not the Black Boat. They have to meet at a beach or a Port. Send the Cruiser ahead to look for that Sub!"
+              "text": "The Tank needs the Lander, not the Black Boat. They have to meet at a beach or a Port."
             }
           ]
         },
@@ -246,7 +246,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "Bring the Lander to the marked beach and drive the Tank toward it. Once the Tank's aboard, sail across and choose Unload."
+              "text": "Bring the Lander to the marked beach and load the Tank. Then sail across and Unload."
             }
           ],
           "mark": [5, 5]
@@ -261,7 +261,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "Our Port can build ships, and we've got the money. If a soldier's still waiting on our side, send the Black Boat back for them."
+              "text": "Our Port can build ships. If a soldier's still on our side, send the Black Boat back."
             }
           ]
         },
@@ -269,7 +269,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "The marked building is Olaf's headquarters. The short way is the beach to its southwest. Land right beside the Artillery there."
+              "text": "The marked building is Olaf's headquarters. Land on the beach to its southwest."
             }
           ],
           "mark": [13, 6]
@@ -287,7 +287,7 @@
         [
           {
             "who": "drake",
-            "text": "Ahoy! Move the marked Infantry onto the Black Boat and choose Load. Then do the same with the Mech, because it carries two soldiers."
+            "text": "Ahoy! Move the marked Infantry onto the Black Boat and choose Load. Then load the Mech."
           }
         ]
       ]
@@ -306,7 +306,7 @@
         [
           {
             "who": "drake",
-            "text": "Two soldiers aboard, so the Black Boat is full! Sail to a beach on the far shore, and choose Unload for each. It all fits in one day."
+            "text": "The Black Boat holds two soldiers, so it's full! Sail to the far beach and Unload both."
           }
         ]
       ]
@@ -324,7 +324,7 @@
         [
           {
             "who": "drake",
-            "text": "Dry feet, well done! Getting off never uses up the boat's order. The soldier who lands is finished for today, though."
+            "text": "Dry feet, well done! A soldier who lands is finished for today."
           }
         ]
       ]
@@ -338,7 +338,7 @@
         [
           {
             "who": "drake",
-            "text": "Now for the Tank! A Lander carries any two ground units, but only from a beach or a Port to another. If it sinks, they sink with it!"
+            "text": "Now the Tank! A Lander carries any two ground units, from a beach or a Port."
           }
         ]
       ]
@@ -352,7 +352,7 @@
         [
           {
             "who": "olaf",
-            "text": "I hate boats! They wobble! And there is NO Sub of mine hiding in that water, so do not send your Cruiser to look for it!"
+            "text": "I hate boats! And there is NO Sub of mine hiding in that water!"
           }
         ]
       ]
@@ -390,11 +390,11 @@
         [
           {
             "who": "eagle",
-            "text": "There's Olaf's Sub! My airplanes never sneak about like that!"
+            "text": "There's Olaf's Sub!"
           },
           {
             "who": "drake",
-            "text": "We can see a dived Sub only from right beside it, and only a Cruiser or another Sub can hit it. Good thing we brought a Cruiser!"
+            "text": "A dived Sub shows only from right beside it. Our Cruiser can hit it!"
           }
         ]
       ]
@@ -408,7 +408,7 @@
         [
           {
             "who": "drake",
-            "text": "The Tank's ashore! There's a Com Tower and a city up north, and Olaf's headquarters is down south. Go whichever way you like!"
+            "text": "The Tank's ashore! Olaf's headquarters is south, and there's a Com Tower up north."
           }
         ]
       ]
@@ -427,7 +427,7 @@
         [
           {
             "who": "olaf",
-            "text": "A soldier is dripping seawater all over my HEADQUARTERS! He is capturing it! And I just had the carpets cleaned!"
+            "text": "A soldier is dripping all over my HEADQUARTERS! I just had the carpets cleaned!"
           }
         ]
       ]
@@ -444,13 +444,13 @@
         [
           {
             "who": "drake",
-            "text": "Whoa, not the Tank! A Black Boat only carries Infantry and Mechs, two at a time. Anything heavier and we're all swimming!"
+            "text": "Whoa, not the Tank! A Black Boat carries only Infantry and Mechs, two at a time."
           }
         ],
         [
           {
             "who": "drake",
-            "text": "I love that you believe in my little boat, but it can't carry a Tank! Take it to the Lander, because that carries any ground unit."
+            "text": "My little boat can't carry a Tank! Take it to the Lander."
           }
         ]
       ]
@@ -467,7 +467,7 @@
         [
           {
             "who": "drake",
-            "text": "Not the Artillery, friend! A Black Boat only carries Infantry and Mechs. The Lander has room for it, right next to the Tank."
+            "text": "Not the Artillery, friend! A Black Boat carries only Infantry and Mechs. Try the Lander."
           }
         ]
       ]
@@ -484,7 +484,7 @@
         [
           {
             "who": "drake",
-            "text": "Sorry, friend, the Black Boat's full! It holds two soldiers and no more. This one can catch the next trip."
+            "text": "Sorry, friend, the Black Boat's full! It holds two soldiers and no more."
           }
         ]
       ]
@@ -495,7 +495,7 @@
         [
           {
             "who": "drake",
-            "text": "You crossed the sea and captured the headquarters! That was smooth sailing, and I only fell overboard once. Stew for everybody!"
+            "text": "You crossed the sea and took the headquarters! Stew for everybody!"
           }
         ]
       ]
@@ -506,7 +506,7 @@
         [
           {
             "who": "drake",
-            "text": "Olaf's got nothing left, on land or at sea, so that's the win! I'd call you captain, but then I'd have to swab the deck."
+            "text": "Olaf's got nothing left, on land or at sea, so that's the win!"
           }
         ]
       ]
@@ -517,7 +517,7 @@
         [
           {
             "who": "olaf",
-            "text": "You crossed a whole SEA just to beat me? Nobody has gone to so much trouble for me in years! I mean... curse you!"
+            "text": "You crossed a whole SEA just to beat me? I am touched! I mean... curse you!"
           }
         ]
       ]
@@ -536,13 +536,13 @@
         [
           {
             "who": "drake",
-            "text": "We lost a unit on the far shore. It's lonely over there! Bring more help across, so nobody has to fight alone."
+            "text": "We lost a unit over there. Bring more help across, so nobody fights alone."
           }
         ],
         [
           {
             "who": "drake",
-            "text": "That unit's gone, I'm afraid. Keep your landing party together, and send the boats back for whoever's still waiting."
+            "text": "That unit's gone, I'm afraid. Keep your landing party together."
           }
         ]
       ]
@@ -553,13 +553,13 @@
         [
           {
             "who": "drake",
-            "text": "That's the battle gone, and I've had a few of those myself. Send the Cruiser ahead of the other ships next time, to find that Sub."
+            "text": "That's the battle gone. Send the Cruiser ahead next time, to find that Sub."
           }
         ],
         [
           {
             "who": "drake",
-            "text": "Well, the tide turned on us! Get more units across before you pick a fight. A big landing party is a happy one."
+            "text": "Well, the tide turned on us! Get more units across before you pick a fight."
           }
         ]
       ]
@@ -570,7 +570,7 @@
         [
           {
             "who": "drake",
-            "text": "No Tank ashore yet? Then let's go with what we've got! A foot soldier can still capture Olaf's headquarters, so keep yours safe."
+            "text": "No Tank ashore yet? Then go with what we've got! A foot soldier can still win this."
           }
         ]
       ]
@@ -581,7 +581,7 @@
         [
           {
             "who": "olaf",
-            "text": "The sea has defeated you, and I helped! Will you be trying again? I must know whether to unpack my BUCKET!"
+            "text": "The sea has defeated you! Should I unpack my BUCKET?"
           }
         ]
       ]
@@ -592,7 +592,7 @@
         [
           {
             "who": "drake",
-            "text": "That order's undone, and the tide's right where it was. Take another run at it, no rush!"
+            "text": "That order's undone, and the tide's right where it was. No rush!"
           }
         ]
       ]
@@ -603,7 +603,7 @@
         [
           {
             "who": "drake",
-            "text": "We're back on an earlier morning, with every ship afloat again. If you need me, I'll be having my second first breakfast."
+            "text": "We're back on an earlier morning. Time for my second first breakfast!"
           }
         ]
       ]

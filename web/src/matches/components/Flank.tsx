@@ -498,7 +498,7 @@ const styles = {
   // The picture gives way before the words do.
   headSpeaking: css.raw({ flexShrink: "1", minBlockSize: { base: "0", _flankShorterRoomy: "0" } }),
   standSpeaking: css.raw({
-    flexShrink: "[99]",
+    flexShrink: "[9999]",
     minBlockSize: "64px",
     blockSize: {
       base: "42cqh",

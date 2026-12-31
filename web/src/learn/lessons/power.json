@@ -253,7 +253,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "Our meter's full enough for Hyper Repair! Press it, and every hurt unit gets up to 2 HP back. Healthy units hit harder!"
+              "text": "Press Hyper Repair! Every hurt unit gets up to 2 HP back, and every unit hits harder."
             }
           ]
         },
@@ -261,7 +261,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "Press Hyper Repair now, and then attack. Or keep fighting until Hyper Upgrade is ready! It costs twice as much and fixes up to 5 HP."
+              "text": "Use Hyper Repair now, or keep fighting until Hyper Upgrade is ready. It fixes up to 5 HP."
             }
           ]
         }
@@ -282,7 +282,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "There's one Com Tower in the north and one in the south. Send an Infantry or a Mech to capture one, just like a city!"
+              "text": "There's a Com Tower in the north and one in the south. Capture one, just like a city!"
             }
           ]
         },
@@ -290,7 +290,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "The marked building is a Com Tower! Move a foot soldier onto it and choose Capture, then choose Capture again the next day."
+              "text": "Move a foot soldier onto the marked Com Tower and choose Capture, two days in a row."
             }
           ],
           "mark": [8, 7]
@@ -305,7 +305,7 @@
           "say": [
             {
               "who": "max",
-              "text": "Fighting fills the meter again. When a power's ready, use it on the day you attack, because everybody hits harder!"
+              "text": "Fighting fills the meter again. Use your next power on the day you attack!"
             }
           ]
         },
@@ -313,7 +313,7 @@
           "say": [
             {
               "who": "max",
-              "text": "The marked building is Olaf's headquarters! Clear it with Tanks, then send in a foot soldier. That's a plan, and I made it!"
+              "text": "The marked building is Olaf's headquarters! Clear it with Tanks, then send a foot soldier."
             }
           ],
           "mark": [12, 1]
@@ -331,7 +331,7 @@
         [
           {
             "who": "andy",
-            "text": "Everybody's banged up! Our power meter's full enough for Hyper Repair, which gives every unit up to 2 HP back. I vote for the button!"
+            "text": "Everybody's banged up! Press Hyper Repair, and every unit gets up to 2 HP back!"
           }
         ]
       ]
@@ -347,7 +347,7 @@
         [
           {
             "who": "andy",
-            "text": "Fighting is what fills the power meter! Hitting them fills it, and getting hit fills it even faster. It stops while a power is running."
+            "text": "Fighting fills the power meter! Getting hit fills it even faster."
           }
         ]
       ]
@@ -361,7 +361,7 @@
         [
           {
             "who": "andy",
-            "text": "Woohoo! Hyper Repair gave each hurt unit up to 2 HP back! And until our next turn, all our units hit harder and take less damage!"
+            "text": "Woohoo! Up to 2 HP back for everyone! And we hit harder until our next turn!"
           }
         ]
       ]
@@ -375,7 +375,7 @@
         [
           {
             "who": "andy",
-            "text": "Hyper Upgrade is the BIG one! Everybody gets up to 5 HP back, moves one space farther, and hits harder until our next turn!"
+            "text": "That's the BIG one! Up to 5 HP back, one more space to move, and we hit harder!"
           }
         ]
       ]
@@ -389,7 +389,7 @@
         [
           {
             "who": "andy",
-            "text": "Let's go capture one of those Com Towers! While we own one, every unit we have attacks 10 percent harder. And they're really tall!"
+            "text": "Let's capture a Com Tower! With one, all our units attack 10 percent harder."
           }
         ]
       ]
@@ -403,7 +403,7 @@
         [
           {
             "who": "max",
-            "text": "Every time you use a power, the next one costs more. So wait until lots of units need it! Ow, I think I just had a strategy."
+            "text": "Each time you use a power, the next one costs more. So wait until lots of units need it!"
           }
         ]
       ]
@@ -417,7 +417,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have a power meter too! When mine is ready, it will SNOW, and you will all wish for boots like these!"
+            "text": "I have a power meter too! When mine is ready, it will SNOW!"
           }
         ]
       ]
@@ -435,7 +435,7 @@
         [
           {
             "who": "andy",
-            "text": "We've got a Com Tower! Now every unit we have attacks 10 percent harder, even the ones that can't see it! It doesn't pay us, though."
+            "text": "We've got a Com Tower! All our units attack 10 percent harder now!"
           }
         ]
       ]
@@ -449,11 +449,11 @@
         [
           {
             "who": "max",
-            "text": "We've got a tower, so let's roll! Next stop, Olaf's headquarters!"
+            "text": "Next stop, Olaf's headquarters! Let's roll!"
           },
           {
             "who": "andy",
-            "text": "Or we wait until a power is ready, and then attack! You pick. I'll hold the wrench."
+            "text": "Or wait for a power, and then attack! You pick."
           }
         ]
       ]
@@ -472,7 +472,7 @@
         [
           {
             "who": "olaf",
-            "text": "Your soldier is taking down the flag on my HEADQUARTERS! Stop that! I ironed it this morning!"
+            "text": "Stop taking down the flag on my HEADQUARTERS! I ironed it this morning!"
           }
         ]
       ]
@@ -490,7 +490,7 @@
         [
           {
             "who": "olaf",
-            "text": "Behold, SNOW! Until my next turn, crossing open plains takes your Tanks twice as much movement. Mine do not mind it at all!"
+            "text": "Behold, SNOW! Your Tanks will crawl across the plains!"
           },
           {
             "who": "max",
@@ -505,7 +505,7 @@
         [
           {
             "who": "andy",
-            "text": "We captured the headquarters! We won! I pressed the button, everything got fixed, and I still don't know how it works!"
+            "text": "We captured the headquarters! I pressed the button, and everything got fixed!"
           }
         ]
       ]
@@ -516,7 +516,7 @@
         [
           {
             "who": "andy",
-            "text": "Olaf's all out of units, so we win! I counted twice to be sure. The second time I got the same number, and that never happens!"
+            "text": "Olaf's all out of units, so we win! I counted twice!"
           }
         ]
       ]
@@ -527,7 +527,7 @@
         [
           {
             "who": "olaf",
-            "text": "You pressed one button, and your whole army felt better! That is not fair! I demand that you press it for MY army too!"
+            "text": "You pressed one button, and your whole army felt better! That is not fair!"
           }
         ]
       ]
@@ -545,13 +545,13 @@
         [
           {
             "who": "andy",
-            "text": "Oh no, we lost a unit! I can fix almost anything, but not that. Use a power while they're hurt, before it's too late!"
+            "text": "Oh no, we lost a unit! I can't fix that. Use a power while they're only hurt!"
           }
         ],
         [
           {
             "who": "max",
-            "text": "They destroyed one of our units! Nobody does that to my team! Pull the hurt ones back, use the power, and then hit 'em with everything!"
+            "text": "Nobody does that to my team! Pull the hurt ones back, use the power, and then hit 'em!"
           }
         ]
       ]
@@ -562,13 +562,13 @@
         [
           {
             "who": "andy",
-            "text": "Aw, we lost! I fell asleep, so that's on me. Let's use the power when most of our units are hurt, right before we attack!"
+            "text": "Aw, we lost! Let's use the power when most of our units are hurt, right before we attack!"
           }
         ],
         [
           {
             "who": "max",
-            "text": "They beat us, and I hate that! Don't attack one at a time like I do. Fix everybody with the power, then go in together!"
+            "text": "They beat us! Don't attack one at a time like I do. Go in together!"
           }
         ]
       ]
@@ -579,7 +579,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have won! I was so nervous that I could not look! I mean, I was so CONFIDENT that I did not need to!"
+            "text": "I have won! I was so nervous that I could not look!"
           }
         ]
       ]
@@ -590,7 +590,7 @@
         [
           {
             "who": "andy",
-            "text": "Whoa, that order's undone, and the meter's back where it was too! I'd love to take that apart and see how it works!"
+            "text": "Whoa, that order's undone! The meter went back, too!"
           }
         ]
       ]
@@ -601,7 +601,7 @@
         [
           {
             "who": "andy",
-            "text": "We're back on an earlier morning! The HP and the meter are what they were then. I even get to have breakfast twice!"
+            "text": "We're back on an earlier morning! I get to have breakfast twice!"
           }
         ]
       ]

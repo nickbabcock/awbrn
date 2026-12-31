@@ -208,7 +208,7 @@
           "say": [
             {
               "who": "sami",
-              "text": "Send each foot soldier to a different city, and drive the Tanks in front of them. Then spend our money at the Base!"
+              "text": "Send each foot soldier to a different city, with the Tanks in front. Then build at the Base!"
             }
           ]
         },
@@ -216,7 +216,7 @@
           "say": [
             {
               "who": "sami",
-              "text": "The marked city is a long way from Olaf's army. Send an Infantry to capture it. Then select our empty Base and build a unit."
+              "text": "Send an Infantry to capture the marked city. Then select our empty Base and build a unit."
             }
           ],
           "mark": [5, 1]
@@ -231,7 +231,7 @@
           "say": [
             {
               "who": "sami",
-              "text": "Tanks can clear the road, but only a foot soldier can capture. Send both to Olaf's headquarters together. That's teamwork!"
+              "text": "Tanks clear the road, and a foot soldier captures. Send both to Olaf's headquarters!"
             }
           ]
         },
@@ -239,7 +239,7 @@
           "say": [
             {
               "who": "sami",
-              "text": "The marked building is Olaf's headquarters. A healthy Infantry needs two days on it, and a hurt one needs longer. Guard it!"
+              "text": "The marked building is Olaf's headquarters. A healthy Infantry captures it in two days."
             }
           ],
           "mark": [10, 0]
@@ -257,11 +257,11 @@
         [
           {
             "who": "sami",
-            "text": "Every city we own pays us, and that money builds Tanks! Select the marked Infantry, move it onto the city just ahead, and choose Capture."
+            "text": "Cities pay us, and money builds Tanks! Move the marked Infantry onto the city ahead and Capture."
           },
           {
             "who": "nell",
-            "text": "Sami was my best student. She still hands in homework, and I stopped assigning it years ago!"
+            "text": "Sami was my best student. She still hands in homework!"
           }
         ]
       ]
@@ -280,7 +280,7 @@
         [
           {
             "who": "sami",
-            "text": "That soldier's hurt, and a hurt soldier captures more slowly. It needs a third day here, so keep choosing Capture until it's done!"
+            "text": "That soldier's hurt, so capturing takes longer. Keep choosing Capture until it's done!"
           }
         ]
       ]
@@ -298,7 +298,7 @@
         [
           {
             "who": "sami",
-            "text": "The capture has started! A healthy Infantry needs two days, so choose Capture again tomorrow. If it leaves, the count starts over."
+            "text": "Capture started! Choose it again tomorrow. If the soldier leaves, the count starts over."
           }
         ]
       ]
@@ -316,7 +316,7 @@
         [
           {
             "who": "olaf",
-            "text": "Behold! My soldier is capturing a city too! If you destroy that soldier, I must start all over, so kindly look the OTHER way!"
+            "text": "My soldier is capturing a city too! Kindly look the OTHER way!"
           }
         ]
       ]
@@ -330,7 +330,7 @@
         [
           {
             "who": "sami",
-            "text": "Our Base trains reinforcements! Select it while nobody's standing on it, and pick a unit we can afford. It reports for duty tomorrow."
+            "text": "Our Base builds units! Select it while it's empty, and pick one we can afford."
           }
         ]
       ]
@@ -352,7 +352,7 @@
         [
           {
             "who": "sami",
-            "text": "City captured! It pays us 1,000 every morning, just like our Base and headquarters do. Let's own three cities and build something!"
+            "text": "City captured! It pays us 1,000 every morning. Let's own three!"
           }
         ]
       ]
@@ -370,7 +370,7 @@
         [
           {
             "who": "sami",
-            "text": "Reinforcements! That unit can't act until tomorrow. Move it off the Base then, because we can't build while somebody's parked there."
+            "text": "Reinforcements! It can act tomorrow. Move it off the Base then, so we can build again."
           }
         ]
       ]
@@ -384,7 +384,7 @@
         [
           {
             "who": "sami",
-            "text": "We own three cities! If a foot soldier captures Olaf's headquarters, we win at once. Build up first or march now, I have a chart for both!"
+            "text": "Three cities! Now capture Olaf's headquarters, and we win at once."
           }
         ]
       ]
@@ -403,7 +403,7 @@
         [
           {
             "who": "olaf",
-            "text": "Why is your soldier standing on my HEADQUARTERS? Get off! If that capture finishes, I lose the whole battle!"
+            "text": "Why is your soldier in my HEADQUARTERS? If that capture finishes, I lose!"
           }
         ]
       ]
@@ -414,7 +414,7 @@
         [
           {
             "who": "sami",
-            "text": "Mission complete! Our soldier captured the headquarters, so we win, however many units Olaf has left. That's worth two chocolates!"
+            "text": "Mission complete! We took the headquarters, so we win. That's worth two chocolates!"
           }
         ]
       ]
@@ -425,7 +425,7 @@
         [
           {
             "who": "sami",
-            "text": "Mission complete! Olaf has no units left, and that wins the battle too. No headquarters needed, but there's still chocolate!"
+            "text": "Mission complete! Olaf has no units left, and that wins too. Chocolate for everyone!"
           }
         ]
       ]
@@ -436,7 +436,7 @@
         [
           {
             "who": "olaf",
-            "text": "My Base was slow, my cocoa was cold, and the sun was in my EYES! Those are three excellent reasons, and none of them is you!"
+            "text": "My cocoa was cold, and the sun was in my EYES! That is why I lost!"
           }
         ]
       ]
@@ -454,13 +454,13 @@
         [
           {
             "who": "sami",
-            "text": "Negative! Tanks can't capture cities. Only Infantry and Mechs can, so bring a foot soldier and let the Tank stand guard."
+            "text": "Negative! Tanks can't capture cities. Only Infantry and Mechs can."
           }
         ],
         [
           {
             "who": "sami",
-            "text": "That Tank could sit there all week, and the city still wouldn't be ours. Send an Infantry or a Mech. Andy asks me this every time!"
+            "text": "Still a Tank! Send an Infantry or a Mech. Andy asks me this every time."
           }
         ]
       ]
@@ -478,13 +478,13 @@
         [
           {
             "who": "sami",
-            "text": "We lost a unit. I'm not upset, I'm planning! Keep a Tank in front of any soldier who's capturing, or we'll have to start over."
+            "text": "We lost a unit. I'm not upset, I'm planning! Keep a Tank in front of our foot soldiers."
           }
         ],
         [
           {
             "who": "sami",
-            "text": "That unit's gone. When the Base is empty and we have the money, we can build a new one. Nobody gives up on my watch!"
+            "text": "That unit's gone. We can build a new one at the Base when we have the money."
           }
         ]
       ]
@@ -495,13 +495,13 @@
         [
           {
             "who": "sami",
-            "text": "Olaf won this round, so we train harder. Leave somebody near our headquarters, and put a Tank beside every soldier who's capturing."
+            "text": "Olaf won this round. Next time, leave somebody near our headquarters."
           }
         ],
         [
           {
             "who": "sami",
-            "text": "That's a defeat, and I'm already writing the next plan. Take more cities early, and we can afford more Tanks later!"
+            "text": "That's a defeat. Take more cities early, and we can afford more Tanks later!"
           }
         ]
       ]
@@ -512,7 +512,7 @@
         [
           {
             "who": "olaf",
-            "text": "My headquarters is still MINE! I have ordered a parade! It is mostly me, marching past a very large mirror!"
+            "text": "I have ordered a parade! It is mostly me, marching past a very large mirror!"
           }
         ]
       ]
@@ -523,7 +523,7 @@
         [
           {
             "who": "sami",
-            "text": "That order is undone. If it was a capture, the count went back too. Carry on, soldier!"
+            "text": "That order is undone. Carry on, soldier!"
           }
         ]
       ]
@@ -534,7 +534,7 @@
         [
           {
             "who": "sami",
-            "text": "We're back on an earlier morning, and every unit and city is as it was then. New plan, same boots. Let's go!"
+            "text": "We're back on an earlier morning. New plan, same boots!"
           }
         ]
       ]

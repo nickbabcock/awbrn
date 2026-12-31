@@ -226,7 +226,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Select the Tank with the white corners around it. Drive it along the road until it's right beside Olaf's Infantry."
+              "text": "Select the marked Tank. Drive it along the road until it's right beside Olaf's Infantry."
             }
           ]
         },
@@ -234,7 +234,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "The marked road tile is right beside the Infantry. Stop your Tank there, choose Fire, and pick the Infantry. You're doing fine!"
+              "text": "Stop your Tank on the marked tile, choose Fire, and pick the Infantry."
             }
           ],
           "mark": [5, 4]
@@ -258,7 +258,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Only Infantry and Mechs can capture. Put each Infantry on a city and choose Capture, today and again tomorrow. Tanks can stand guard!"
+              "text": "Only Infantry and Mechs can capture. Put each one on a city and choose Capture."
             }
           ]
         },
@@ -266,7 +266,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "The marked city is the safest one. Put an Infantry there and choose Capture, and do it again tomorrow. Send another to the city just east."
+              "text": "Capture the marked city with one Infantry, and the city just east with another."
             }
           ],
           "mark": [2, 3]
@@ -302,7 +302,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Put one unit on each of the two bridges. As soon as we stand on both, we win!"
+              "text": "Put one unit on each of the two bridges. On day 6 or later, that wins!"
             }
           ]
         },
@@ -310,7 +310,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Put one unit on the marked bridge and another on the bridge north of it. If Olaf is standing on one, destroy that unit first."
+              "text": "Put one unit on the marked bridge and another on the bridge north of it."
             }
           ],
           "mark": [7, 7]
@@ -328,11 +328,11 @@
         [
           {
             "who": "nell",
-            "text": "Welcome! That Infantry by the bridge is all alone. Select the marked Tank, stop right beside the Infantry, and choose Fire."
+            "text": "Welcome! Select the marked Tank, stop beside that Infantry, and choose Fire."
           },
           {
             "who": "max",
-            "text": "Finally! My Tank's been warmed up for an hour, and so have I!"
+            "text": "Finally! My Tank's been warmed up for an hour!"
           }
         ]
       ]
@@ -349,7 +349,7 @@
         [
           {
             "who": "nell",
-            "text": "The unit you attack shoots back if it survives, so I like to go first! Next, put an Infantry on a city and choose Capture."
+            "text": "A unit that survives shoots back, so go first! Now put an Infantry on a city and Capture."
           }
         ]
       ]
@@ -367,7 +367,7 @@
         [
           {
             "who": "nell",
-            "text": "The capture has started! A healthy Infantry needs two days, so leave it there and choose Capture again tomorrow."
+            "text": "Capture started! It takes two days, so leave it there and choose Capture again tomorrow."
           }
         ]
       ]
@@ -381,7 +381,7 @@
         [
           {
             "who": "nell",
-            "text": "Each unit gets one order a day. When ours have all had one, press End turn. Let's own two of these cities before Olaf does!"
+            "text": "Each unit gets one order a day. When you're done, press End turn."
           }
         ]
       ]
@@ -395,7 +395,7 @@
         [
           {
             "who": "olaf",
-            "text": "So, NELL has a new student! How adorable! My whole army is coming for that village, and there are TWO bridges I can use!"
+            "text": "So, NELL has a new student! My whole army is coming for that village!"
           }
         ]
       ]
@@ -409,7 +409,7 @@
         [
           {
             "who": "nell",
-            "text": "Before you choose Fire, look at the forecast. It shows how much each side will lose. I check it every time, and I wrote the textbook!"
+            "text": "Before you Fire, look at the forecast. It shows how much each side will lose."
           }
         ]
       ]
@@ -427,7 +427,7 @@
         [
           {
             "who": "nell",
-            "text": "Oh dear, one of our units is hurt. The number on it is its HP. At 5 HP it does only half the damage it did at 10, so give it cover."
+            "text": "Oh dear, that unit is hurt! The number is its HP. With less HP, it does less damage."
           }
         ]
       ]
@@ -441,7 +441,7 @@
         [
           {
             "who": "max",
-            "text": "Send our Mech after his Tanks! A Mech walks slowly, but it hits a Tank as hard as my own Tanks do!"
+            "text": "Send our Mech after his Tanks! It's slow, but it hits as hard as my own Tanks do!"
           }
         ]
       ]
@@ -461,7 +461,7 @@
         [
           {
             "who": "olaf",
-            "text": "You destroyed one of my Tanks! It was my favorite! I have many favorites, and ALL of them are Tanks!"
+            "text": "That was my favorite Tank! I have many favorites, and ALL of them are Tanks!"
           }
         ]
       ]
@@ -475,7 +475,7 @@
         [
           {
             "who": "nell",
-            "text": "Two cities are ours! A hurt unit that starts its day on one gets 2 HP back. Now hold both bridges on day 6 or later, and you win!"
+            "text": "Two cities are ours, and hurt units heal there! Now hold both bridges on day 6 or later."
           }
         ]
       ]
@@ -493,7 +493,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf came with seven units, and now he has two! You decide how to finish this. I'm sitting on my hands so I can't point."
+            "text": "Olaf has only two units left! I'm sitting on my hands so I can't point."
           }
         ]
       ]
@@ -504,7 +504,7 @@
         [
           {
             "who": "nell",
-            "text": "Both bridges are ours, so nobody crosses this river without asking us! I'm supposed to stay calm, so please ignore the cheering!"
+            "text": "Both bridges are ours! I'm supposed to stay calm, so please ignore the cheering!"
           }
         ]
       ]
@@ -515,7 +515,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf has no units left, so the whole river is ours! I'm supposed to stay calm, so please ignore the cheering!"
+            "text": "Olaf has no units left! I'm supposed to stay calm, so please ignore the cheering!"
           }
         ]
       ]
@@ -526,7 +526,7 @@
         [
           {
             "who": "olaf",
-            "text": "Hmph! This does not count! I was wearing my SECOND-best boots, and students of NELL are always lucky!"
+            "text": "This does not count! I was wearing my SECOND-best boots!"
           }
         ]
       ]
@@ -544,13 +544,13 @@
         [
           {
             "who": "nell",
-            "text": "We lost a unit. Please don't worry, it happens to everyone! Keep the others in woods or cities, where every hit does less damage."
+            "text": "We lost a unit. It happens to everyone! Woods and cities protect the others."
           }
         ],
         [
           {
             "who": "nell",
-            "text": "That unit is gone, and I'm sorry. If you'd like another try, Take back undoes one order at a time. I won't tell a soul!"
+            "text": "That unit is gone. If you'd like another try, press Take back. I won't tell a soul!"
           }
         ]
       ]
@@ -561,13 +561,13 @@
         [
           {
             "who": "nell",
-            "text": "Olaf destroyed our whole army, and I should have warned you sooner. Let's try again! Wait in the cities, and let them come to you."
+            "text": "Olaf destroyed our army. Let's try again! Wait in the cities, and let him come to you."
           }
         ],
         [
           {
             "who": "nell",
-            "text": "We have no units left, but we do have another chance! This time, use two of ours against one of theirs. I have a lucky feeling!"
+            "text": "Let's have another try! This time, use two of our units against one of his."
           }
         ]
       ]
@@ -578,7 +578,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf's army is here, so never mind that Infantry. Put our own Infantry on two of the cities, and choose Capture today and tomorrow!"
+            "text": "Never mind that Infantry. Put our own Infantry on two cities and choose Capture!"
           }
         ]
       ]
@@ -589,7 +589,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf is already choosing curtains for our village! Let's take the river instead. Park one unit on each of the two bridges."
+            "text": "Never mind the village. Let's take the river! Put one unit on each bridge."
           }
         ]
       ]
@@ -600,7 +600,7 @@
         [
           {
             "who": "olaf",
-            "text": "Ha! I win, and my cocoa is still hot! Practice hard, student of NELL, and in ten years we may have a REAL battle!"
+            "text": "Ha! I win, and my cocoa is still hot!"
           }
         ]
       ]
@@ -611,7 +611,7 @@
         [
           {
             "who": "nell",
-            "text": "That order is undone, and your unit is ready again. Try something different! It's our little secret."
+            "text": "That order is undone. It's our little secret."
           }
         ]
       ]
@@ -622,7 +622,7 @@
         [
           {
             "who": "nell",
-            "text": "We're back on an earlier morning, before things went wrong. Try something different this time. I've poured you some tea!"
+            "text": "We're back on an earlier morning. Try something different. I've poured you some tea!"
           }
         ]
       ]

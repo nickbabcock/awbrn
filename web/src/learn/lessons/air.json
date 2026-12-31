@@ -228,7 +228,7 @@
           "say": [
             {
               "who": "eagle",
-              "text": "B-Copters fly right over mountains, and Artillery can't shoot at them. Send both, one after the other!"
+              "text": "B-Copters fly over mountains, and Artillery can't shoot at them. Send both!"
             }
           ]
         },
@@ -236,7 +236,7 @@
           "say": [
             {
               "who": "eagle",
-              "text": "The marked Artillery is your target! Stop one B-Copter beside it and choose Fire. Then do the same with the other one."
+              "text": "Stop a B-Copter beside the marked Artillery and choose Fire. Then send the other one!"
             }
           ],
           "mark": [8, 3]
@@ -260,7 +260,7 @@
           "say": [
             {
               "who": "eagle",
-              "text": "A T-Copter carries one Infantry or one Mech, and it can even unload on a mountain. Soldiers can also climb, very, very slowly!"
+              "text": "A T-Copter carries one Infantry or Mech, and it can unload on a mountain."
             }
           ]
         },
@@ -268,7 +268,7 @@
           "say": [
             {
               "who": "eagle",
-              "text": "Load an Infantry onto the T-Copter, fly to the marked tile, and choose Unload. Then go back for another!"
+              "text": "Load an Infantry onto the T-Copter, fly to the marked tile, and choose Unload."
             }
           ],
           "mark": [8, 2]
@@ -286,7 +286,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "Our Airport can build aircraft, and we've saved up the money. Clear the way with them, then send in a foot soldier to capture."
+              "text": "Build aircraft at our Airport to clear the way. Then send a foot soldier to capture."
             }
           ]
         },
@@ -294,7 +294,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "The marked building is Olaf's Airport. A healthy foot soldier captures it in two days. Keep the enemy busy, and yes, I timed it."
+              "text": "The marked building is Olaf's Airport. A healthy foot soldier captures it in two days."
             }
           ],
           "mark": [12, 3]
@@ -312,7 +312,7 @@
         [
           {
             "who": "eagle",
-            "text": "No road crosses those mountains, and my B-Copters don't need one! Fly both over and Fire at that Artillery. It can't shoot at aircraft!"
+            "text": "Mountains? My B-Copters fly right over! Fire at that Artillery. It can't hit aircraft!"
           }
         ]
       ]
@@ -330,7 +330,7 @@
         [
           {
             "who": "eagle",
-            "text": "Magnificent! But watch out: mountains and cities don't give any cover to aircraft. Up here we rely on skill, and I've got plenty!"
+            "text": "Magnificent! But careful: mountains and cities give aircraft no cover."
           }
         ]
       ]
@@ -344,7 +344,7 @@
         [
           {
             "who": "jess",
-            "text": "The Artillery's gone! Now watch Olaf's Anti-Air, because it tears up anything that flies. Ours does the same to his aircraft."
+            "text": "Now watch Olaf's Anti-Air. It tears up anything that flies."
           }
         ]
       ]
@@ -358,7 +358,7 @@
         [
           {
             "who": "eagle",
-            "text": "Olaf's Bomber is mine! My B-Copters can't touch it, but our Fighter can shoot it down."
+            "text": "Olaf has a Bomber! Our Fighter can shoot it down, but B-Copters can't."
           }
         ]
       ]
@@ -372,7 +372,7 @@
         [
           {
             "who": "jess",
-            "text": "Aircraft burn fuel every day and crash at zero, and our Fighter's running low. One that starts the day on our Airport gets filled up."
+            "text": "Aircraft burn fuel every day and crash at zero. They refill at our Airport overnight."
           }
         ]
       ]
@@ -392,7 +392,7 @@
         [
           {
             "who": "eagle",
-            "text": "We shot an enemy out of the sky! I hope everyone was watching, because I waved!"
+            "text": "We shot one out of the sky! I hope everyone saw me wave!"
           }
         ]
       ]
@@ -406,11 +406,11 @@
         [
           {
             "who": "eagle",
-            "text": "Two soldiers are across the mountains! Aircraft can't capture anything, so I admit it: a foot soldier matters most now."
+            "text": "Two soldiers are across! Only they can capture that Airport. I admit it."
           },
           {
             "who": "jess",
-            "text": "Please say that again, Eagle. I'd like to write down the date."
+            "text": "Say that again, Eagle. I'll write down the date."
           }
         ]
       ]
@@ -424,7 +424,7 @@
         [
           {
             "who": "olaf",
-            "text": "Must your airplanes be so LOUD? I cannot hear my own speeches! And keep away from my Airport, or my aircraft will have no home!"
+            "text": "Must your airplanes be so LOUD? I cannot hear my own speeches!"
           }
         ]
       ]
@@ -443,7 +443,7 @@
         [
           {
             "who": "olaf",
-            "text": "You are capturing my AIRPORT! With a man on FOOT! Does he even have a ticket?"
+            "text": "You are capturing my AIRPORT? On FOOT? Does he even have a ticket?"
           }
         ]
       ]
@@ -463,13 +463,13 @@
         [
           {
             "who": "jess",
-            "text": "Olaf's Anti-Air shot our aircraft down. It's deadly to anything that flies, so send ground units to destroy it first."
+            "text": "Olaf's Anti-Air shot that down. Send ground units to destroy it first."
           }
         ],
         [
           {
             "who": "jess",
-            "text": "That's another aircraft lost to the Anti-Air. It can move 6 spaces and then fire, so keep farther back. Eagle's gone very quiet."
+            "text": "The Anti-Air again. It can move 6 spaces and then fire, so keep farther back."
           }
         ]
       ]
@@ -488,7 +488,7 @@
         [
           {
             "who": "eagle",
-            "text": "Olaf shot down one of our aircraft! Nothing in the air gets any cover, so land the hurt ones to rest. I'm not crying, it's the wind!"
+            "text": "We lost an aircraft! Nothing gets cover up here, so rest the hurt ones at our Airport."
           }
         ]
       ]
@@ -506,7 +506,7 @@
         [
           {
             "who": "jess",
-            "text": "Nobody shot that aircraft down. It ran out of fuel and crashed. Next time, land it on our Airport before the gauge gets low."
+            "text": "That aircraft ran out of fuel and crashed. Next time, land on our Airport sooner."
           }
         ]
       ]
@@ -517,7 +517,7 @@
         [
           {
             "who": "eagle",
-            "text": "The Airport is ours! My aircraft were glorious, but it was a soldier on foot who captured it. I salute you both!"
+            "text": "The Airport is ours! My aircraft were glorious, but a soldier on foot captured it!"
           }
         ]
       ]
@@ -528,7 +528,7 @@
         [
           {
             "who": "eagle",
-            "text": "Every last enemy unit is destroyed, so victory is ours! You may be the second-finest air commander alive. I needn't name the first!"
+            "text": "Every enemy is destroyed! You may be the second-finest air commander alive!"
           }
         ]
       ]
@@ -539,7 +539,7 @@
         [
           {
             "who": "olaf",
-            "text": "I keep a notebook about you now. It has four pages, and the last one just says WHY! ...I may need a bigger notebook!"
+            "text": "I keep a notebook about you now. The last page just says WHY!"
           }
         ]
       ]
@@ -558,13 +558,13 @@
         [
           {
             "who": "eagle",
-            "text": "WHO left that unit all alone? Ah, it was me, and I apologize! Keep the B-Copters close enough to protect the others."
+            "text": "WHO left that unit alone? Ah, it was me! Keep the B-Copters close to the others."
           }
         ],
         [
           {
             "who": "jess",
-            "text": "One of our ground units is gone. We still need a foot soldier for that Airport, so protect the ones we have."
+            "text": "We lost a ground unit. Only a foot soldier can capture that Airport, so protect them."
           }
         ]
       ]
@@ -575,13 +575,13 @@
         [
           {
             "who": "eagle",
-            "text": "Defeated! It's my pride that hurts, not yours. Next time, let the ground units destroy that Anti-Air before my aircraft go near it."
+            "text": "Defeated! Next time, let ground units destroy that Anti-Air before my aircraft go near."
           }
         ],
         [
           {
             "who": "eagle",
-            "text": "We've lost, and I've thrown my scarf on the floor! Now I'll pick it up. Fly home to our Airport for repairs, and we'll win!"
+            "text": "I threw my scarf on the floor! Repair at our Airport this time, and we'll win!"
           }
         ]
       ]
@@ -592,7 +592,7 @@
         [
           {
             "who": "eagle",
-            "text": "No more waiting! One foot soldier is enough to capture Olaf's Airport. And if we have none left, destroy every enemy, and we still win!"
+            "text": "No more waiting! One foot soldier is enough to take the Airport. Or destroy every enemy!"
           }
         ]
       ]
@@ -603,7 +603,7 @@
         [
           {
             "who": "olaf",
-            "text": "I won in the SKY, and I do not even like the sky! You nearly had me, you know. Forget I said that!"
+            "text": "I won in the SKY, and I do not even like the sky!"
           }
         ]
       ]
@@ -614,7 +614,7 @@
         [
           {
             "who": "eagle",
-            "text": "That order is undone! Once more, and this time with STYLE!"
+            "text": "That order is undone! Once more, with STYLE!"
           }
         ]
       ]
@@ -625,7 +625,7 @@
         [
           {
             "who": "eagle",
-            "text": "We're back on an earlier morning, and every aircraft can fly again! I had already forgiven everyone. We can't lose!"
+            "text": "It's an earlier morning again! I've already forgiven everyone."
           }
         ]
       ]

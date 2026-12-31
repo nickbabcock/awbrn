@@ -192,7 +192,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "Select the marked Artillery, leave it right where it is, and choose Fire. That Tank's three spaces off, and that's close enough."
+              "text": "Select the marked Artillery, leave it where it is, and choose Fire. That Tank's close enough."
             }
           ]
         },
@@ -200,7 +200,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The marked Tank is your target. Fire the Artillery without movin' it, then walk the Mech up beside the Tank and fire again."
+              "text": "Fire the Artillery at the marked Tank. Then walk the Mech up beside it and fire again."
             }
           ],
           "mark": [6, 5]
@@ -223,7 +223,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The road runs through a gap two spaces wide. Put a soldier on each space, and tanks have to take the long way around."
+              "text": "The road runs through a gap two spaces wide. Put a soldier on each space to block it."
             }
           ]
         },
@@ -231,7 +231,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "Put one Infantry on the marked road tile and another right above it. The Mech can take the hill below. Keep the Artillery behind 'em."
+              "text": "Put one Infantry on the marked tile and another right above it. Keep the Artillery behind."
             }
           ],
           "mark": [4, 5]
@@ -253,7 +253,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The seams are the two odd pieces in that pipe. Fire at one like you'd fire at a unit. Two shots from healthy Artillery will break it."
+              "text": "The seams are the two odd pieces in that pipe. Fire at one like you'd fire at a unit."
             }
           ]
         },
@@ -261,7 +261,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The marked seam's on the road. Stop your Artillery two or three spaces from it today, and fire tomorrow. There's another up north."
+              "text": "Stop your Artillery two or three spaces from the marked seam, and fire tomorrow."
             }
           ],
           "mark": [9, 5]
@@ -276,7 +276,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "Artillery can't shoot at a unit right beside it, and that goes for Olaf's too. Send a Tank up close, with a foot soldier behind."
+              "text": "Olaf's Artillery can't shoot at a unit right beside it. Send a Tank up close."
             }
           ]
         },
@@ -284,7 +284,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The marked buildin' is Olaf's headquarters. Get an Infantry or the Mech on it and choose Capture, then do it again the next day."
+              "text": "The marked buildin' is Olaf's headquarters. Get a foot soldier on it and Capture."
             }
           ],
           "mark": [12, 4]
@@ -302,7 +302,7 @@
         [
           {
             "who": "grit",
-            "text": "Howdy, partner. Select that marked Artillery, don't move it, and Fire at the Tank three spaces off. That Tank can't shoot back."
+            "text": "Howdy, partner. Select that marked Artillery, don't move it, and Fire at the Tank."
           }
         ]
       ]
@@ -320,7 +320,7 @@
         [
           {
             "who": "grit",
-            "text": "See that? Your Artillery hit from far off, so nothin' could shoot back. If that Tank's still standin', send the Mech up to finish it."
+            "text": "See that? Hit 'em from far off, and nothin' shoots back. Send the Mech to finish it."
           }
         ]
       ]
@@ -334,7 +334,7 @@
         [
           {
             "who": "grit",
-            "text": "A Md Tank's comin', and your Tank would barely scratch it. Put two soldiers side by side in that gap, and let our Artillery do the hittin'."
+            "text": "A Md Tank's comin'. Block that gap with two soldiers, and let our Artillery do the hittin'."
           }
         ]
       ]
@@ -345,7 +345,7 @@
         [
           {
             "who": "grit",
-            "text": "It's day 2, and a Md Tank's comin'. Put two soldiers side by side in that gap, and our Artillery can shoot right over their heads."
+            "text": "A Md Tank's comin'. Block that gap with two soldiers. Our Artillery can shoot over 'em."
           }
         ]
       ]
@@ -365,11 +365,11 @@
         [
           {
             "who": "grit",
-            "text": "That Md Tank's scrap now. I'd stand up and cheer, but I just got comfortable."
+            "text": "That Md Tank's scrap now. I'd cheer, but I just got comfortable."
           },
           {
             "who": "max",
-            "text": "You wrecked their Md Tank! I wanted to arm-wrestle it! I mean, good job!"
+            "text": "I wanted to arm-wrestle it! I mean, good job!"
           }
         ]
       ]
@@ -383,7 +383,7 @@
         [
           {
             "who": "grit",
-            "text": "Nothin' gets through that pipe, but it has two seams, and those do break. They've taken some hits already. Fire at one like it's a unit."
+            "text": "That pipe blocks everything, but its two seams can break. Fire at one like it's a unit."
           }
         ]
       ]
@@ -401,7 +401,7 @@
         [
           {
             "who": "grit",
-            "text": "A seam takes damage like a Neotank standin' on a road: one of the heaviest tanks, with no cover. It never mends, and it never shoots back!"
+            "text": "A seam's as tough as a Neotank on a road. It never shoots back, though."
           }
         ]
       ]
@@ -415,11 +415,11 @@
         [
           {
             "who": "max",
-            "text": "The seam's gone, and that's open ground now! My Tanks can drive right through!"
+            "text": "The seam's gone! My Tanks can drive right through!"
           },
           {
             "who": "grit",
-            "text": "So can Olaf's, Maxie. Keep somebody in front of the Artillery."
+            "text": "So can Olaf's, Maxie. Guard the Artillery."
           }
         ]
       ]
@@ -444,11 +444,11 @@
         [
           {
             "who": "olaf",
-            "text": "I have an Artillery of my OWN! It has no fuel, so it cannot move. Kindly stay away, because it cannot hit anything right beside it!"
+            "text": "My Artillery cannot hit anything right beside it, so kindly stay away!"
           },
           {
             "who": "grit",
-            "text": "Thanks for tellin' us how to beat your Artillery, Boss. That's real helpful."
+            "text": "Thanks for tellin' us, Boss. Real helpful."
           }
         ]
       ]
@@ -467,7 +467,7 @@
         [
           {
             "who": "olaf",
-            "text": "There is a soldier in my HEADQUARTERS! Tomorrow he will own it! Artillery, wake up and DO something!"
+            "text": "There is a soldier in my HEADQUARTERS! Artillery, wake up and DO something!"
           }
         ]
       ]
@@ -478,7 +478,7 @@
         [
           {
             "who": "grit",
-            "text": "You broke the wall, and your soldier walked in and took the headquarters. Well, I'll be! Pull up a chair, partner, supper's on me."
+            "text": "You broke the wall and took the headquarters. Pull up a chair, partner, supper's on me."
           }
         ]
       ]
@@ -489,7 +489,7 @@
         [
           {
             "who": "grit",
-            "text": "Well, look at that. Olaf's got no units left, so you win without even takin' his headquarters. I do admire folks who skip a step."
+            "text": "Olaf's got no units left, so you win. I do admire folks who skip a step."
           }
         ]
       ]
@@ -500,7 +500,7 @@
         [
           {
             "who": "olaf",
-            "text": "That pipe was very expensive, and it did not stop you at all! Next time I shall build TWO! ...Does anyone know what a pipe costs?"
+            "text": "That pipe was very expensive! Next time I shall build TWO!"
           }
         ]
       ]
@@ -519,7 +519,7 @@
         [
           {
             "who": "grit",
-            "text": "Hold on there. Artillery can't move and fire on the same day. Leave it where it is, and it can fire tomorrow."
+            "text": "Hold on there. Artillery can't move and fire on the same day. It can fire tomorrow."
           }
         ]
       ]
@@ -538,13 +538,13 @@
         [
           {
             "who": "grit",
-            "text": "Aw, shucks, we lost an Artillery. It can't shoot at anything right beside it, so it needs a friend standin' in front."
+            "text": "We lost an Artillery. It can't shoot at anything right beside it, so keep it guarded."
           }
         ],
         [
           {
             "who": "grit",
-            "text": "There goes an Artillery. Next time, let a Tank or a Mech stand in front. I never go anywhere without somebody to hide behind."
+            "text": "There goes an Artillery. Let a Tank or a Mech stand in front next time."
           }
         ]
       ]
@@ -563,13 +563,13 @@
         [
           {
             "who": "grit",
-            "text": "We lost a unit, and I'm sorry to see it go. Fill that gap in the line before somethin' drives through it."
+            "text": "We lost a unit. Fill that gap before somethin' drives through it."
           }
         ],
         [
           {
             "who": "grit",
-            "text": "That unit's gone. Next time, let the Artillery soften 'em up from a distance before you move up. Slow and lazy wins the day."
+            "text": "That unit's gone. Let the Artillery soften 'em up before you move in."
           }
         ]
       ]
@@ -580,13 +580,13 @@
         [
           {
             "who": "grit",
-            "text": "Well, they got us. Happens to everybody. Put two soldiers side by side in that gap, and keep the Artillery behind 'em."
+            "text": "Well, they got us. Block that gap with two soldiers, and keep the Artillery behind 'em."
           }
         ],
         [
           {
             "who": "grit",
-            "text": "Olaf won that battle. We'll go again when you're ready, no hurry. Try lettin' the Artillery shoot first, before anybody gets close."
+            "text": "Olaf won that one. Let the Artillery shoot first, before anybody gets close."
           }
         ]
       ]
@@ -597,7 +597,7 @@
         [
           {
             "who": "olaf",
-            "text": "My wall has WON! You have been defeated by plumbing! I shall write to the plumber at once!"
+            "text": "My wall has WON! You have been defeated by plumbing!"
           }
         ]
       ]
@@ -608,7 +608,7 @@
         [
           {
             "who": "grit",
-            "text": "That order never happened. No hurry. Look it over, scratch your chin, and try again."
+            "text": "That order never happened. Scratch your chin, and try again."
           }
         ]
       ]
@@ -619,7 +619,7 @@
         [
           {
             "who": "grit",
-            "text": "We're back on an earlier mornin', and everybody's where they were then. If only my alarm clock worked that way."
+            "text": "We're back on an earlier mornin'. If only my alarm clock worked that way."
           }
         ]
       ]

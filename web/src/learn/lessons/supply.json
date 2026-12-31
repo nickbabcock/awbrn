@@ -3,7 +3,7 @@
   "region": "Supply",
   "title": "The long road",
   "speaker": "jess",
-  "brief": "This column ran dry. Without fuel a Tank can't move, and without ammo its big gun is useless.",
+  "brief": "This column ran dry. Without fuel, a Tank can't move.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -258,7 +258,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "An APC refills every unit right beside it with one order. Find a tile that touches as many stranded units as possible."
+              "text": "An APC refills every unit right beside it. Find a tile that touches as many as possible."
             }
           ]
         },
@@ -266,7 +266,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "Move the APC to the marked tile and choose Supply. It touches two Tanks and the Mech from there. That's what I call parking!"
+              "text": "Move the APC to the marked tile and choose Supply. It touches three units from there."
             }
           ],
           "mark": [3, 4]
@@ -290,7 +290,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "A Tank that starts the day on our city gets 2 HP back. You can also move one hurt Tank onto another and choose Join."
+              "text": "A Tank that starts the day on our city gets 2 HP back. Or Join two hurt Tanks into one."
             }
           ]
         },
@@ -298,7 +298,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "Leave a hurt Tank on the marked city until it's fit. We have another city in the south. Or join two hurt Tanks today."
+              "text": "Leave a hurt Tank on the marked city until it's fit. We have another city in the south."
             }
           ],
           "mark": [2, 3]
@@ -319,7 +319,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "Send the healthy Tanks first and the foot soldiers behind them. The APC can carry one soldier, and it refills the Tanks on the way."
+              "text": "Send the healthy Tanks first, with foot soldiers behind. The APC can carry one soldier."
             }
           ]
         },
@@ -327,7 +327,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "The marked city is one of Olaf's two, and the other is straight south of it. Send a foot soldier to each one and choose Capture."
+              "text": "Capture the marked city and the one straight south of it with foot soldiers."
             }
           ],
           "mark": [11, 2]
@@ -345,7 +345,7 @@
         [
           {
             "who": "jess",
-            "text": "This column ran dry. Without fuel a Tank can't move, and without ammo its big gun is useless. Move the marked APC and choose Supply."
+            "text": "These units ran out of fuel and ammo. Move the marked APC beside them and choose Supply."
           }
         ]
       ]
@@ -363,11 +363,11 @@
         [
           {
             "who": "jess",
-            "text": "Every unit beside the APC now has full fuel and ammo, for free. It does that by itself every morning, too. It doesn't restore HP."
+            "text": "Every unit beside the APC is full again! It doesn't restore HP, though."
           },
           {
             "who": "andy",
-            "text": "So the APC is a lunch truck for Tanks!"
+            "text": "So it's a lunch truck for Tanks!"
           }
         ]
       ]
@@ -381,7 +381,7 @@
         [
           {
             "who": "jess",
-            "text": "Our Tanks are badly hurt. One that starts the day on our city gets 2 HP back, or you can Join two of them into one. Olaf attacks tomorrow!"
+            "text": "Our Tanks are hurt. Rest one on our city overnight for 2 HP, or Join two into one."
           }
         ]
       ]
@@ -399,7 +399,7 @@
         [
           {
             "who": "jess",
-            "text": "Those two hurt units are now one stronger unit, with their HP, fuel and ammo added up. The cost is that we have one unit fewer."
+            "text": "Two hurt units are now one stronger unit, with their HP added up."
           }
         ]
       ]
@@ -417,11 +417,11 @@
         [
           {
             "who": "andy",
-            "text": "That city fixed our unit overnight, and it didn't even use a wrench!"
+            "text": "That city fixed our unit overnight!"
           },
           {
             "who": "jess",
-            "text": "It used our money, Andy. Each HP costs a tenth of the unit's price, so for a Tank that's 700."
+            "text": "It used our money, Andy. For a Tank, each HP costs 700."
           }
         ]
       ]
@@ -435,7 +435,7 @@
         [
           {
             "who": "jess",
-            "text": "Two Tanks are fit to fight! Now capture both of Olaf's cities, because that's where he repairs. The APC can drive one soldier there."
+            "text": "Two Tanks are fit to fight! Now capture both of Olaf's cities."
           }
         ]
       ]
@@ -460,7 +460,7 @@
         [
           {
             "who": "jess",
-            "text": "Olaf's Artillery is parked between his cities. It has no fuel, but it can still fire! Drive a Tank right beside it, where it can't shoot."
+            "text": "Olaf's Artillery can't move, but it can fire! Get a Tank right beside it, where it can't."
           }
         ]
       ]
@@ -474,7 +474,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have two fine cities to repair my army! They are the only two I have, so it would be very RUDE to capture them!"
+            "text": "I have only two cities, so it would be very RUDE to capture them!"
           }
         ]
       ]
@@ -493,7 +493,7 @@
         [
           {
             "who": "olaf",
-            "text": "Your soldier is capturing my CITY! All my spare parts are in there! And my SANDWICH!"
+            "text": "Your soldier is capturing my CITY! My SANDWICH is in there!"
           }
         ]
       ]
@@ -504,7 +504,7 @@
         [
           {
             "who": "jess",
-            "text": "Both cities are ours! This column started out empty and broken, and you got it here. I have high standards, and you just met them."
+            "text": "Both cities are ours! I have high standards, and you just met them."
           }
         ]
       ]
@@ -515,7 +515,7 @@
         [
           {
             "who": "jess",
-            "text": "Olaf has no units left, so we win without his cities. You did that with a column that could hardly move on day 1. I'm impressed!"
+            "text": "Olaf has no units left, so we win without his cities. I'm impressed!"
           }
         ]
       ]
@@ -526,7 +526,7 @@
         [
           {
             "who": "olaf",
-            "text": "Your Tanks could hardly move on day 1, and STILL I lost! I am going to write down how you did that. For no reason!"
+            "text": "Your Tanks could hardly move on day 1, and STILL I lost!"
           }
         ]
       ]
@@ -545,7 +545,7 @@
         [
           {
             "who": "jess",
-            "text": "We lost the APC. Our cities can still refill a unit that starts the day on one, so keep them close. Next time, guard it with a Tank."
+            "text": "We lost the APC. A unit that starts the day on our city still gets refilled."
           }
         ]
       ]
@@ -564,13 +564,13 @@
         [
           {
             "who": "jess",
-            "text": "We lost a unit. Hurt units hit softly and fall quickly, so send yours in after they've been repaired. A good mechanic doesn't rush."
+            "text": "We lost a unit. Hurt units do less damage, so repair yours before you send them in."
           }
         ],
         [
           {
             "who": "jess",
-            "text": "That unit is gone. Check the others before you go on: fuel, ammo and HP. I do it every morning, and then I pick a dandelion."
+            "text": "That unit is gone. Check the others before you go on: fuel, ammo and HP."
           }
         ]
       ]
@@ -581,13 +581,13 @@
         [
           {
             "who": "jess",
-            "text": "We lost our army, and here's my report. Half-repaired Tanks can't win a long fight. Fix or join them first, then drive out together."
+            "text": "We lost our army. Repair or join the Tanks first, then drive out together."
           }
         ],
         [
           {
             "who": "jess",
-            "text": "Olaf won that one. Stay near our two cities at first, where we can repair. Let Olaf use up his own fuel getting to us!"
+            "text": "Olaf won that one. Stay near our two cities at first, where we can repair."
           }
         ]
       ]
@@ -598,7 +598,7 @@
         [
           {
             "who": "jess",
-            "text": "We can't wait for repairs any longer. Take the Tanks we have, and send foot soldiers to capture both of Olaf's cities in the east."
+            "text": "No more time for repairs. Send foot soldiers to capture Olaf's two cities in the east."
           }
         ]
       ]
@@ -609,7 +609,7 @@
         [
           {
             "who": "olaf",
-            "text": "I win, because my army ate a big BREAKFAST! You will be back, I suppose. Bring snacks, because it is a very long road!"
+            "text": "I win, because my army ate a big BREAKFAST!"
           }
         ]
       ]
@@ -620,7 +620,7 @@
         [
           {
             "who": "jess",
-            "text": "That order is undone, and any fuel it used is back in the tank. I wish real engines did that."
+            "text": "That order is undone, and so is the fuel it used. I wish real engines did that."
           }
         ]
       ]
@@ -631,7 +631,7 @@
         [
           {
             "who": "jess",
-            "text": "We're back on an earlier morning, with the fuel, ammo and HP we had then. Check your gauges, make a better plan, and go."
+            "text": "We're back on an earlier morning. Check your gauges, and go."
           }
         ]
       ]
