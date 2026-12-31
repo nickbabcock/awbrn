@@ -20,7 +20,7 @@ for (const path of ["/about", "/auth", "/maps", "/matches", "/matches/new", "/pl
   });
 }
 
-test("the landing page plays its match", async ({ page }) => {
+test("the landing page opens its match", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 });
@@ -36,11 +36,11 @@ test("a replay opens and steps", async ({ page }) => {
 
   const moment = page.getByRole("slider", { name: "Moment of the match" });
   await expect(moment).toHaveValue("0");
-  await expect(page.getByText("Loading the replay")).toBeHidden();
   const board = page.getByRole("application", { name: "Game board" });
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
   const opening = await board.screenshot();
   await page.getByRole("button", { name: "Go to the end" }).click();
-  await expect(moment).not.toHaveValue("0");
+  await expect(moment).toHaveValue((await moment.getAttribute("max"))!);
   // A board that never draws looks the same at both ends of the match.
   await expect.poll(async () => (await board.screenshot()).equals(opening)).toBe(false);
 });
