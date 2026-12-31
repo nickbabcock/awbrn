@@ -294,13 +294,6 @@
               "in": [7, 7, 7, 7]
             },
             "min": 1
-          },
-          {
-            "units": {
-              "army": "blue",
-              "in": [0, 0, 6, 9]
-            },
-            "max": 0
           }
         ]
       },
@@ -309,7 +302,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Put one unit on each of the two bridges. Then make sure none of Olaf's units is left on our side of the river."
+              "text": "Put one unit on each of the two bridges. As soon as we stand on both, we win!"
             }
           ]
         },
@@ -317,7 +310,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "Put one unit on the marked bridge and another on the bridge north of it. No enemy may be left on our side of the river, either!"
+              "text": "Put one unit on the marked bridge and another on the bridge north of it. If Olaf is standing on one, destroy that unit first."
             }
           ],
           "mark": [7, 7]
@@ -464,7 +457,7 @@
         [
           {
             "who": "nell",
-            "text": "We held the village! Now chase Olaf back over the river, and park a unit on each of the two bridges. Hold both on day 6, and you win!"
+            "text": "We held the village! Now park a unit on each of the two bridges. Hold both of them on day 6 or later, and you win!"
           }
         ]
       ]
@@ -493,7 +486,7 @@
         [
           {
             "who": "nell",
-            "text": "Both bridges are ours, and Olaf is back on his own side of the river! I'm supposed to stay calm, so please ignore the cheering!"
+            "text": "Both bridges are ours, so nobody crosses this river without asking us! I'm supposed to stay calm, so please ignore the cheering!"
           }
         ]
       ]
@@ -578,7 +571,7 @@
         [
           {
             "who": "nell",
-            "text": "Olaf is already choosing curtains for our village! Let's chase him out, back across the river. Then park a unit on each bridge."
+            "text": "Olaf is already choosing curtains for our village! Let's take the river instead. Park one unit on each of the two bridges."
           }
         ]
       ]
