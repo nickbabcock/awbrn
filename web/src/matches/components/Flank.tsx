@@ -38,6 +38,7 @@ export function ArmyFlank({
   foot,
   gain,
   head,
+  holdsSay = false,
   isCrowded = false,
   isLit,
   onOpen,
@@ -56,6 +57,8 @@ export function ArmyFlank({
   head: ReactNode;
   /** Other armies are listed under this one: its commander gives them room. */
   isCrowded?: boolean;
+  /** Keeps the headline's room while there is none, so the figures stand still between turns. */
+  holdsSay?: boolean;
   /** Wears the full color at its head: the army on the move, unless said. */
   isLit?: boolean;
   /** Opens the army sheet (the CO, the powers, the faction picker). */
@@ -129,6 +132,10 @@ export function ArmyFlank({
         {say ? (
           <span aria-hidden="true" className={css(styles.say, say.length > 10 && styles.sayLong)}>
             {say}
+          </span>
+        ) : holdsSay ? (
+          <span aria-hidden="true" className={css(styles.say)}>
+            &nbsp;
           </span>
         ) : null}
         <span className={css(styles.line)}>
@@ -231,7 +238,7 @@ export function DayHead({ back, day }: { back: ReactNode; day: number | null }) 
   );
 }
 
-/** An army's clock, beside its name. Its box is one size, however loud it gets. */
+/** An army's clock, beside its name. Its box keeps one size however loud it gets, bar on a phone. */
 function Clock({ clock, isOn }: { clock: ArmyClock; isOn: boolean }) {
   const pressure = isOn ? clock.pressure : "steady";
   return (
@@ -479,7 +486,10 @@ const styles = {
     },
   }),
   // The picture gives way before the words do.
-  headSpeaking: css.raw({ flexShrink: "1", minBlockSize: { base: "0", _flankShorterRoomy: "0" } }),
+  headSpeaking: css.raw({
+    flexShrink: "1",
+    minBlockSize: { base: "0", _flankShorterRoomy: "176px" },
+  }),
   standSpeaking: css.raw({
     flexShrink: "[9999]",
     minBlockSize: "64px",
@@ -592,7 +602,7 @@ const styles = {
     alignItems: "center",
     justifyContent: "flex-end",
     flexShrink: "0",
-    inlineSize: { base: "48px", _flankWide: "84px" },
+    inlineSize: { base: "48px", _flankWide: "84px", _flankSide: "auto" },
     blockSize: { base: "24px", _flankWide: "32px" },
     marginInlineStart: "auto",
     fontSize: { base: "15", _flankWide: "[19px]", _flankSide: "14" },

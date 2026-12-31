@@ -42,7 +42,7 @@ export function IdleUnits({
               style={unitSpriteStyle(unit, factionCode, 2) ?? undefined}
               className={css(styles.sprite)}
             />
-            {units.length > 1 ? <b className={css(styles.count)}>{units.length}</b> : null}
+            {units.length > 1 ? <b className={css(styles.count)}>×{units.length}</b> : null}
           </button>
         </li>
       ))}

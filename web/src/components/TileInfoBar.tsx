@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { freeCorner, type LabelBox } from "#/matches/components/target_labels.ts";
+import { clearCorner, type LabelBox } from "#/matches/components/target_labels.ts";
 import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { LabLine, type LabReadout } from "#/matches/components/UnitRules.tsx";
 import type {
@@ -288,63 +288,63 @@ function Coordinates({ tile }: { tile: HoveredTile }) {
 }
 
 const CORNERS = [
-  "auto auto 8px 8px",
-  "auto 8px 8px auto",
-  "8px auto auto 8px",
-  "8px 8px auto auto",
+  "2px auto auto 2px",
+  "2px 2px auto auto",
+  "auto auto 2px 2px",
+  "auto 2px 2px auto",
 ];
 
 /**
- * Keeps the readout in a corner of the board, off the tile it reads and the tiles beside it, the
- * selected unit, its targets, the forecasts and an open menu.
+ * Keeps the readout in a corner of the table, off the tile it reads and the tiles beside it, the
+ * selected unit, its targets, the forecasts and an open menu. Its home is the top left, where a
+ * whole map leaves a row for its tallest tiles.
  */
-function useFreeCorner() {
+function useClearCorner() {
   const ref = useRef<HTMLElement>(null);
-  const corner = useRef(0);
-  // After every render, as whatever it keeps clear of is drawn by the page around it.
+  const tile = useGameStore((state) => state.hoveredTile);
+  const selected = useGameStore((state) => state.inspectedUnit?.position);
+  const preview = useGameStore((state) => state.attackPreview);
+  const orders = useGameStore((state) => state.unitActions);
+  const production = useGameStore((state) => state.productionOptions);
   useLayoutEffect(() => {
     const place = () => {
       const panel = ref.current;
-      const surface = panel?.parentElement;
-      const { attackPreview, boardView, hoveredTile, inspectedUnit, unitActions } =
-        useGameStore.getState();
-      if (!panel || !surface || !boardView || !hoveredTile) return;
-      const size = TILE_PX * boardView.scale;
+      const table = panel?.offsetParent;
+      const canvas = table?.querySelector("[data-board-canvas]")?.getBoundingClientRect();
+      const view = useGameStore.getState().boardView;
+      if (!panel || !table || !canvas || !view || !tile) return;
+      const surface = table.getBoundingClientRect();
+      const size = TILE_PX * view.scale;
       /** A tile's box, with `by` tiles around it. */
-      const box = (tile: { x: number; y: number }, by = 0): LabelBox => ({
-        left: (tile.x - by - boardView.view.x) * size,
-        top: (tile.y - by - boardView.view.y) * size,
+      const box = ({ x, y }: { x: number; y: number }, by = 0): LabelBox => ({
+        left: canvas.left - surface.left + (x - by - view.view.x) * size,
+        top: canvas.top - surface.top + (y - by - view.view.y) * size,
         width: (1 + 2 * by) * size,
         height: (1 + 2 * by) * size,
       });
       const tiles = [
-        inspectedUnit?.position,
-        unitActions?.destination,
-        ...(attackPreview?.targets ?? []).map(({ target }) => target),
-      ].filter((tile) => tile !== undefined);
-      const origin = surface.getBoundingClientRect();
-      const drawn = [...surface.querySelectorAll("[role=dialog], [data-forecasts] > *")].map(
+        selected,
+        orders?.destination,
+        ...(preview?.targets ?? []).map(({ target }) => target),
+      ].filter((at) => at !== undefined);
+      const drawn = [...table.querySelectorAll("[role=dialog], [data-forecasts] > *")].map(
         (element) => {
           const { height, left, top, width } = element.getBoundingClientRect();
-          return { left: left - origin.left, top: top - origin.top, width, height };
+          return { left: left - surface.left, top: top - surface.top, width, height };
         },
       );
-      const free = freeCorner(
-        corner.current,
+      const corner = clearCorner(
         { width: panel.offsetWidth, height: panel.offsetHeight },
-        { width: surface.clientWidth, height: surface.clientHeight },
-        [box(hoveredTile, 1), ...tiles.map((tile) => box(tile)), ...drawn],
+        surface,
+        [box(tile, 1), ...tiles.map((at) => box(at)), ...drawn],
       );
-      panel.style.visibility = free < 0 ? "hidden" : "visible";
-      if (free < 0) return;
-      corner.current = free;
-      panel.style.inset = CORNERS[free]!;
+      panel.style.inset = CORNERS[corner]!;
     };
     place();
     return useGameStore.subscribe((state, previous) => {
       if (state.boardView !== previous.boardView) place();
     });
-  });
+  }, [orders, preview, production, selected, tile]);
   return ref;
 }
 
@@ -354,25 +354,31 @@ function useFreeCorner() {
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
-  const ref = useFreeCorner();
+  const ref = useClearCorner();
   if (tile === null) return null;
   const unit = tile.unit;
   const stock = unit === undefined ? null : stockWords(unit);
   return (
     <section ref={ref} aria-label="Tile under the cursor" className={css(docked.window)}>
-      <HStack align="center" gap="2" as="span">
+      <span className={css(docked.windowCell)}>
         <b className={css(docked.windowName)}>{tile.terrainName}</b>
-        <DefenseStars count={tile.defenseStars} />
-      </HStack>
-      {tile.captureRemaining === undefined ? null : <span>{tile.captureRemaining} to capture</span>}
+        {tile.defenseStars === 0 && tile.captureRemaining === undefined ? null : (
+          <span className={css(docked.windowLine)}>
+            <DefenseStars count={tile.defenseStars} />
+            {tile.captureRemaining === undefined ? null : (
+              <span>{tile.captureRemaining} to capture</span>
+            )}
+          </span>
+        )}
+      </span>
       {stock === null || unit === undefined ? null : (
-        <>
-          <span className={css(docked.windowUnit)}>
+        <span className={css(docked.windowCell, docked.windowUnit)}>
+          <span className={css(docked.windowLine)}>
             <b className={css(docked.windowName)}>{unit.name}</b>
             <Cargo units={unit.loadedUnits} />
           </span>
           <span>{stock}</span>
-        </>
+        </span>
       )}
       {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
     </section>
@@ -521,27 +527,32 @@ const docked = {
     animationDuration: "90ms",
     animationTimingFunction: "step",
   }),
+  // As tall as the row over a map at 3x, so there it covers none of the board.
   window: css.raw({
     position: "absolute",
     zIndex: "1",
     display: "flex",
-    flexDirection: "column",
-    minInlineSize: "144px",
-    paddingBlock: "1.5",
-    paddingInline: "2.5",
-    outlineColor: "mark",
-    outlineStyle: "solid",
-    outlineWidth: "2px",
+    alignItems: "stretch",
+    minBlockSize: "46px",
+    borderColor: "mark",
+    borderStyle: "solid",
+    borderWidth: "2px",
     backgroundColor: "ink.900",
     color: "text",
-    fontSize: "15",
+    fontSize: "14",
     fontWeight: "550",
-    lineHeight: "1.35",
+    lineHeight: "18px",
+    whiteSpace: "nowrap",
     pointerEvents: "none",
     userSelect: "none",
   }),
-  // Cargo stands a little over a line of the window, which keeps its height.
-  windowUnit: css.raw({ display: "flex", alignItems: "center", gap: "2", marginBlock: "[-1px]" }),
+  windowCell: css.raw({ display: "grid", alignContent: "center", paddingInline: "2.5" }),
+  windowLine: css.raw({ display: "flex", alignItems: "center", gap: "2", blockSize: "18px" }),
+  windowUnit: css.raw({
+    borderInlineStartColor: "rule",
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: "1px",
+  }),
   windowName: css.raw({ fontWeight: "800" }),
   art: css.raw({ display: "block", flexShrink: "0" }),
   stack: css.raw({ display: "grid", gap: "1", minInlineSize: "0" }),

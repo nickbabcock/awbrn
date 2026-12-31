@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freeCorner, placeLabels, type LabelBox } from "#/matches/components/target_labels.ts";
+import { clearCorner, placeLabels, type LabelBox } from "#/matches/components/target_labels.ts";
 
 const SURFACE = { width: 640, height: 480 };
 const SIZE = 48;
@@ -115,24 +115,35 @@ describe("placeLabels", () => {
     expect(placeLabels(crowd, sizes, undefined, SURFACE, [])).not.toContain(null);
     expect(placeLabels([tile(-3, 2)], [LABEL], undefined, SURFACE, [])).toEqual([null]);
   });
+
+  it("covers another unit before the one in hand", () => {
+    const [target, inHand] = [tile(5, 5), tile(5, 6)];
+    const others = [tile(5, 4), tile(4, 5), tile(6, 5), tile(4, 4), tile(6, 4)];
+    const [label] = placeLabels(
+      [target],
+      [LABEL],
+      undefined,
+      SURFACE,
+      [...others, inHand],
+      [],
+      inHand,
+    );
+    expect(isApart(label!, asBox(inHand))).toBe(true);
+  });
 });
 
-describe("freeCorner", () => {
-  const READOUT = { width: 144, height: 70 };
-  const corner = (current: number, ...kept: LabelBox[]) =>
-    freeCorner(current, READOUT, SURFACE, kept);
-  const bottomLeft = asBox(tile(0, 9));
-  const bottomRight = asBox(tile(12, 9));
+describe("clearCorner", () => {
+  const corner = (...kept: LabelBox[]) => clearCorner({ width: 144, height: 46 }, SURFACE, kept);
+  const topLeft = asBox(tile(0, 0));
+  const topRight = asBox(tile(12, 0));
 
-  it("leaves a corner only for something it would cover, and does not hurry back", () => {
-    expect(corner(0)).toBe(0);
-    expect(corner(0, bottomLeft)).toBe(1);
-    expect(corner(1)).toBe(1);
-    expect(corner(1, bottomRight)).toBe(0);
-    expect(corner(0, bottomLeft, bottomRight)).toBe(2);
+  it("stands at the top left, and leaves only what it would cover", () => {
+    expect(corner(asBox(tile(6, 5)))).toBe(0);
+    expect(corner(topLeft)).toBe(1);
+    expect(corner(topLeft, topRight)).toBe(2);
   });
 
-  it("has nowhere to stand on a board that is all taken", () => {
-    expect(corner(0, { left: 0, top: 0, ...SURFACE })).toBe(-1);
+  it("covers the least where every corner is taken", () => {
+    expect(corner({ left: 0, top: 0, width: 640, height: 470 })).toBe(2);
   });
 });

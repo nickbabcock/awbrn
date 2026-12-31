@@ -198,7 +198,7 @@ import {
 import { matchHeadline, sayFor } from "#/matches/match_headline.ts";
 import { matchMapName } from "#/matches/match_map_name.ts";
 import { css } from "#styled/css";
-import { HStack, Stack, VisuallyHidden } from "#styled/jsx";
+import { Stack, VisuallyHidden } from "#styled/jsx";
 
 export function MatchActivePage({
   joinSlug = null,
@@ -1390,6 +1390,7 @@ function ActiveMatchScreen({
       isDisabled={isCalculatorOpen || playerRoster === null}
       label="Calculator"
       onPress={() => setIsCalculatorOpen(true)}
+      css={matchKeyStyles.bare}
     />
   );
   const near = (
@@ -1405,6 +1406,7 @@ function ActiveMatchScreen({
       isLit={flanks.near ? isLit(flanks.near) : undefined}
       onOpen={openArmySheet}
       power={power}
+      holdsSay={isSeatPlaying && !isHotseat}
       say={flanks.near ? sayFor(flanks.near, sides) : null}
       side="near"
       view={flanks.near}
@@ -1420,14 +1422,10 @@ function ActiveMatchScreen({
       foot={
         isPhone ? null : isReviewOffered ? (
           <SessionFlankReviewKeys exit={liveExit} matchSession={matchSession}>
-            {calculatorKey}
             <WholeMapKey isWide={!isReviewing} runner={runner} />
           </SessionFlankReviewKeys>
         ) : (
-          <HStack gap="1.5">
-            {calculatorKey}
-            <WholeMapKey isWide runner={runner} />
-          </HStack>
+          <WholeMapKey isWide runner={runner} />
         )
       }
       head={
@@ -1445,6 +1443,7 @@ function ActiveMatchScreen({
                 css={matchKeyStyles.bare}
               />
             ) : null}
+            {isPhone ? null : calculatorKey}
             {isFullscreenEnabled ? fullscreenKey : null}
             <InkIconKey
               icon={IconMore}
@@ -1638,7 +1637,12 @@ function ActiveMatchScreen({
             canvasContainerRef={canvasContainerRef}
             isOpened={isOpened}
             layout={layout}
-            floating={calculator}
+            floating={
+              <>
+                {isPhone || !isOpened ? null : <TileWindow lab={labReadout} />}
+                {calculator}
+              </>
+            }
             notice={notice}
             overlay={
               <>
@@ -1648,7 +1652,6 @@ function ActiveMatchScreen({
                 {isPhone || isReviewing ? null : (
                   <BoardForecast entry={viewerEntry} ownerOf={ownerOfFaction} />
                 )}
-                {isPhone ? null : <TileWindow lab={labReadout} />}
               </>
             }
             tableRef={tableRef}

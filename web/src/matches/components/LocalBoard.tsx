@@ -533,6 +533,7 @@ export function LocalBoard({
             canvasContainerRef={canvasContainerRef}
             isOpened={isOpened}
             layout={layout}
+            floating={isPhone || !isOpened ? null : <TileWindow />}
             notice={notice}
             overlay={
               <>
@@ -542,7 +543,6 @@ export function LocalBoard({
                     {ordersMenu}
                     {production ? renderBuildMenu(production, "board") : null}
                     <BoardForecast entry={active} />
-                    <TileWindow />
                   </>
                 )}
               </>

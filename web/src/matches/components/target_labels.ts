@@ -16,7 +16,10 @@ export interface LabelBox {
 /** The label's light edge, which stands outside its box. */
 const EDGE = 2;
 
-/** What it costs to cover a pixel: of a label, whose figure is lost, a unit, and the route. */
+/**
+ * What it costs to cover a pixel: of a label, whose figure is lost, or the unit in hand; of
+ * another unit; and of the route.
+ */
 const LABEL_COST = 100;
 const UNIT_COST = 4;
 const ROUTE_COST = 1;
@@ -32,10 +35,12 @@ export function placeLabels(
   surface: { width: number; height: number },
   units: readonly BoardTileBox[],
   route: readonly BoardTileBox[] = [],
+  inHand?: BoardTileBox,
 ): (LabelBox | null)[] {
   const asBox = ({ left, top, size }: BoardTileBox) => ({ left, top, width: size, height: size });
   const kept = [...targets, ...units].map(asBox);
   const drawn = route.map(asBox);
+  const held = inHand ? asBox(inHand) : null;
   const placed: (LabelBox | null)[] = targets.map(() => null);
   const order = targets.map((_, index) => index).sort((a, b) => +(b === aimed) - +(a === aimed));
   for (const index of order) {
@@ -56,7 +61,7 @@ export function placeLabels(
       const covered = (others: readonly (LabelBox | null)[]) =>
         others.reduce((sum, other) => sum + (other ? overlap(box, other) : 0), 0);
       const cost =
-        LABEL_COST * covered(placed.with(index, null)) +
+        LABEL_COST * covered([...placed.with(index, null), held]) +
         UNIT_COST * covered(kept) +
         ROUTE_COST * covered(drawn);
       if (cost < least) {
@@ -68,29 +73,25 @@ export function placeLabels(
   return placed;
 }
 
-/** The readout's room to the board's edge. */
-const CORNER_GAP = 8;
-
 /**
- * The corner where a box covers nothing that is kept clear: the one it is in while it can stay,
- * else the first of bottom left, bottom right, top left and top right. -1 where every one is taken.
+ * The corner where a box covers least of what is kept clear: the first of top left, top right,
+ * bottom left and bottom right among equals.
  */
-export function freeCorner(
-  current: number,
+export function clearCorner(
   { width, height }: { width: number; height: number },
   surface: { width: number; height: number },
   kept: readonly LabelBox[],
 ): number {
-  const isFree = (corner: number) => {
+  const covered = [0, 1, 2, 3].map((corner) => {
     const box = {
-      left: corner % 2 === 0 ? CORNER_GAP : surface.width - width - CORNER_GAP,
-      top: corner < 2 ? surface.height - height - CORNER_GAP : CORNER_GAP,
+      left: corner % 2 === 0 ? EDGE : surface.width - width - EDGE,
+      top: corner < 2 ? EDGE : surface.height - height - EDGE,
       width,
       height,
     };
-    return kept.every((other) => overlap(box, other) === 0);
-  };
-  return [current, 0, 1, 2, 3].find(isFree) ?? -1;
+    return kept.reduce((sum, other) => sum + overlap(box, other), 0);
+  });
+  return covered.indexOf(Math.min(...covered));
 }
 
 /** A tile's eight neighbors, as places in `across` and `down`: middle, one side, the other. */

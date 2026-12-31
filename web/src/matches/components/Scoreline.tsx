@@ -35,7 +35,6 @@ export function Scoreline({
   viewerTeam?: number | null;
 }) {
   const { near, far, others } = flanks;
-  // One size for both, which the longer of them sets.
   return (
     <>
       <HStack gap="0">

@@ -340,13 +340,14 @@ export function findClockPreset(clock: MatchClock): ClockPreset | null {
  * clock and a rounding error on an async one. The opening bank is what the
  * measure is taken against and not the ceiling: a clock may be left uncapped,
  * and a share of a limit nobody reaches measures nothing. Each share has a
- * floor, so a very short clock still warns in time to act on.
+ * floor, so a very short clock still warns in time to act on, and a ceiling, so
+ * a clock of days does not warn with days to go.
  */
 export type ClockPressure = "steady" | "low" | "critical";
 
 export function clockPressure(remaining: number, initialMs: number): ClockPressure {
-  if (remaining <= Math.max(initialMs * 0.1, 30_000)) return "critical";
-  if (remaining <= Math.max(initialMs * 0.25, 2 * MINUTE_MS)) return "low";
+  if (remaining <= Math.min(Math.max(initialMs * 0.1, 30_000), 6 * HOUR_MS)) return "critical";
+  if (remaining <= Math.min(Math.max(initialMs * 0.25, 2 * MINUTE_MS), DAY_MS)) return "low";
   return "steady";
 }
 

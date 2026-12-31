@@ -62,7 +62,7 @@ import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { css } from "#styled/css";
-import { HStack, Stack } from "#styled/jsx";
+import { Stack } from "#styled/jsx";
 
 /**
  * A replay, read back: a finished match at its own address, or an archive
@@ -348,22 +348,19 @@ export function ReplayScreen({
   );
   const far = (
     <ArmySide
-      foot={
-        isPhone ? null : (
-          <HStack gap="1.5">
+      foot={isPhone ? null : <WholeMapKey isWide runner={runner} />}
+      head={
+        <div className={css(styles.tools)}>
+          {archiveKey}
+          {isPhone ? null : (
             <InkIconKey
               icon={IconCalculator}
               isDisabled={isCalculatorOpen}
               label="Calculator"
               onPress={openCalculator}
+              css={matchKeyStyles.bare}
             />
-            <WholeMapKey isWide runner={runner} />
-          </HStack>
-        )
-      }
-      head={
-        <div className={css(styles.tools)}>
-          {archiveKey}
+          )}
           {isFullscreenEnabled ? (
             <FullscreenKey
               isFullscreen={isFullscreen}
@@ -496,11 +493,15 @@ export function ReplayScreen({
             canvasContainerRef={canvasContainerRef}
             isOpened={isOpened}
             layout={layout}
-            floating={calculator}
+            floating={
+              <>
+                {isPhone || !isOpened ? null : <TileWindow />}
+                {calculator}
+              </>
+            }
             notice={
               notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine css={styles.line} /> : null)
             }
-            overlay={isPhone ? null : <TileWindow />}
             tableRef={tableRef}
             waiting={notice ? null : "Loading the replay"}
           />

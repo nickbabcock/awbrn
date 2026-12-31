@@ -224,6 +224,7 @@ function BoardLabels({
     [preview],
   );
   const aimed = shown.indexOf(preview.targets[preview.aimed ?? -1]!);
+  const inHand = useGameStore((state) => state.inspectedUnit?.position);
 
   // Written straight onto the labels in the frame the view changed in, as a
   // menu's place is (`BoardAnchoredMenu`): a render would trail the board.
@@ -248,6 +249,7 @@ function BoardLabels({
         { width: root.clientWidth, height: root.clientHeight },
         preview.units.map(boxOf),
         preview.route.map(boxOf),
+        inHand && boxOf(inHand),
       );
       for (const [index, label] of labels.entries()) {
         const at = places[index];
@@ -265,7 +267,7 @@ function BoardLabels({
       observer.disconnect();
       unsubscribe();
     };
-  }, [aimed, isSmall, preview, shown]);
+  }, [aimed, inHand, isSmall, preview, shown]);
 
   return (
     <div aria-hidden="true" data-forecasts="" ref={ref} className={css(styles.labels)}>
