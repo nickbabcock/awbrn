@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use awbrn_ai::{Agent, EASY, REFUSAL_LIMIT, StrategicAgent};
 use awbrn_game::GameCommand;
-use awbrn_map::ValidatedMapDocument;
+use awbrn_map::{Pos, Tile, ValidatedMapDocument};
+use awvm::query::reachable;
 use awvm::semantic::{
-    AwbwVisibility, Match, Observation, ObservedEvent, Outcome, PlayerId, State, observe,
+    AwbwVisibility, Match, Observation, ObservedEvent, Outcome, PlayerId, State, UnitId, observe,
     observe_transition,
 };
 use awvm::session::Session;
@@ -273,13 +274,32 @@ impl Lesson {
             match self.script.pop_front() {
                 None => return,
                 Some(Scripted::CpuTurn) => self.seat_cpu().and_then(|cpu| self.play_cpu(cpu, feed)),
-                Some(Scripted::Order(order)) => self.order(&order, feed),
+                Some(Scripted::Order(order)) => {
+                    self.order(&order, feed)
+                        .or_else(|error| match self.way_round(order) {
+                            Some(order) => self.order(&order, feed),
+                            None => Err(error),
+                        })
+                }
             }
         };
         if let Err(error) = played {
             self.script.clear();
             self.news.get_or_insert_default().error = Some(error);
         }
+    }
+
+    /// A move by the best path open now: a script cannot know where the
+    /// player's units will stand.
+    fn way_round(&self, mut order: GameCommand) -> Option<GameCommand> {
+        let GameCommand::MoveUnit { unit_id, path, .. } = &mut order else {
+            return None;
+        };
+        let stop = Pos::from(*path.last()?);
+        let unit = u32::try_from(unit_id.0).ok().map(UnitId::new)?;
+        let field = reachable(self.state(), unit).ok()?;
+        *path = field.path_to(stop)?.into_iter().map(Tile::from).collect();
+        Some(order)
     }
 
     fn seat_cpu(&self) -> Result<Cpu, String> {

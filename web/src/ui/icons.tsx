@@ -255,6 +255,16 @@ export const IconLog = drawn(
   { strokeLinecap: "round" },
 );
 
+/** A cap, as a graduate's. */
+export const IconLearn = drawn(
+  "IconLearn",
+  <>
+    <path d="M2.5 9.5 12 5l9.5 4.5L12 14z" />
+    <path d="M6.5 11.5V16c3 2.5 8 2.5 11 0v-4.5M21.5 9.5V15" />
+  </>,
+  { strokeLinecap: "round", strokeLinejoin: "round" },
+);
+
 export const IconRoute = drawn(
   "IconRoute",
   <>

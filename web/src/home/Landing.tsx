@@ -80,6 +80,9 @@ export function Landing() {
         <div className={css(styles.panel, blue)} data-army="bm">
           <div className={css(styles.join)}>
             <SignUp />
+            <Link to="/learn" className={css(styles.link, styles.learn)}>
+              Learn to play
+            </Link>
           </div>
           <span aria-hidden="true" className={css(styles.ally)}>
             <CoArt coKey="rachel" facing="right" x="0px" y={0} />
@@ -289,6 +292,12 @@ const styles = {
     paddingInline: "[26px]",
     fontSize: { base: "[21px]", _phone: "18", _sidewaysWide: "18" },
     fontWeight: "900",
+  }),
+  learn: css.raw({
+    marginBlock: "0",
+    color: "inherit",
+    textDecorationLine: "underline",
+    textAlign: "center",
   }),
   ally: css.raw({
     flexDirection: "column",

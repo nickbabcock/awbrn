@@ -293,6 +293,9 @@ function More() {
       <Link to="/matches/new" className={css(styles.moreKey)}>
         New match
       </Link>
+      <Link to="/learn" className={css(styles.moreKey)}>
+        Learn to play
+      </Link>
       <Link to="/planner" className={css(styles.moreKey)}>
         Plan a turn
       </Link>
@@ -415,7 +418,7 @@ const styles = {
   }),
   more: css.raw({
     display: { base: "none", _belowRail: "grid" },
-    gridTemplateColumns: "1fr 1fr",
+    gridTemplateColumns: "auto auto auto",
     gap: "2",
     padding: "[18px 16px 0]",
   }),
@@ -423,7 +426,8 @@ const styles = {
     display: "flex",
     alignItems: "center",
     minBlockSize: "48px",
-    paddingInline: "3.5",
+    justifyContent: "center",
+    paddingInline: "2",
     backgroundColor: "ink.800",
     color: "text",
     fontWeight: "800",

@@ -86,7 +86,14 @@ const NO_MAP_FILTERS: Required<MapCatalogFilter> = { playerCounts: [], ranks: []
 /** A match that takes no CO away. */
 const NO_BANS: BanDraft = { all: [], seats: [] };
 
-export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
+export function NewMatchPage({
+  chosenCpu,
+  chosenMapId,
+}: {
+  /** Seated across from the host until they choose another map or seat. */
+  chosenCpu?: AiProfileId;
+  chosenMapId?: string;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const session = useAppSession();
@@ -115,7 +122,9 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   // Each seat's side by slot index; null in a free-for-all.
   const [teams, setTeams] = useState<readonly number[] | null>(null);
   // The opponent in each seat, by slot index. A seat with no entry is open.
-  const [aiSeats, setAiSeats] = useState<ReadonlyMap<number, AiProfileId>>(NO_AI_SEATS);
+  const [aiSeats, setAiSeats] = useState<ReadonlyMap<number, AiProfileId>>(
+    chosenCpu ? () => new Map([[1, chosenCpu]]) : NO_AI_SEATS,
+  );
   const [hostSlot, setHostSlot] = useState(0);
   // Each seat's army once the host has picked one; null while every seat
   // keeps the map's.

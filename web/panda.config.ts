@@ -66,6 +66,11 @@ export default defineConfig({
       /** A figure that has just changed. */
       hit: { from: { transform: "scale(1.12)" } },
       waiting: { "50%": { opacity: "0.35" } },
+      // The lessons: a commander steps in, leans in to speak, a goal fills, corners close on a tile.
+      stepIn: { from: { transform: "translateX(-105%)" } },
+      lean: { "50%": { transform: "translateX(8px)" } },
+      fill: { from: { clipPath: "inset(0 100% 0 0)" }, to: { clipPath: "inset(0)" } },
+      closeIn: { from: { opacity: "0", transform: "scale(3)" } },
     },
   },
 });

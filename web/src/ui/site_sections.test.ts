@@ -9,6 +9,7 @@ describe("sectionForPath", () => {
     ["/matches/new", "new", undefined],
     ["/my/history/", "mine", undefined],
     ["/maps/abc", "maps", "maps"],
+    ["/learn", "learn", "learn"],
     ["/planner", "plan", "plan"],
     ["/about", undefined, undefined],
   ])("lights %s for a player and a visitor", (path, player, visitor) => {

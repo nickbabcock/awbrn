@@ -1,0 +1,404 @@
+{
+  "id": "fog",
+  "region": "Fog",
+  "title": "Blackout",
+  "speaker": "sonja",
+  "brief": "We're in fog. You can always see the land, but enemies stay hidden until one of our units gets close enough to see them.",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 3, 1, 3, 3, 1, 3, 1, 3, 3, 1, 2, 2, 2, 1, 3, 3, 1, 1, 2, 1, 3, 1, 1, 1, 47, 1, 3, 1,
+        1, 3, 18, 15, 15, 15, 15, 3, 16, 1, 3, 3, 1, 1, 2, 1, 16, 3, 1, 3, 1, 15, 17, 15, 1, 1, 1,
+        42, 15, 15, 23, 1, 2, 1, 3, 3, 16, 1, 43, 1, 1, 38, 1, 3, 16, 3, 3, 1, 2, 1, 16, 3, 1, 1, 3,
+        1, 1, 3, 21, 15, 15, 15, 15, 15, 3, 1, 2, 3, 1, 1, 3, 1, 3, 1, 1, 3, 1, 3, 1, 1, 3, 1, 2, 1,
+        38, 1, 1, 3, 2, 1, 1, 3, 43, 1, 1, 2, 2, 2, 1, 3, 1, 3, 1, 1, 3, 1, 3, 1, 2, 2
+      ],
+      "units": [
+        { "position": [10, 1], "unit": "artillery", "faction": "bm", "hp": 10 },
+        { "position": [9, 2], "unit": "tank", "faction": "bm", "hp": 10 },
+        { "position": [1, 3], "unit": "infantry", "faction": "os", "hp": 10 },
+        { "position": [3, 3], "unit": "artillery", "faction": "os", "hp": 10 },
+        { "position": [6, 3], "unit": "artillery", "faction": "bm", "hp": 10 },
+        { "position": [11, 3], "unit": "tank", "faction": "bm", "hp": 10 },
+        { "position": [2, 4], "unit": "infantry", "faction": "os", "hp": 10 },
+        { "position": [10, 4], "unit": "infantry", "faction": "bm", "hp": 10 },
+        { "position": [2, 5], "unit": "tank", "faction": "os", "hp": 10 },
+        { "position": [6, 5], "unit": "mech", "faction": "bm", "hp": 10 },
+        { "position": [10, 5], "unit": "recon", "faction": "bm", "hp": 10 },
+        { "position": [1, 6], "unit": "artillery", "faction": "os", "hp": 10 },
+        { "position": [2, 6], "unit": "mech", "faction": "os", "hp": 10 },
+        { "position": [1, 7], "unit": "recon", "faction": "os", "hp": 10 }
+      ],
+      "metadata": { "name": "Blackout", "author": "awbrn", "player_count": 2 }
+    },
+    "armies": [
+      { "faction": "os", "co": "andy", "powerUses": 10 },
+      { "faction": "bm", "co": "olaf", "powerUses": 10 }
+    ],
+    "units": [{ "hp": 50, "fuel": 0, "at": { "x": 10, "y": 1 } }],
+    "fog": true
+  },
+  "firstDay": [],
+  "marks": [
+    { "unit": 3, "tile": [2, 3] },
+    { "unit": 4, "tile": [3, 3] }
+  ],
+  "goals": [
+    {
+      "id": "scout",
+      "text": "Find an enemy, then fire Artillery at it",
+      "by": 3,
+      "when": { "seen": { "type": "combat-engaged", "by": "red", "byKind": "artillery" } },
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "Artillery can shoot three spaces, but it sees only one. Another unit has to find the enemy first. High ground is best."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "Move an Infantry onto the marked mountain. Then select the Artillery next to it, don't move it, and fire at what you found."
+            }
+          ],
+          "mark": [2, 3]
+        }
+      ]
+    },
+    {
+      "id": "wood",
+      "text": "Destroy three enemies",
+      "when": {
+        "seen": { "type": "unit-removed", "of": "blue", "reason": ["combat", "combat-counter"] },
+        "times": 3
+      },
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "Woods hide a unit until somebody is right next to it. That works for us, too. Let them come to you, then fire first."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "Put one foot soldier on the marked tile and another two spaces south of it. They're the lookouts. Keep both Artillery behind them."
+            }
+          ],
+          "mark": [4, 4]
+        }
+      ]
+    },
+    {
+      "id": "hq",
+      "text": "Capture Olaf's headquarters",
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "Send the Recon ahead of everybody else. It sees five spaces, more than any other unit we have. Woods still hide things, so I count trees."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "sonja",
+              "text": "The marked building is their headquarters. Bring a foot soldier to capture it, and check for an Artillery hidden nearby."
+            }
+          ],
+          "mark": [12, 1]
+        }
+      ]
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": { "start": true },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We're in fog. You can always see the land, but enemies stay hidden until one of our units gets close enough to see them."
+          },
+          {
+            "who": "sonja",
+            "text": "Infantry sees three spaces farther from a mountain. Move the marked one up there and choose Wait. Then we'll know what's out there."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "charge",
+      "when": { "start": true },
+      "say": [
+        [
+          { "who": "kanbei", "text": "I see no enemies! Therefore there are none! Forward!" },
+          {
+            "who": "sonja",
+            "text": "Father, please give me one minute. And please get off the Tank."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "found",
+      "when": { "units": { "army": "blue", "in": [6, 3, 6, 3] }, "min": 1 },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "There's an enemy Artillery! Ours can shoot three spaces but see only one, so it needed a lookout. Now it can fire."
+          },
+          {
+            "who": "kanbei",
+            "text": "My daughter found the enemy by LOOKING first! Brilliant! I must try it!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dark",
+      "when": { "goal": "scout" },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "More enemies will come through the woods. We can't see a unit in woods unless we're right next to it. It works the same for ours."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "ambush",
+      "when": { "seen": { "type": "movement-stopped", "turn": "red" } },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "Our unit bumped into an enemy it couldn't see, so it had to stop. It can't do anything else today. That's called an ambush."
+          }
+        ],
+        [
+          {
+            "who": "sonja",
+            "text": "That's an ambush: a hidden enemy was in the way, and our unit lost its order. Send the Recon first. It sees five spaces."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "hit",
+      "when": {
+        "seen": { "type": "unit-removed", "of": "red", "reason": ["combat", "combat-counter"] }
+      },
+      "say": [
+        [
+          {
+            "who": "kanbei",
+            "text": "We have lost a brave unit. I shall remember it at dawn. But where is the enemy?"
+          },
+          {
+            "who": "sonja",
+            "text": "Olaf's units may be in the woods, Father. Send one unit right up to the trees to look, and keep the others back."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "advance",
+      "when": { "goal": "wood" },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "Three enemy units are gone! Now find Olaf's headquarters in the northeast and capture it with a foot soldier."
+          },
+          {
+            "who": "sonja",
+            "text": "You can reach it by the north road, or go around through the south. I have a favorite, but I'd like to see what you choose."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olaf",
+      "when": { "day": 3 },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Who turned on this fog? I cannot see you EITHER! I shouted at a tree for ten minutes, and it did not even salute!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "red", "at": "12,1" }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Somebody is capturing my HEADQUARTERS! I cannot see who it is! It is YOU, is it not?"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "You found their headquarters in the fog and captured it! It went exactly as I calculated, except for the part where Father sang."
+          },
+          {
+            "who": "kanbei",
+            "text": "I sang for my daughter's victory! An emperor does not get lost! The road did!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "That was their last unit, so we've won. You found every one of them in the fog. I predicted only most of them, and I'm annoyed."
+          },
+          { "who": "kanbei", "text": "She smiled! Everyone, my daughter smiled!" }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I could not see you, and I was STILL nervous! You are becoming a real problem! Next time I shall wear my very best boots!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "next",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "You've finished my part. There's one battle left: a full match against Olaf, on equal terms. Nell will be watching."
+          },
+          {
+            "who": "nell",
+            "text": "I'll be watching your match, with tea! And two cups, in case Olaf wants to talk about his feelings afterward."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "unseen",
+      "when": { "doing": { "kind": "artillery", "lacks": "Fire", "moved": false } },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We can't fire at an enemy we can't see. Send another unit forward to look first. Then this Artillery can fire."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell2",
+      "when": {
+        "seen": { "type": "unit-removed", "of": "red", "reason": ["combat", "combat-counter"] },
+        "times": 2
+      },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We've lost two units, so let's slow down. Look with one unit, then shoot with another. I'm keeping a list of trees I don't trust."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "They found us before we found them. Put lookouts in front, keep the Artillery behind them, and let Olaf walk into our shots."
+          }
+        ],
+        [
+          {
+            "who": "sonja",
+            "text": "We lost, and I hadn't planned for that. Move one unit, see what it finds, and then decide about the next one. Father, no charging."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-scout",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "The enemy won't wait for us to look, so they're coming through the woods. Use foot soldiers as lookouts, and destroy what they find."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I WON, and I could not see a thing! Is the student all right? I ask only because I am so very mean!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "back",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "That order is undone, and the fog is back. You still remember what you saw out there, though. I'd call that research."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "back-day",
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We're back on an earlier morning, and the fog hides the same places. Use what you learned. I've put it all in my notes."
+          }
+        ]
+      ]
+    }
+  ]
+}

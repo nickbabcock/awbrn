@@ -1,6 +1,7 @@
 import {
   IconChallenge,
   IconGames,
+  IconLearn,
   IconMap,
   IconPlay,
   IconPlus,
@@ -21,7 +22,7 @@ export interface SitePage {
 }
 
 export interface SiteSection {
-  id: "play" | "lobbies" | "mine" | "ranked" | "new" | "maps" | "replay" | "plan";
+  id: "play" | "lobbies" | "mine" | "ranked" | "new" | "maps" | "replay" | "learn" | "plan";
   label: string;
   icon: DrawnIcon;
   /** Left out where the section is shown to only one of a player and a visitor. */
@@ -102,6 +103,14 @@ export const SITE_SECTIONS: readonly SiteSection[] = [
     icon: IconReplay,
     to: "/replay",
     pages: [page("/replay", "Replays")],
+  },
+  {
+    id: "learn",
+    label: "Learn to play",
+    icon: IconLearn,
+    isMinor: true,
+    to: "/learn",
+    pages: [page("/learn", "Learn to play")],
   },
   {
     id: "plan",

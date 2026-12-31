@@ -53,6 +53,7 @@ export default defineProject(async () => {
         "src/engine/render/**/*.test.ts",
         "src/engine/seated_small_map_image.test.ts",
         "src/engine/worker_module.test.ts",
+        "src/learn/lesson_map.test.ts",
         "src/matches/components/review_key_rules.test.ts",
         "src/matches/components/review_return.test.ts",
         "src/matches/components/tap_guard.test.ts",

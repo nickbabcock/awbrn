@@ -1,6 +1,7 @@
 //! A lesson as a page runs one: a written position on the client's whole
 //! app, with the reports the page is told.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -275,6 +276,23 @@ fn each_side_takes_its_turn() {
     }
 }
 
+/// The player's tank stands on the path the script names.
+#[test]
+fn a_scripted_move_goes_round_the_player() {
+    let mut page = Page::new();
+    page.open(skirmish());
+    page.order(attack()).unwrap();
+    page.wait();
+    page.order(end_turn()).unwrap();
+    page.wait();
+    page.play(json!([{
+        "type": "moveUnit", "unit_id": 3, "path": [at(5, 1), at(4, 1), at(3, 1)],
+    }]));
+    let (moved, _) = page.wait();
+    assert_eq!(moved.error, None);
+    assert!(unit_at(&moved, 3, 1).is_some());
+}
+
 /// An order that cannot be given drops those after it.
 #[test]
 fn a_match_won_stops_the_orders() {
@@ -332,4 +350,49 @@ fn the_cpu_plays_a_turn_and_the_page_goes_back() {
     page.open(setup);
     let kept = page.opened.lock().unwrap().clone();
     assert_eq!(kept, [false, true, true, true, false]);
+}
+
+/// Each lesson of the tutorial, played to its end by an army that wins it. A
+/// change to the rules or to the Easy CPU can put the units elsewhere, and
+/// then an order here is refused.
+#[test]
+fn every_lesson_can_be_won() {
+    let lines: HashMap<String, Value> =
+        serde_json::from_str(include_str!("lesson_lines.json")).unwrap();
+    std::thread::scope(|scope| {
+        for (id, line) in &lines {
+            scope.spawn(move || win(id, line));
+        }
+    });
+}
+
+fn win(id: &str, line: &Value) {
+    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/learn/lessons");
+    let file = std::fs::read_to_string(format!("{web}/{id}.json")).unwrap();
+    let lesson: Value = serde_json::from_str(&file).unwrap();
+    let mut page = Page::new();
+    let mut report = page.open(lesson["setup"].clone());
+    for (at, order) in line["orders"].as_array().unwrap().iter().enumerate() {
+        page.order(order.clone())
+            .unwrap_or_else(|error| panic!("{id}, order {at}: {error}"));
+        report = page.wait().0;
+        let day = report.observation.turn.day;
+        while !report.is_player_turn && report.outcome.is_none() {
+            match lesson["firstDay"].as_array().filter(|_| day == 1) {
+                Some(orders) => {
+                    let orders = orders.iter().cloned().chain([end_turn()]).collect();
+                    page.play(orders);
+                }
+                None => play_lesson_cpu(page.app.world_mut()).unwrap(),
+            }
+            report = page.wait().0;
+            while report.is_playing {
+                report = page.wait().0;
+            }
+            assert_eq!(report.error, None, "{id}, day {day}");
+        }
+    }
+    assert_eq!(json!(report.observation.turn.day), line["day"], "{id}");
+    let by_match = lesson["goals"].as_array().unwrap().last().unwrap()["when"].is_null();
+    assert_eq!(report.outcome == Some(LessonOutcome::Won), by_match, "{id}");
 }

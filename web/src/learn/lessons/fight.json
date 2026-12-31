@@ -1,0 +1,426 @@
+{
+  "id": "fight",
+  "region": "Fight",
+  "title": "The river crossing",
+  "speaker": "nell",
+  "brief": "Olaf's army is on its way across the river. Let's meet it at the village!",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 3, 1, 1, 3, 1, 5, 1, 3, 1, 1, 2, 2, 2, 1, 3, 1, 1, 2, 1, 5, 1, 1, 2, 1, 1, 1, 1, 1, 1,
+        3, 1, 1, 1, 5, 1, 1, 1, 3, 1, 1, 1, 1, 34, 1, 34, 3, 1, 5, 1, 3, 1, 1, 1, 1, 15, 15, 24, 15,
+        17, 15, 15, 26, 15, 15, 15, 15, 15, 15, 1, 1, 3, 1, 34, 3, 1, 5, 1, 1, 3, 1, 1, 1, 1, 1, 1,
+        2, 1, 1, 1, 5, 1, 1, 1, 2, 1, 1, 1, 1, 3, 1, 1, 15, 15, 26, 15, 15, 1, 3, 1, 1, 2, 1, 1, 1,
+        3, 1, 1, 5, 1, 1, 3, 1, 1, 2, 2, 2, 1, 3, 1, 1, 2, 5, 1, 3, 1, 1, 2, 2
+      ],
+      "units": [
+        { "position": [2, 3], "unit": "infantry", "faction": "os", "hp": 10 },
+        { "position": [9, 3], "unit": "infantry", "faction": "bm", "hp": 10 },
+        { "position": [12, 3], "unit": "tank", "faction": "bm", "hp": 10 },
+        { "position": [1, 4], "unit": "tank", "faction": "os", "hp": 10 },
+        { "position": [3, 4], "unit": "tank", "faction": "os", "hp": 10 },
+        { "position": [6, 4], "unit": "infantry", "faction": "bm", "hp": 10 },
+        { "position": [10, 4], "unit": "tank", "faction": "bm", "hp": 10 },
+        { "position": [2, 5], "unit": "infantry", "faction": "os", "hp": 10 },
+        { "position": [3, 5], "unit": "mech", "faction": "os", "hp": 10 },
+        { "position": [11, 5], "unit": "mech", "faction": "bm", "hp": 10 },
+        { "position": [12, 6], "unit": "infantry", "faction": "bm", "hp": 10 },
+        { "position": [11, 7], "unit": "recon", "faction": "bm", "hp": 10 }
+      ],
+      "metadata": { "name": "The river crossing", "author": "awbrn", "player_count": 2 }
+    },
+    "armies": [
+      { "faction": "os", "co": "andy", "powerUses": 10 },
+      { "faction": "bm", "co": "olaf", "powerUses": 10 }
+    ],
+    "units": [{ "hp": 50, "at": { "x": 12, "y": 3 } }]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 7,
+      "path": [
+        { "x": 10, "y": 4 },
+        { "x": 9, "y": 4 },
+        { "x": 8, "y": 4 }
+      ],
+      "action": { "type": "wait" }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 2,
+      "path": [
+        { "x": 9, "y": 3 },
+        { "x": 8, "y": 3 },
+        { "x": 7, "y": 3 }
+      ],
+      "action": { "type": "wait" }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        { "x": 11, "y": 7 },
+        { "x": 10, "y": 7 },
+        { "x": 9, "y": 7 }
+      ],
+      "action": { "type": "wait" }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 3,
+      "path": [
+        { "x": 12, "y": 3 },
+        { "x": 12, "y": 4 },
+        { "x": 11, "y": 4 }
+      ],
+      "action": { "type": "wait" }
+    }
+  ],
+  "marks": [{ "unit": 5, "tile": [5, 4] }],
+  "goals": [
+    {
+      "id": "shot",
+      "text": "Attack the Infantry by the bridge",
+      "when": { "seen": { "type": "combat-engaged", "by": "red" } },
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "Select the Tank with the white corners around it. Drive it along the road until it's right beside Olaf's Infantry."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "The marked road tile is right beside the Infantry. Stop your Tank there, choose Fire, and pick the Infantry. You're doing fine!"
+            }
+          ],
+          "mark": [5, 4]
+        }
+      ]
+    },
+    {
+      "id": "village",
+      "text": "Have two units in the village on day 4",
+      "by": 4,
+      "when": { "day": 4, "units": { "army": "red", "in": [2, 3, 5, 5] }, "min": 2 },
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "Units take less damage in woods, and even less in cities. Put ours there and let Olaf come to us. I'll put the kettle on."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "Put foot soldiers in the marked city and in the village city just north of it. Then put a Tank in the woods beside each one."
+            }
+          ],
+          "mark": [4, 5]
+        }
+      ]
+    },
+    {
+      "id": "bridges",
+      "text": "Hold both bridges on day 6 or later",
+      "when": {
+        "all": [
+          { "day": 6 },
+          { "units": { "army": "red", "in": [7, 4, 7, 4] }, "min": 1 },
+          { "units": { "army": "red", "in": [7, 7, 7, 7] }, "min": 1 },
+          { "units": { "army": "blue", "in": [0, 0, 6, 9] }, "max": 0 }
+        ]
+      },
+      "hints": [
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "A unit with 5 HP does half the damage of a healthy one. Finish off Olaf's hurt units first, and the bridges will be easier to take."
+            }
+          ]
+        },
+        {
+          "say": [
+            {
+              "who": "nell",
+              "text": "Put one unit on the marked bridge and another on the bridge north of it. No enemy may be left on our side of the river, either!"
+            }
+          ],
+          "mark": [7, 7]
+        }
+      ]
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": { "start": true },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Welcome! That Infantry by the bridge is all alone. Select the marked Tank, stop right beside the Infantry, and choose Fire."
+          },
+          { "who": "max", "text": "Finally! My Tank's been warmed up for an hour, and so have I!" }
+        ]
+      ]
+    },
+    {
+      "id": "counter",
+      "when": { "seen": { "type": "combat-engaged", "by": "red" } },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "The unit you attack shoots back if it survives. A hurt unit hits more softly, so I always like to go first!"
+          },
+          {
+            "who": "nell",
+            "text": "Every unit gets one order a day. Park the others in the woods or the village, where they're safer, and press End turn."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "more",
+      "when": { "goal": "shot" },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf wants our village! That's these three cities and the woods beside them. Have two units there on day 4, and it stays ours."
+          },
+          {
+            "who": "max",
+            "text": "Send our Mech after his Tanks! A Mech walks slowly, but it hits a Tank as hard as my own Tanks do!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olaf",
+      "when": { "day": 2 },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "So, NELL has a new student! How adorable! My whole army is coming for that village, and there are TWO bridges I can use!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "forecast",
+      "when": { "day": 2 },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Before you choose Fire, look at the forecast. It shows how much each side will lose. I check it every time, and I wrote the textbook!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "hurt",
+      "when": { "seen": { "type": "unit-changed", "of": "red", "reason": "combat" } },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Oh dear, one of our units is hurt. The number on it is its HP. At 5 HP it does only half the damage it did at 10, so give it cover."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "boots",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "blue",
+          "kind": "tank",
+          "reason": ["combat", "combat-counter"],
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You destroyed one of my Tanks! It was my favorite! I have many favorites, and ALL of them are Tanks!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "attack",
+      "when": { "goal": "village" },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "We held the village! Olaf had his turn, so now it's our turn! Go get 'em!"
+          },
+          {
+            "who": "nell",
+            "text": "Chase Olaf off our side of the river, and park a unit on each of the two bridges. Hold both on day 6, and you win!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "nearly",
+      "when": { "units": { "army": "blue" }, "min": 2, "max": 2 },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf came with seven units, and now he has two! You decide how to finish this. I'm sitting on my hands so I can't point."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Both bridges are ours, and Olaf is back on his own side of the river! I'm supposed to stay calm, so please ignore the cheering!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf has no units left, so the whole river is ours! I'm supposed to stay calm, so please ignore the cheering!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Hmph! This does not count! I was wearing my SECOND-best boots, and students of NELL are always lucky!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "next",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Today those cities only gave us cover. Sami will show you how to own one, and a city you own pays you every day. Off you go!"
+          },
+          {
+            "who": "sami",
+            "text": "Reporting for duty, ma'am! I brought a map, a plan, and chocolate."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": { "type": "unit-removed", "of": "red", "reason": ["combat", "combat-counter"] }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "We lost a unit. Please don't worry, it happens to everyone! Keep the others in woods or cities, where every hit does less damage."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "That unit is gone, and I'm sorry. If you'd like another try, Take back undoes one order at a time. I won't tell a soul!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf destroyed our whole army, and I should have warned you sooner. Let's try again! Wait in the cities, and let them come to you."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "We have no units left, but we do have another chance! This time, use two of ours against one of theirs. I have a lucky feeling!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-village",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf is already choosing curtains for our village! Let's chase him out, back across the river. Then park a unit on each bridge."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Ha! I win, and my cocoa is still hot! Practice hard, student of NELL, and in ten years we may have a REAL battle!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "back",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "That order is undone, and your unit is ready again. Try something different! It's our little secret."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "back-day",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "We're back on an earlier morning, before things went wrong. The mark shows where we lost a unit, so try somewhere safer."
+          }
+        ]
+      ]
+    }
+  ]
+}
