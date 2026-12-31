@@ -4,6 +4,7 @@ import type {
   AttackPreview,
   BoardMoment,
   BoardView,
+  LessonReport,
   PlannerSelectedUnit,
   ReplayPositionChanged,
   ReplayViewpointChanged,
@@ -48,6 +49,8 @@ interface BoardState {
   areaStrikes: AreaStrikesPreviewed | null;
   /** The unit selected on a move planner board, or null without one. */
   plannerSelection: PlannerSelectedUnit | null;
+  /** How a lesson stood when its board last came to rest, or null without one. */
+  lesson: LessonReport | null;
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
   /**
@@ -112,6 +115,7 @@ interface GameActions {
   setReplayFog: (replayFog: boolean) => void;
   setAreaStrikes: (areaStrikes: AreaStrikesPreviewed | null) => void;
   setPlannerSelection: (plannerSelection: PlannerSelectedUnit | null) => void;
+  setLesson: (lesson: LessonReport | null) => void;
   setBoardView: (boardView: BoardView | null) => void;
   setWholeMapAsked: (wholeMapAsked: boolean) => void;
   /**
@@ -151,6 +155,7 @@ const BOARD_STATE = {
   replayFog: false,
   areaStrikes: null,
   plannerSelection: null,
+  lesson: null,
   boardView: null,
   wholeMapAsked: false,
   refusal: null,
@@ -178,6 +183,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setReplayFog: (replayFog) => set({ replayFog }),
     setAreaStrikes: (areaStrikes) => set({ areaStrikes }),
     setPlannerSelection: (plannerSelection) => set({ plannerSelection }),
+    setLesson: (lesson) => set({ lesson }),
     setBoardView: (boardView) => set({ boardView }),
     setWholeMapAsked: (wholeMapAsked) => set({ wholeMapAsked }),
     askWholeMap: () => {

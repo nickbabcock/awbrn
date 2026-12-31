@@ -30,6 +30,7 @@ mod actions;
 pub mod feed;
 pub mod inspect;
 mod keyboard;
+pub mod lesson;
 mod live;
 mod pointer;
 mod production;
@@ -1506,6 +1507,14 @@ impl Plugin for PlayPlugin {
                             .and_then(not(review::board_is_under_review))
                             .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
                     ),
+            )
+            .add_systems(
+                Update,
+                lesson::run_lesson
+                    .after(review::take_review_steps)
+                    .in_set(FrameSet::Step)
+                    .in_set(ModeSystems::Play)
+                    .run_if(resource_exists::<lesson::Lesson>),
             )
             // The same match sent again takes up the turn and the follow the
             // board before it left.
