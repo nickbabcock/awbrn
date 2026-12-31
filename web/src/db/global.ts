@@ -14,7 +14,6 @@ import { matchOutcomes } from "#/matches/schemas.ts";
 import { rankedPools } from "#/matches/schemas.ts";
 import { pairingStatuses } from "#/matches/schemas.ts";
 import type {
-  AiProfileId,
   MatchOutcome,
   MatchPhase,
   MatchSettings,
@@ -204,7 +203,7 @@ export const matchParticipants = sqliteTable(
      * offered it is retuned. Which ids there are is checked where a request
      * is read and not here: a new version would otherwise rebuild the table.
      */
-    aiProfileId: text("aiProfileId").$type<AiProfileId>(),
+    aiProfileId: text("aiProfileId"),
     slotIndex: integer("slotIndex").notNull(),
     factionId: integer("factionId").notNull(),
     coId: integer("coId"),
@@ -245,7 +244,7 @@ export const matchResults = sqliteTable(
     /** The person who held this seat. Null when the server played it. */
     userId: text("userId").references(() => user.id, { onDelete: "restrict" }),
     /** The opponent that held it. Null when a person did. */
-    aiProfileId: text("aiProfileId").$type<AiProfileId>(),
+    aiProfileId: text("aiProfileId"),
     teamId: text("teamId"),
     outcome: text("outcome").notNull().$type<MatchOutcome>(),
     placement: integer("placement").notNull(),
