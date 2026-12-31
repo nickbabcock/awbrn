@@ -180,6 +180,7 @@ describe("a lesson's reports", () => {
     const back = takeBack(LESSON, killed, lost, "back");
     expect(markOf(LESSON, back, idle)).toEqual(mark);
     expect(markOf(LESSON, hear(LESSON, back, report(1, "1", [turn])), idle)).toBeNull();
+    expect(markOf(LESSON, takeBack(LESSON, killed, lost, "back-day"), idle)).toBeNull();
   });
 
   it("tells a unit the boat will not take from one that is only too far away", () => {

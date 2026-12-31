@@ -85,7 +85,7 @@ export function LessonMap({
     : undefined;
   const said = words ? (
     <Speech lines={words.near} main={speaker} />
-  ) : (
+  ) : isFinished ? null : (
     <>
       <Speech lines={[farewell ?? { who: speaker, text: selected.brief }]} main={speaker} />
       <h2 className={css(styles.title)}>{selected.title}</h2>

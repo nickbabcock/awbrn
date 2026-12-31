@@ -282,7 +282,7 @@ export function hint(lesson: LessonFile, was: Standing): Standing {
   return say({ ...was, hinted: was.hinted + 1, mark: given.mark ?? null }, given.say);
 }
 
-/** Back in `to`. What was said by name stays said, and where a unit was lost stays marked. */
+/** Back in `to`. What was said by name stays said. One order back, where a unit was lost stays marked. */
 export function takeBack(
   lesson: LessonFile,
   to: Standing,
@@ -291,7 +291,8 @@ export function takeBack(
 ): Standing {
   const byName = Object.entries(from.said).filter(([id]) => !momentOf(lesson, id)?.when);
   const said = { ...to.said, ...Object.fromEntries(byName) };
-  return call(lesson, { ...to, said, fell: from.fell ?? to.fell, mark: null }, [cue]);
+  const fell = cue === "back" ? (from.fell ?? to.fell) : null;
+  return call(lesson, { ...to, said, fell, mark: null }, [cue]);
 }
 
 /** The tile the lesson points at: a hint's, the first order's next, or where a unit was lost. */

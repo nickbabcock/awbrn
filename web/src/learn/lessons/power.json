@@ -236,12 +236,7 @@
       }
     }
   ],
-  "marks": [
-    {
-      "unit": 3,
-      "tile": [5, 3]
-    }
-  ],
+  "marks": [],
   "goals": [
     {
       "id": "power",

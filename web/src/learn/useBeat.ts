@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 
-/** While `isOn`, ends it after `ms` or at any press, whichever comes first. */
+/** While `isOn`, ends it after `ms` or at any click or key, whichever comes first. */
 export function useBeat(isOn: boolean, ms: number, onEnd: () => void): void {
   const end = useEffectEvent(onEnd);
   useEffect(() => {
@@ -12,7 +12,8 @@ export function useBeat(isOn: boolean, ms: number, onEnd: () => void): void {
       end();
     };
     const timer = window.setTimeout(finish, ms);
-    window.addEventListener("pointerdown", finish, { signal: stop.signal });
+    // Not at the press: its click would then land on whatever comes next.
+    window.addEventListener("click", finish, { signal: stop.signal });
     window.addEventListener("keydown", finish, { signal: stop.signal });
     return () => {
       stop.abort();

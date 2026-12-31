@@ -174,7 +174,6 @@
             "seen": {
               "type": "unit-removed",
               "of": "blue",
-              "turn": "red",
               "kind": "tank"
             }
           },
@@ -187,6 +186,7 @@
           }
         ]
       },
+      "by": 1,
       "hints": [
         {
           "say": [
@@ -335,6 +335,17 @@
           {
             "who": "grit",
             "text": "A Md Tank's comin', and your Tank would barely scratch it. Put two soldiers side by side in that gap, and let our Artillery do the hittin'."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-tank",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "It's day 2, and a Md Tank's comin'. Put two soldiers side by side in that gap, and our Artillery can shoot right over their heads."
           }
         ]
       ]

@@ -119,7 +119,12 @@ export function LessonScreen({
 
 /** A phone's commander, with all that is said, over the goal. */
 function Band({ lesson, standing }: { lesson: LessonFile; standing: Standing }) {
-  const { far, near } = standingWords(standing);
+  const { log } = standing;
+  // Yesterday's last words stand until there are others.
+  const { far, near } = standingWords({
+    ...standing,
+    log: log.slice(0, log.findLastIndex((lines) => lines.length > 0) + 1),
+  });
   const lines = [...near, ...far];
   const who = lines[0]?.who ?? lesson.speaker;
   return (

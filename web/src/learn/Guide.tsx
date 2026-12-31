@@ -108,6 +108,8 @@ export function GoalLine({
   const goal = goals[isWon ? goals.length - 1 : shown];
   if (!goal) return null;
   const isFilled = isMet || isWon;
+  // The last goal was not met, and its place is kept so the board stays where it is.
+  const isRout = standing.said["win-rout"] !== undefined;
   // A match won another way leaves what was counted short.
   const tally = isWon
     ? null
@@ -115,7 +117,7 @@ export function GoalLine({
         .map((when) => when && tallyOf(when, standing))
         .find((counted) => counted && counted.of > 1);
   return (
-    <p className={css(styles.goal, isRow && styles.goalRow)}>
+    <p className={css(styles.goal, isRow && styles.goalRow, isRout && styles.goalHidden)}>
       <span className={css(styles.goalWord)}>
         Goal{tally ? ` ${Math.min(tally.done, tally.of)}/${tally.of}` : ""}
       </span>
@@ -184,6 +186,7 @@ const styles = {
     backgroundColor: "ink.900",
     color: "text.body",
   }),
+  goalHidden: css.raw({ visibility: "hidden" }),
   goalWord: css.raw({ flexShrink: "0", fontSize: "13", fontWeight: "700" }),
   goalText: css.raw({
     position: "relative",
