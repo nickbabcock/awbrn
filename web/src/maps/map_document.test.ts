@@ -4,17 +4,13 @@ import { describe, expect, it } from "vitest";
 import map162795 from "../../../assets/maps/162795.json";
 import map178597 from "../../../assets/maps/178597.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { importAwbwMapDocument, WasmMatch } from "#/wasm/awbrn_server.js";
+import "../../test/server_wasm.ts";
 import { awbrnMapDocumentSchema, importedMapDocumentSchema } from "./map_document.ts";
 import { mapSaveRequestSchema } from "./schemas.ts";
 import { TEST_RNG_SEED } from "../../test/match_host_fixture.ts";
 
 describe("awbrn map documents", () => {
-  initSync({
-    module: serverWasmModule,
-  });
-
   it.each([
     [
       map162795,

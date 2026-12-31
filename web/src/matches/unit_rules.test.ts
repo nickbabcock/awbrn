@@ -2,13 +2,8 @@ import { describe, expect, it } from "vitest";
 import beachNation from "../../../assets/maps/73021.json";
 import normandie from "../../../assets/maps/67073.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import {
-  importAwbwMapDocument,
-  initSync,
-  WasmMatch,
-  WasmMatchReview,
-} from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { importAwbwMapDocument, WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
+import "../../test/server_wasm.ts";
 import { fogSetup } from "../../test/match_host_fixture.ts";
 import { defaultMatchClock, matchSettingsSchema } from "./schemas.ts";
 import {
@@ -21,8 +16,6 @@ import {
   unitRules,
   unitRulesForMap,
 } from "./unit_rules.ts";
-
-initSync({ module: serverWasmModule });
 
 /** A fixed seed, so every run rolls the same. */
 const SEED_ONE = "0000000000000001".repeat(2);

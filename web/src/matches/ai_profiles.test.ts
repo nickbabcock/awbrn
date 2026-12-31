@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { aiProfiles, initSync } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { aiProfiles } from "#/wasm/awbrn_server.js";
+import "../../test/server_wasm.ts";
 import { aiProfileDisplay, aiProfileDisplays, aiSeatName } from "./ai_profiles.ts";
 import { aiProfileIds } from "./schemas.ts";
-
-initSync({ module: serverWasmModule });
 
 describe("the opponent roster", () => {
   /**
