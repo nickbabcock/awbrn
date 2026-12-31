@@ -242,10 +242,9 @@ fn without(state: &State, unit: UnitId) -> Result<State, EditRefused> {
         Location::Cargo { .. } => None,
     };
     let mut next = state.clone();
-    next.units.retain(|candidate| {
-        candidate.id != unit
-            && !matches!(candidate.location, Location::Cargo { transport, .. } if transport == unit)
-    });
+    let aboard = state.units.aboard(unit);
+    next.units
+        .retain(|candidate| candidate.id != unit && !aboard.contains(&candidate.id));
     // A removed capturer stops its capture.
     if let Some(position) = position {
         reset_capture(&mut next, position);

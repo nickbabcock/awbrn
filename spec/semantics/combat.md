@@ -54,7 +54,8 @@ Zero HP is an event value, not a state value. A lethal strike emits
 before the complete post-state is exposed.
 
 If the removed unit is a transport carrying cargo, remove the transport first,
-then remove its cargo in ascending slot order with reason `carrier-lost`.
+then remove its cargo in ascending slot order with reason `carrier-lost`. A
+carried transport's own cargo follows it, before the next slot.
 Those cargo removals are consequences of losing the carrier, not additional
 strikes: they emit no `unit-damaged` event and add no combat power charge.
 

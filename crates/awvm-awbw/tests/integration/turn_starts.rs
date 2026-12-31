@@ -7,7 +7,7 @@ use awbrn_map::AwbwMapData;
 use awbw_replay::turn_models::{Action, EliminatedInfo};
 use awbw_replay::{AwbwReplay, ReplayParser};
 use awvm::event::Event;
-use awvm::ruleset::{KnownReason, Terrain};
+use awvm::ruleset::{KnownReason, Terrain, UnitKind};
 use awvm::semantic::{
     Location, Match, PlayerStatus, Pos, PowerState, Reason, State, TileOwner, UnitAction, UnitId,
 };
@@ -378,4 +378,53 @@ fn unloading_closes_the_slot_it_empties() {
     assert_eq!(before.len(), 2);
     adapter.advance(&replay.turns[50]).unwrap();
     assert_eq!(carried(&adapter), [(0, before[1].1)]);
+}
+
+/// Deleting a Lander removes its APC and the soldiers in the APC.
+#[test]
+fn deleting_a_transport_removes_every_unit_aboard() {
+    let (replay, map) = load("replay_1356213_sonja-masked-hp.zip");
+    let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
+    for action in &replay.turns[..50] {
+        adapter.advance(action).unwrap();
+    }
+    let Action::Unload { transport_id, .. } = &replay.turns[50] else {
+        panic!("expected an unload");
+    };
+    let lander = unit_id(*transport_id);
+    let mut state = adapter.state().clone();
+    let [soldier, apc] = state.units.aboard(lander)[..] else {
+        panic!("expected two units aboard");
+    };
+    state.units.get_mut(lander).unwrap().kind = UnitKind::Lander;
+    let carried = state.units.get_mut(apc).unwrap();
+    carried.kind = UnitKind::Apc;
+    carried.fuel = 70;
+    carried.location = Location::Cargo {
+        transport: lander,
+        slot: 0,
+    };
+    let carried = state.units.get_mut(soldier).unwrap();
+    carried.kind = UnitKind::Infantry;
+    carried.location = Location::Cargo {
+        transport: apc,
+        slot: 0,
+    };
+    let units = state.units.iter().count();
+
+    let mut adapter = RecordedAdapter::from_state(state).unwrap();
+    let delete = serde_json::from_value(serde_json::json!({
+        "action": "Delete",
+        "Delete": { "unitId": { "global": transport_id } },
+    }))
+    .unwrap();
+    adapter.advance(&delete).unwrap();
+
+    let left = &adapter.state().units;
+    assert_eq!(left.iter().count(), units - 3);
+    assert!(
+        [lander, apc, soldier]
+            .iter()
+            .all(|&id| left.get(id).is_none())
+    );
 }

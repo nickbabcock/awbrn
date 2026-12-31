@@ -216,7 +216,8 @@ each such unit, in ascending unit-ID order:
 1. Emit `unit-removed { unit: u, reason: "fuel-depleted" }` and remove `u`.
 2. If `u` carried cargo, remove each cargo unit and emit
    `unit-removed { unit: cargo, reason: "carrier-lost" }` in ascending slot
-   order, immediately after `u`'s removal. Cargo is lost with its transport
+   order, immediately after `u`'s removal. A carried transport's own cargo
+   follows it, before the next slot. Cargo is lost with its transport
    (`model/state.md` cargo invariants; the transport's board slot is gone).
 
 Only air and sea units crash; a ground unit at `0` fuel is stranded, never
