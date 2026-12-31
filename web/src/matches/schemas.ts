@@ -477,8 +477,8 @@ export const matchSetupPlayerSchema = z.object({
    * them that could disagree.
    */
   userId: z.string().nullable().default(null),
-  // Any id, as a match may outlast its opponent's version. The engine knows
-  // the retired ones and refuses the rest.
+  // Any id, as a match may outlast its opponent's version. The engine plays
+  // the retired ones it keeps and refuses the rest.
   aiProfileId: z.string().min(1).nullable().default(null),
   factionId: z.number().int(),
   /** The seat's side (1 is A), or null in a free-for-all. */
