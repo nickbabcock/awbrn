@@ -42,6 +42,6 @@ pub use modes::planner::{
 };
 pub use modes::play::feed::{LiveFeed, LiveFeedBoard, LiveFeedHeld, LiveFeedReport, LiveKey};
 pub use modes::play::lesson::{
-    LessonArmy, LessonCapture, LessonCargo, LessonOutcome, LessonReport, LessonSetup, LessonUnit,
-    open_lesson, order_lesson, play_lesson, play_lesson_cpu, return_lesson,
+    LessonArmy, LessonOutcome, LessonReport, LessonSetup, LessonUnit, open_lesson, order_lesson,
+    play_lesson, play_lesson_cpu, return_lesson,
 };

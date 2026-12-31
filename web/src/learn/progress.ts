@@ -10,10 +10,13 @@ export function readTaken(): string[] | null {
   }
 }
 
-export function writeTaken(taken: readonly string[]): void {
+/** Adds to what is stored now, which another tab may have added to, and returns it. */
+export function store(won: readonly string[]): string[] {
+  const taken = [...new Set([...(readTaken() ?? []), ...won])];
   try {
     window.localStorage.setItem(KEY, JSON.stringify(taken));
   } catch {
     // Without storage the page only forgets.
   }
+  return taken;
 }

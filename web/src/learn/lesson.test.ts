@@ -11,6 +11,7 @@ import {
   type Doing,
   type LessonFile,
 } from "./lesson.ts";
+import { ENEMY, standingWords } from "./Guide.tsx";
 import { LESSONS } from "./lessons.ts";
 
 const red = (unit: number, kind: UnitKind, x: number, y: number, more = {}) =>
@@ -57,7 +58,6 @@ function report(
     isPlaying: false,
     isPlayerTurn: player === "0",
     outcome: undefined,
-    error: undefined,
     ...rest,
   } as unknown as LessonReport;
 }
@@ -100,7 +100,7 @@ const LESSON = {
 const removed = (unit: unknown, reason = "combat") => ({ type: "unit-removed", unit, reason });
 const TANK_AT = (x: number) => ({ type: "enemy", position: [x, 1] });
 const texts = ({ log }: { log: readonly (readonly { text: string }[])[] }) =>
-  log.map((lines) => lines.map(({ text }) => text).join("+"));
+  log.filter(({ length }) => length > 0).map((lines) => lines.map(({ text }) => text).join("+"));
 
 describe("a lesson's reports", () => {
   const opened = hear(LESSON, OPENING, report(1, "0"));
@@ -151,18 +151,28 @@ describe("a lesson's reports", () => {
     const captured = hear(
       LESSON,
       opened,
-      report(2, "0", [{ type: "tile-changed", position: [0, 0] }], won),
+      report(2, "0", [{ type: "tile-changed", position: [0, 0], tile: {} }], won),
     );
     expect([captured.end, captured.met, texts(captured).at(-1)]).toEqual(["won", 3, "captured"]);
     const routed = hear(LESSON, opened, report(2, "0", [removed(TANK_AT(4))], won));
     expect(texts(routed).at(-1)).toBe("routed");
   });
 
+  it("clears yesterday's words from a new day that has none", () => {
+    const evening = hear(LESSON, killed, report(1, "1", [turn]));
+    expect(standingWords(evening).near).toEqual([line("met")]);
+    expect(standingWords(hear(LESSON, evening, morning(2, [turn]))).near).toEqual([]);
+  });
+
   it("marks the first order, then where a unit was lost until the turn ends", () => {
     const idle: Doing = { menu: null, refused: null, unit: null };
-    const inHand = { unit: "tank", position: { x: 1, y: 1 }, movement: 6, moved: false } as const;
+    const inHand = { unit: "tank", position: { x: 1, y: 1 } } as const;
     expect(markOf(LESSON, opened, idle)).toEqual({ tile: [1, 1] });
     expect(markOf(LESSON, opened, { ...idle, unit: inHand })).toEqual({ tile: [3, 1] });
+    // One to fire from where it stands is marked until it is in hand.
+    const still = { ...LESSON, marks: [{ unit: 1, tile: [1, 1] }] } as LessonFile;
+    expect(markOf(still, opened, idle)).toEqual({ tile: [1, 1] });
+    expect(markOf(still, opened, { ...idle, unit: inHand })).toBeNull();
 
     const lost = hear(LESSON, killed, report(1, "0", [removed({ type: "friendly", unit: 2 })]));
     const mark = { tile: [2, 1], isLoss: true };
@@ -180,7 +190,7 @@ describe("a lesson's reports", () => {
       const units = [...START, red(7, "black-boat", 5, 1), ...cargo];
       const standing = { ...opened, board: report(1, "0", [], { units }).observation };
       const [unit, x] = id === "tank" ? (["tank", 1] as const) : (["infantry", 2] as const);
-      const inHand = { unit, position: { x, y: 1 }, movement: 3, moved: false };
+      const inHand = { unit, position: { x, y: 1 } };
       const doing = { menu: null, refused: { x: 5, y: 1 }, unit: inHand };
       return holds({ doing: { refused: "boat" } }, standing, doing);
     };
@@ -192,7 +202,7 @@ describe("a lesson's reports", () => {
   });
 
   it("speaks to a menu that lacks the order", () => {
-    const unit = { unit: "tank", position: { x: 1, y: 1 }, movement: 6, moved: false } as const;
+    const unit = { unit: "tank", position: { x: 1, y: 1 } } as const;
     const menu = (orders: string[], x: number) => ({
       menu: { orders, stop: { x, y: 1 } },
       refused: null,
@@ -226,9 +236,22 @@ it.each(LESSONS.map((lesson) => [lesson.id, lesson] as const))(
     ];
     const known = coRoster.map(({ key }) => key);
     expect(spoken.filter(({ text, who }) => !text || !known.includes(who))).toEqual([]);
-    // A phone's band holds four lines.
     expect(spoken.filter(({ text }) => text.length > 140)).toEqual([]);
     expect(goals.filter(({ text }) => text.length > 40)).toEqual([]);
+    // What one side says at once stands whole on a small laptop.
+    const cues = moments.flatMap(({ say }) => say);
+    const exit = moments.find(({ id }) => id === "exit")?.say[0] ?? [];
+    const wins = ["win", "win-rout"].map((id) => [
+      ...(moments.find((moment) => moment.id === id)?.say[0] ?? []),
+      ...exit,
+    ]);
+    const long = [...cues, ...wins].filter((lines) =>
+      [true, false].some((isEnemy) => {
+        const side = lines.filter(({ who }) => (who === ENEMY) === isEnemy);
+        return side.reduce((sum, { text }) => sum + text.length, 0) > 240;
+      }),
+    );
+    expect(long).toEqual([]);
 
     const units = setup.map.units ?? [];
     for (const { unit, tile } of marks) {

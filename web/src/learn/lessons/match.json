@@ -18,47 +18,85 @@
         2
       ],
       "units": [
-        { "position": [9, 1], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [11, 1], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [9, 2], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [4, 7], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [2, 8], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [4, 8], "unit": "tank", "faction": "os", "hp": 10 }
+        {
+          "position": [9, 1],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 1],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [9, 2],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [4, 7],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [2, 8],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 8],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        }
       ],
-      "metadata": { "name": "Olaf's last stand", "author": "awbrn", "player_count": 2 }
+      "metadata": {
+        "name": "Olaf's last stand",
+        "author": "awbrn",
+        "player_count": 2
+      }
     },
     "armies": [
-      { "faction": "os", "co": "andy", "funds": 3000 },
-      { "faction": "bm", "co": "olaf", "funds": 0 }
+      {
+        "faction": "os",
+        "co": "andy",
+        "funds": 3000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "funds": 0
+      }
     ]
   },
   "marks": [],
-  "goals": [{ "id": "win", "text": "Beat Olaf", "hints": [] }],
+  "goals": [
+    {
+      "id": "win",
+      "text": "Beat Olaf",
+      "hints": []
+    }
+  ],
   "moments": [
     {
       "id": "open",
-      "when": { "start": true },
+      "when": {
+        "start": true
+      },
       "say": [
         [
           {
             "who": "nell",
-            "text": "This is a real match, and it's perfectly even. You and Olaf have the same units, the same money and the same land."
+            "text": "This is a real match, and it's perfectly even. Capture Olaf's headquarters or destroy his whole army. I'll try very hard not to help!"
           },
           {
-            "who": "nell",
-            "text": "Capture his headquarters or destroy his whole army. There are no hints this time, and I'll try very hard not to help!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "roar",
-      "when": { "start": true },
-      "say": [
-        [
-          {
             "who": "olaf",
-            "text": "So, your little lessons are over! Now you face the GREAT Olaf, in his best boots, in front of everyone! I did not sleep at all!"
+            "text": "Now you face the GREAT Olaf, in his best boots, in front of everyone! I did not sleep at all!"
           }
         ]
       ]
@@ -66,8 +104,15 @@
     {
       "id": "max-tank",
       "when": {
-        "seen": { "type": "player-changed", "reason": "unit-production", "turn": "red" },
-        "units": { "army": "red", "kind": "tank" },
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        },
+        "units": {
+          "army": "red",
+          "kind": "tank"
+        },
         "min": 2
       },
       "say": [
@@ -82,9 +127,17 @@
     {
       "id": "max-other",
       "when": {
-        "seen": { "type": "player-changed", "reason": "unit-production", "turn": "red" },
-        "units": { "army": "red", "kind": "tank" },
-        "max": 1
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        },
+        "units": {
+          "army": "red",
+          "kind": "tank"
+        },
+        "max": 1,
+        "day": 3
       },
       "say": [
         [
@@ -164,21 +217,45 @@
     },
     {
       "id": "snow",
-      "when": { "seen": { "type": "public-event", "kind": "power-activated", "turn": "blue" } },
+      "when": {
+        "seen": {
+          "type": "public-event",
+          "kind": "power-activated",
+          "turn": "blue"
+        }
+      },
       "say": [
         [
           {
             "who": "olaf",
-            "text": "Behold, SNOW! Until my next turn, crossing open plains takes your Tanks twice as much movement. I have waited for this all day!"
+            "text": "Behold, SNOW! Until my next turn, crossing open plains takes your Tanks twice as much movement!"
           },
-          { "who": "nell", "text": "Snow doesn't slow anybody on the roads, Olaf." },
-          { "who": "olaf", "text": "Do not TELL them that the roads are clear of snow!" }
+          {
+            "who": "nell",
+            "text": "Snow doesn't slow anybody on the roads, Olaf."
+          },
+          {
+            "who": "olaf",
+            "text": "Do not TELL them that!"
+          }
         ]
       ]
     },
     {
       "id": "half",
-      "when": { "all": [{ "day": 5 }, { "units": { "army": "blue" }, "max": 3 }] },
+      "when": {
+        "all": [
+          {
+            "day": 5
+          },
+          {
+            "units": {
+              "army": "blue"
+            },
+            "max": 3
+          }
+        ]
+      },
       "say": [
         [
           {
@@ -191,7 +268,12 @@
     {
       "id": "brink",
       "when": {
-        "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "red", "at": "12,1" }
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,1"
+        }
       },
       "say": [
         [
@@ -296,12 +378,15 @@
         [
           {
             "who": "olaf",
-            "text": "I have no excuse this time, Commander. I looked everywhere for one. You were simply BETTER than me today."
+            "text": "I have no excuse this time, Commander. You were simply BETTER than me today."
           },
-          { "who": "nell", "text": "Why, Olaf! You said something almost sweet." },
+          {
+            "who": "nell",
+            "text": "Why, Olaf! You said something almost sweet."
+          },
           {
             "who": "olaf",
-            "text": "I was NOT being sweet! Now press Rematch, because I want ANOTHER try, and I am bringing thicker socks!"
+            "text": "I was NOT being sweet! Now press Rematch, because I want ANOTHER try!"
           }
         ]
       ]
@@ -315,7 +400,12 @@
             "text": "You beat Olaf! Drop and give me twenty! Or don't, you've earned a rest!"
           }
         ],
-        [{ "who": "sami", "text": "Mission complete, soldier. I saved you the last chocolate." }],
+        [
+          {
+            "who": "sami",
+            "text": "Mission complete, soldier. I saved you the last chocolate."
+          }
+        ],
         [
           {
             "who": "grit",
@@ -328,7 +418,12 @@
             "text": "You kept a whole army running. Excellent work. That's my highest grade."
           }
         ],
-        [{ "who": "andy", "text": "You won! Can you teach ME how to do that?" }],
+        [
+          {
+            "who": "andy",
+            "text": "You won! Can you teach ME how to do that?"
+          }
+        ],
         [
           {
             "who": "drake",

@@ -10,33 +10,96 @@
       "width": 14,
       "height": 10,
       "terrain": [
-        2, 2, 1, 3, 1, 1, 2, 1, 1, 3, 1, 2, 2, 2, 2, 3, 1, 1, 1, 34, 1, 3, 1, 1, 1, 1, 47, 1, 3, 1,
+        2, 2, 1, 3, 1, 1, 2, 1, 1, 3, 47, 2, 2, 2, 2, 3, 1, 1, 1, 34, 1, 3, 1, 1, 1, 1, 1, 1, 3, 1,
         1, 2, 1, 1, 1, 1, 18, 15, 44, 15, 1, 3, 1, 1, 34, 1, 1, 3, 1, 1, 16, 1, 1, 3, 1, 1, 1, 1, 1,
         3, 1, 34, 1, 1, 16, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 16, 1, 1, 34, 1, 3, 1, 1, 1, 3, 1, 1, 18,
         15, 24, 15, 15, 1, 1, 1, 34, 1, 1, 1, 18, 15, 39, 1, 1, 3, 1, 1, 2, 1, 1, 1, 3, 1, 42, 1, 1,
         1, 1, 3, 1, 34, 1, 1, 1, 3, 2, 2, 2, 2, 1, 3, 1, 1, 2, 1, 1, 3, 1, 2, 2
       ],
       "units": [
-        { "position": [9, 2], "unit": "recon", "faction": "bm", "hp": 10 },
-        { "position": [11, 2], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [13, 2], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [11, 3], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [9, 4], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [4, 5], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [3, 6], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [4, 6], "unit": "tank", "faction": "os", "hp": 10 },
-        { "position": [5, 6], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [4, 8], "unit": "tank", "faction": "os", "hp": 10 }
+        {
+          "position": [9, 2],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 2],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [9, 4],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [4, 5],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 7],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        }
       ],
-      "metadata": { "name": "Mill town", "author": "awbrn", "player_count": 2 }
+      "metadata": {
+        "name": "Mill town",
+        "author": "awbrn",
+        "player_count": 2
+      }
     },
     "armies": [
-      { "faction": "os", "co": "andy", "powerUses": 10, "funds": 2000 },
-      { "faction": "bm", "co": "olaf", "powerUses": 10, "funds": 0 }
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10,
+        "funds": 2000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10,
+        "funds": 0
+      }
     ],
     "units": [
-      { "hp": 40, "at": { "x": 9, "y": 2 } },
-      { "hp": 50, "at": { "x": 13, "y": 2 } }
+      {
+        "hp": 40,
+        "at": {
+          "x": 9,
+          "y": 2
+        }
+      }
     ]
   },
   "firstDay": [
@@ -44,40 +107,83 @@
       "type": "moveUnit",
       "unit_id": 5,
       "path": [
-        { "x": 9, "y": 4 },
-        { "x": 9, "y": 5 },
-        { "x": 8, "y": 5 }
+        {
+          "x": 9,
+          "y": 4
+        },
+        {
+          "x": 9,
+          "y": 5
+        },
+        {
+          "x": 8,
+          "y": 5
+        }
       ],
-      "action": { "type": "capture" }
+      "action": {
+        "type": "capture"
+      }
     },
     {
       "type": "moveUnit",
-      "unit_id": 4,
+      "unit_id": 3,
       "path": [
-        { "x": 11, "y": 3 },
-        { "x": 11, "y": 4 },
-        { "x": 11, "y": 5 },
-        { "x": 11, "y": 6 }
+        {
+          "x": 11,
+          "y": 3
+        },
+        {
+          "x": 11,
+          "y": 4
+        },
+        {
+          "x": 11,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 6
+        }
       ],
-      "action": { "type": "capture" }
+      "action": {
+        "type": "capture"
+      }
     },
     {
       "type": "moveUnit",
       "unit_id": 1,
       "path": [
-        { "x": 9, "y": 2 },
-        { "x": 8, "y": 2 },
-        { "x": 8, "y": 3 }
+        {
+          "x": 9,
+          "y": 2
+        },
+        {
+          "x": 8,
+          "y": 2
+        },
+        {
+          "x": 8,
+          "y": 3
+        }
       ],
-      "action": { "type": "wait" }
+      "action": {
+        "type": "wait"
+      }
     }
   ],
-  "marks": [{ "unit": 6, "tile": [5, 4] }],
+  "marks": [
+    {
+      "unit": 6,
+      "tile": [5, 4]
+    }
+  ],
   "goals": [
     {
       "id": "city",
-      "text": "Capture the marked city",
-      "when": { "own": [[5, 4]] },
+      "text": "Capture a city with the marked Infantry",
+      "when": {
+        "own": [[5, 4]]
+      },
       "hints": [
         {
           "say": [
@@ -114,7 +220,13 @@
             ],
             "atLeast": 3
           },
-          { "seen": { "type": "player-changed", "turn": "red", "reason": "unit-production" } }
+          {
+            "seen": {
+              "type": "player-changed",
+              "turn": "red",
+              "reason": "unit-production"
+            }
+          }
         ]
       },
       "hints": [
@@ -156,7 +268,7 @@
               "text": "The marked building is Olaf's headquarters. A healthy Infantry needs two days on it, and a hurt one needs longer. Guard it!"
             }
           ],
-          "mark": [12, 1]
+          "mark": [10, 0]
         }
       ]
     }
@@ -164,12 +276,14 @@
   "moments": [
     {
       "id": "open",
-      "when": { "start": true },
+      "when": {
+        "start": true
+      },
       "say": [
         [
           {
             "who": "sami",
-            "text": "That city doesn't belong to anybody. Only Infantry and Mechs can capture, so put the marked Infantry on it and choose Capture!"
+            "text": "Only Infantry and Mechs can capture a city. Select the marked Infantry, move it onto the city just ahead, and choose Capture!"
           },
           {
             "who": "nell",
@@ -179,8 +293,33 @@
       ]
     },
     {
+      "id": "slow",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "left": [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "That soldier's hurt, and a hurt soldier captures more slowly. It needs a third day here, so keep choosing Capture until it's done!"
+          }
+        ]
+      ]
+    },
+    {
       "id": "half",
-      "when": { "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "red" } },
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red"
+        }
+      },
       "say": [
         [
           {
@@ -192,7 +331,13 @@
     },
     {
       "id": "theirs",
-      "when": { "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "blue" } },
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "blue"
+        }
+      },
       "say": [
         [
           {
@@ -204,7 +349,9 @@
     },
     {
       "id": "base",
-      "when": { "day": 2 },
+      "when": {
+        "day": 2
+      },
       "say": [
         [
           {
@@ -216,23 +363,27 @@
     },
     {
       "id": "income",
-      "when": { "goal": "city" },
+      "when": {
+        "goal": "city"
+      },
       "say": [
         [
           {
             "who": "sami",
-            "text": "City captured, ma'am! It pays us 1,000 at the start of every day from now on!"
-          },
-          {
-            "who": "nell",
-            "text": "Wonderful, Sami! Our Base and headquarters pay 1,000 a day too. Let's own three of these six cities, and build something nice!"
+            "text": "City captured! It pays us 1,000 every morning, just like our Base and headquarters do. Let's own three cities and build something!"
           }
         ]
       ]
     },
     {
       "id": "built",
-      "when": { "seen": { "type": "player-changed", "reason": "unit-production", "turn": "red" } },
+      "when": {
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        }
+      },
       "say": [
         [
           {
@@ -244,16 +395,14 @@
     },
     {
       "id": "choose",
-      "when": { "goal": "town" },
+      "when": {
+        "goal": "town"
+      },
       "say": [
         [
           {
             "who": "sami",
-            "text": "We own three cities, and the money's coming in! Next is Olaf's headquarters. Capture it with a foot soldier, and we win at once."
-          },
-          {
-            "who": "sami",
-            "text": "We can build more units first, or march on his headquarters right now. It's your decision. I have a chart for both!"
+            "text": "We own three cities! If a foot soldier captures Olaf's headquarters, we win at once. Build up first or march now, I have a chart for both!"
           }
         ]
       ]
@@ -261,7 +410,12 @@
     {
       "id": "brink",
       "when": {
-        "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "red", "at": "12,1" }
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "10,0"
+        }
       },
       "say": [
         [
@@ -306,19 +460,14 @@
       ]
     },
     {
-      "id": "next",
-      "say": [
-        [
-          {
-            "who": "sami",
-            "text": "Next up is Grit. He'll show you how Artillery hits enemies from far away. You may have to wake him first."
-          }
-        ]
-      ]
-    },
-    {
       "id": "tankcity",
-      "when": { "doing": { "kind": "tank", "lacks": "Capture", "on": "property" } },
+      "when": {
+        "doing": {
+          "kind": "tank",
+          "lacks": ["Capture", "Fire"],
+          "on": "property"
+        }
+      },
       "say": [
         [
           {
@@ -337,7 +486,11 @@
     {
       "id": "fell",
       "when": {
-        "seen": { "type": "unit-removed", "of": "red", "reason": ["combat", "combat-counter"] }
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": ["combat", "combat-counter"]
+        }
       },
       "say": [
         [

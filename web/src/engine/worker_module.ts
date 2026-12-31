@@ -112,7 +112,7 @@ export interface GameInstance {
   loadLesson: (lesson: Lesson, generation: number) => Promise<void>;
   returnLesson: (position: number, generation: number) => Promise<void>;
   lessonOrder: (command: PlayerCommand) => Promise<void>;
-  lessonPlay: (orders: PlayerCommand[]) => Promise<void>;
+  lessonPlay: (order: PlayerCommand) => Promise<void>;
   lessonPlayCpu: () => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;

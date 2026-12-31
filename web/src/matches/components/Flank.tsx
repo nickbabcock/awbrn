@@ -48,6 +48,7 @@ export function ArmyFlank({
   stand,
   view,
   viewerTeam = null,
+  words,
 }: {
   children?: ReactNode;
   foot?: ReactNode;
@@ -71,6 +72,8 @@ export function ArmyFlank({
   stand?: ReactNode;
   view: ArmyView;
   viewerTeam?: number | null;
+  /** What whoever stands there says, under their picture, which takes the height it can. */
+  words?: ReactNode;
 }) {
   const { army, clock, fall } = view;
   const entry = army.entry;
@@ -79,6 +82,9 @@ export function ArmyFlank({
   const team = teamFromId(entry.team);
   const funds = fundsOf(view);
   const income = view.isRecordOnly ? undefined : entry.stats.income;
+  // An army with nothing to spend and nothing to come is told of no money.
+  const hasMoney = funds !== null && (entry.stats.funds !== 0 || income !== 0);
+  const speaks = words !== undefined;
   return (
     <section
       data-army={code}
@@ -87,7 +93,7 @@ export function ArmyFlank({
     >
       <div
         data-army={code}
-        className={css(styles.head, {
+        className={css(styles.head, speaks && styles.headSpeaking, {
           backgroundColor: isOn ? "army.accent" : "army.soft",
           color: isOn ? "army.on" : "army.text",
         })}
@@ -102,7 +108,11 @@ export function ArmyFlank({
           onMouseDown={(event) => event.preventDefault()}
           tabIndex={-1}
           type="button"
-          className={css(styles.stand, isCrowded && styles.standCrowded)}
+          className={css(
+            styles.stand,
+            isCrowded && styles.standCrowded,
+            speaks && styles.standSpeaking,
+          )}
         >
           <span
             data-army={code}
@@ -118,6 +128,7 @@ export function ArmyFlank({
             />
           )}
         </button>
+        {speaks ? <div className={css(styles.words)}>{words}</div> : null}
         {say ? (
           <span aria-hidden="true" className={css(styles.say, say.length > 10 && styles.sayLong)}>
             {say}
@@ -149,14 +160,14 @@ export function ArmyFlank({
           <span className={css(styles.out)}>{fall?.reason ?? "Out"}</span>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
-        ) : funds !== null ? (
+        ) : hasMoney ? (
           <span className={css(styles.clock, isOn ? styles.clockLong : styles.clockLongOff)}>
             <VisuallyHidden>Funds: </VisuallyHidden>
             {funds}
           </span>
         ) : null}
       </div>
-      {funds === null || entry.eliminated ? null : (
+      {!hasMoney || entry.eliminated ? null : (
         <span className={css(styles.money)}>
           {isTimed ? (
             <b key={funds} className={css(styles.figure)}>
@@ -174,7 +185,7 @@ export function ArmyFlank({
       {view.isRecordOnly || entry.eliminated ? null : (
         <PowerBlock entry={entry} gain={gain} power={power} />
       )}
-      <div className={css(styles.rest)}>{children}</div>
+      <div className={css(styles.rest, speaks && styles.restSpeaking)}>{children}</div>
       {foot ? (
         <div className={css({ display: "flex", flexDirection: "column" }, styles.foot)}>{foot}</div>
       ) : null}
@@ -484,6 +495,37 @@ const styles = {
       _flankShorterRoomy: "auto",
     },
   }),
+  // The picture gives way before the words do.
+  headSpeaking: css.raw({ flexShrink: "1", minBlockSize: { base: "0", _flankShorterRoomy: "0" } }),
+  standSpeaking: css.raw({
+    flexShrink: "[99]",
+    minBlockSize: "64px",
+    blockSize: {
+      base: "42cqh",
+      _flankWide: "42cqh",
+      _flankShort: "42cqh",
+      _flankShorterNarrow: "42cqh",
+      _flankShorterRoomy: "auto",
+    },
+  }),
+  words: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexShrink: "1",
+    minBlockSize: { base: "[3lh]", _empty: "0" },
+    overflowY: "auto",
+    gap: "2",
+    // Beside the picture, where it stands at the head's end.
+    paddingInlineEnd: { _flankShorterRoomy: "[96px]" },
+    marginBlockEnd: { base: "2.5", _empty: "0" },
+    fontSize: {
+      base: "18",
+      _flankWide: "[24px]",
+      _flankShort: "16",
+      _flankShorter: "15",
+      _flankSide: "13",
+    },
+  }),
   steps: css.raw({
     display: "flex",
     flexDirection: "column",
@@ -761,6 +803,8 @@ const styles = {
     minBlockSize: "0",
     overflowY: "clip",
   }),
+  // The picture over it gives way instead.
+  restSpeaking: css.raw({ flexShrink: "0" }),
   foot: css.raw({ flexShrink: "0", gap: { base: "2.5", _flankSide: "1.5" } }),
   otherList: css.raw({
     display: "grid",

@@ -58,7 +58,7 @@ describe("the board's commands", () => {
     ["plannerSetAfterStrikes", [true]],
     ["plannerSetLuck", ["low"]],
     ["lessonOrder", [{} as never]],
-    ["lessonPlay", [[]]],
+    ["lessonPlay", [{} as never]],
     ["lessonPlayCpu", []],
     ["setReplayViewpoint", [1, false]],
     ["setPlayerDisplayFaction", [1, 2]],

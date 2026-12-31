@@ -36,8 +36,8 @@ export interface Condition {
   };
   min?: number;
   max?: number;
-  /** An event the player saw, as {@link Happening} describes it, `times` over. */
-  seen?: Readonly<Record<string, unknown>>;
+  /** An event the player saw, `times` over. */
+  seen?: Seen;
   times?: number;
   /** The player has a power of this level in effect. */
   power?: "cop" | "scop";
@@ -45,20 +45,52 @@ export interface Condition {
   doing?: {
     /** The kind of the unit in hand. */
     kind?: OneOrMore<UnitKind>;
-    /** Its menu is open, without this order. */
-    lacks?: string;
+    /** Its menu is open, with none of these orders. */
+    lacks?: OneOrMore<string>;
     /** It would leave its tile, or would not. */
     moved?: boolean;
     /** An enemy stands at least and at most this far from where it stops. */
     foe?: readonly [number, number];
-    /** It stops on a property the player does not own, or on open water. */
-    on?: "property" | "water";
-    /** It carries a unit. */
-    loaded?: true;
-    /** The board refused a tile: solid pipe, a Black Boat that will not take it, or, just picked up, all of them for want of fuel. */
-    refused?: "pipe" | "boat" | "dry";
+    /** It stops on a property the player does not own. */
+    on?: "property";
+    /** The player pressed a Black Boat that will not take it. */
+    refused?: "boat";
   };
 }
+
+/** What an event must be, in all it names. */
+interface Seen {
+  type?: ObservedEvent["type"];
+  reason?: OneOrMore<Reason>;
+  /** Of a public event, what it tells; of any other, the kind of its unit. */
+  kind?: OneOrMore<UnitKind> | "power-activated";
+  /** Whose unit it is, and what it fought. */
+  of?: Army;
+  toKind?: OneOrMore<UnitKind>;
+  /** Who fired in a fight, and with what. */
+  by?: Army;
+  byKind?: OneOrMore<UnitKind>;
+  /** In whose turn. */
+  turn?: Army;
+  /** On this tile, as "3,4". */
+  at?: string;
+  /** What is left to capture of it, of 20. */
+  left?: readonly number[];
+}
+
+type Reason =
+  | "automatic-repair"
+  | "automatic-supply"
+  | "capture-changed"
+  | "combat"
+  | "combat-counter"
+  | "destructible-damaged"
+  | "fuel-depleted"
+  | "unit-loaded"
+  | "unit-production"
+  | "unit-supply"
+  | "unit-unloaded"
+  | "units-joined";
 
 export interface Line {
   who: string;
@@ -168,6 +200,10 @@ export function hear(lesson: LessonFile, was: Standing, report: LessonReport): S
   }
   if (report.outcome !== undefined) return end(lesson, next, "lost", "lost-match", "gloat");
   if (!isTurn) return next;
+  // What was said yesterday has been read.
+  if (was.board !== null && !isPlayers(was.board.turn.active_player)) {
+    next = { ...next, log: [...next.log, []] };
+  }
   const { by, id } = lesson.goals[next.met]!;
   if (by === undefined || board.turn.day <= by) return speak(lesson, next);
   return call(lesson, passed(next, id, "goal-late"), [`late-${id}`]);
@@ -205,10 +241,6 @@ function call(lesson: LessonFile, was: Standing, ids: readonly string[]): Standi
   return say({ ...was, said }, lines);
 }
 
-/** What a moment says the first time. */
-export const linesOf = (lesson: LessonFile, id: string): readonly Line[] =>
-  momentOf(lesson, id)?.say[0] ?? [];
-
 /** Says the first moment that has come and has something left to say. */
 function speak(lesson: LessonFile, was: Standing, doing?: Doing): Standing {
   const moment = lesson.moments.find(({ id, say: lines, when }) => {
@@ -227,7 +259,7 @@ const say = (was: Standing, lines: readonly Line[]): Standing =>
 
 /** What the player is about to do, which no report tells. */
 export interface Doing {
-  unit: { unit: UnitKind; position: Tile; movement: number; moved: boolean } | null;
+  unit: { unit: UnitKind; position: Tile } | null;
   menu: { orders: readonly string[]; stop: Tile } | null;
   refused: Tile | null;
 }
@@ -272,10 +304,9 @@ export function markOf(
   for (const { unit, tile } of met === 0 && board ? lesson.marks : []) {
     const found = board!.units.find(({ ref }) => ref.type === "friendly" && ref.unit === unit);
     if (found?.action !== "ready" || found.location.type !== "board") continue;
-    if (same(found.location.position, tile)) continue;
     if (!inHand || !isAt(found.location, inHand.position)) return { tile: found.location.position };
     // From there on the board shows the way itself.
-    return menu ? null : { tile };
+    return menu || same(found.location.position, tile) ? null : { tile };
   }
   return fell ? { tile: fell, isLoss: true } : null;
 }
@@ -326,6 +357,7 @@ function describe(before: Observation, events: readonly ObservedEvent[]) {
       }
     }
     if ("position" in event) about.at = event.position.join();
+    if (event.type === "tile-changed") about.left = event.tile.capture_points;
     if (event.type === "unit-removed" && event.unit.type === "friendly") {
       if (event.reason !== "units-joined") fell = places.get(event.unit.unit) ?? fell;
     }
@@ -345,8 +377,6 @@ export function holds(
 ): boolean {
   const { board, happened } = standing;
   if (board === null) return false;
-  const count = (tiles: readonly At[], is: (tile: ReturnType<typeof tileAt>) => boolean) =>
-    tiles.filter((at) => is(tileAt(board, at))).length >= (when.atLeast ?? tiles.length);
   const checks: boolean[] = [];
   if (when.all) checks.push(when.all.every((part) => holds(part, standing, doing)));
   if (when.any) checks.push(when.any.some((part) => holds(part, standing, doing)));
@@ -354,22 +384,34 @@ export function holds(
     checks.push(isPlayers(board.turn.active_player) && board.turn.day >= when.day);
   }
   if (when.goal) checks.push(happened.some(({ id, type }) => type === "goal" && id === when.goal));
-  if (when.own) checks.push(count(when.own, (tile) => isPlayers(tile?.owner)));
-  if (when.broken) checks.push(count(when.broken, (tile) => tile?.terrain === "plain"));
+  const tally = tallyOf(when, standing);
+  if (tally) checks.push(tally.done >= tally.of);
+  if (when.broken) {
+    const open = when.broken.filter((at) => tileAt(board, at)?.terrain === "plain");
+    checks.push(open.length >= (when.atLeast ?? when.broken.length));
+  }
   if (when.units) {
     const found = unitsOf(board, when.units).length;
     checks.push(found >= (when.min ?? 0) && found <= (when.max ?? Infinity));
   }
-  if (when.seen) {
-    const wanted = Object.entries(when.seen);
-    const times = happened.filter((event) =>
-      wanted.every(([key, value]) => isOne(event[key], value)),
-    );
-    checks.push(times.length >= (when.times ?? 1));
-  }
   if (when.power) checks.push(board.players[PLAYER]?.power_state.type === when.power);
   if (when.doing) checks.push(doing !== undefined && isDoing(board, when.doing, doing));
   return checks.every(Boolean);
+}
+
+/** How many of what a condition counts there are, and how many it wants. */
+export function tallyOf(
+  { atLeast, own, seen, times = 1 }: Condition,
+  { board, happened }: Pick<Standing, "board" | "happened">,
+): { done: number; of: number } | null {
+  if (own) {
+    const done = own.filter((at) => board && isPlayers(tileAt(board, at)?.owner)).length;
+    return { done, of: atLeast ?? own.length };
+  }
+  if (!seen) return null;
+  const wanted = Object.entries(seen);
+  const done = happened.filter((event) => wanted.every(([key, value]) => isOne(event[key], value)));
+  return { done: done.length, of: times };
 }
 
 const tileAt = (board: Observation, [x, y]: At) => board.board.tiles[y]?.[x];
@@ -403,7 +445,9 @@ function isDoing(
         location.transport === boat.ref.unit,
     ).length;
   const checks: boolean[] = [];
-  if (wanted.lacks) checks.push(menu !== null && !menu.orders.includes(wanted.lacks));
+  if (wanted.lacks) {
+    checks.push(menu !== null && !menu.orders.some((order) => isOne(order, wanted.lacks)));
+  }
   if (wanted.moved !== undefined) {
     checks.push(wanted.moved === !same([stop.x, stop.y], [unit.position.x, unit.position.y]));
   }
@@ -418,30 +462,25 @@ function isDoing(
   }
   if (wanted.on) {
     const tile = tileAt(board, [stop.x, stop.y]);
-    checks.push(
-      wanted.on === "water"
-        ? tile?.terrain === "sea" || tile?.terrain === "reef"
-        : tile?.capture_points !== undefined && !isPlayers(tile.owner),
-    );
+    checks.push(tile?.capture_points !== undefined && !isPlayers(tile.owner));
   }
-  if (wanted.loaded) checks.push(aboard(found) > 0);
-  if (wanted.refused === "dry") checks.push(found.fuel === 0 && refused === null);
-  else if (wanted.refused) {
-    const isRefused = {
-      pipe: () => tileAt(board, [refused!.x, refused!.y])?.terrain === "pipe",
-      boat: () =>
-        board.units.some(
-          (boat) =>
-            boat.kind === "black-boat" &&
-            isPlayers(boat.owner) &&
-            isAt(boat.location, refused!) &&
-            (aboard(boat) === 2 || !["infantry", "mech"].includes(unit.unit)),
-        ),
-    }[wanted.refused];
-    checks.push(refused !== null && isRefused());
+  if (wanted.refused) {
+    const boat = board.units.find(
+      ({ kind, location, owner }) =>
+        kind === "black-boat" && isPlayers(owner) && refused !== null && isAt(location, refused),
+    );
+    const takes = unit.unit === "infantry" || unit.unit === "mech";
+    checks.push(boat !== undefined && (aboard(boat) === 2 || !takes));
   }
   return checks.every(Boolean);
 }
 
 const isAt = (location: Observation["units"][number]["location"], { x, y }: Tile) =>
   location.type === "board" && same(location.position, [x, y]);
+
+/** Where the last thing the player saw happened, or the middle of the ground. */
+export function lastTile({ board, happened }: Standing): At {
+  const at = happened.findLast((event) => typeof event.at === "string")?.at;
+  if (at) return String(at).split(",").map(Number) as unknown as At;
+  return [(board?.board.width ?? 0) >> 1, (board?.board.height ?? 0) >> 1];
+}

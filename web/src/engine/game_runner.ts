@@ -447,11 +447,11 @@ export class GameRunner {
   }
 
   /**
-   * Play `orders` in the lesson for the army that has the turn, one after
-   * another as the board comes to rest, behind those still to be played.
+   * Play `order` in the lesson for the enemy, in its turn and once the board
+   * is at rest. The report comes even when the rules do not allow it.
    */
-  playLesson(orders: PlayerCommand[]): Promise<void> {
-    return this.post((game) => game.lessonPlay(orders));
+  playLesson(order: PlayerCommand): Promise<void> {
+    return this.post((game) => game.lessonPlay(order));
   }
 
   /** Have the Easy CPU play a turn in the lesson for the army that has it. */

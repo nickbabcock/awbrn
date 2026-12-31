@@ -5,7 +5,7 @@ import { LessonMap, type Victory } from "./LessonMap.tsx";
 import { LessonScreen } from "./LessonScreen.tsx";
 import type { LessonFile } from "./lesson.ts";
 import { lessonById, LESSONS } from "./lessons.ts";
-import { readTaken, writeTaken } from "./progress.ts";
+import { readTaken, store } from "./progress.ts";
 
 /** The lessons: one being played, or the map of all nine. A first visit goes straight to a board. */
 export function LearnPage({ lessonId }: { lessonId?: string }) {
@@ -20,8 +20,7 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
     if (stored === null && !lesson) {
       await navigate({ search: { lesson: LESSONS[0]!.id }, replace: true });
     }
-    if (stored === null) writeTaken([]);
-    setTaken(stored ?? []);
+    setTaken(stored ?? store([]));
   });
   useEffect(() => void arrive(), []);
 
@@ -35,12 +34,11 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
       <LessonScreen
         key={lesson.id}
         lesson={lesson}
+        onLeave={() => void navigate({ search: {} })}
         onWin={(standing) => {
-          const next = taken.includes(lesson.id) ? taken : [...taken, lesson.id];
-          setTaken(next);
-          writeTaken(next);
+          // Without storage, what this page knows is all there is.
+          setTaken(store([...taken, lesson.id]));
           setVictory({ lesson, standing });
-          void navigate({ search: {} });
         }}
       />
     );

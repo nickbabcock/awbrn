@@ -1081,17 +1081,15 @@ impl BevyApp {
             .map_err(|error| JsError::new(&error))
     }
 
-    /// Play orders for the army that has the turn, one after another as the
-    /// board comes to rest.
+    /// Play an order for the enemy once the board has rested.
     #[wasm_bindgen]
-    pub fn lesson_play(&mut self, orders: JsValue) -> Result<(), JsError> {
-        let orders = serde_wasm_bindgen::from_value::<Vec<awbrn_game::GameCommand>>(orders)
-            .map_err(|error| JsError::new(&format!("Invalid lesson orders: {error}")))?;
-        awbrn_client::play_lesson(self.app.world_mut(), orders)
-            .map_err(|error| JsError::new(&error))
+    pub fn lesson_play(&mut self, order: JsValue) -> Result<(), JsError> {
+        let order = serde_wasm_bindgen::from_value::<awbrn_game::GameCommand>(order)
+            .map_err(|error| JsError::new(&format!("Invalid lesson order: {error}")))?;
+        awbrn_client::play_lesson(self.app.world_mut(), order).map_err(|error| JsError::new(&error))
     }
 
-    /// Have the Easy CPU play a turn for the army that has it.
+    /// Have the Easy CPU play a turn for the enemy.
     #[wasm_bindgen]
     pub fn lesson_play_cpu(&mut self) -> Result<(), JsError> {
         awbrn_client::play_lesson_cpu(self.app.world_mut()).map_err(|error| JsError::new(&error))

@@ -18,7 +18,6 @@ use awvm::semantic::{CAPTURE_REQUIRED_POINTS, Location, Pos, State, UnitId, Weat
 use awvm::transition::ExecuteOutcome;
 use awvm::violation::Violation;
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
 
 /// A change that the player asks for on a planner board.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
@@ -44,8 +43,7 @@ pub enum PlannerEdit {
 /// Where each luck roll of a planner order lands in its range.
 ///
 /// The value applies to every roll of a battle, the attack and the counter.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlannerLuck {
     /// The least damage that luck allows.
     Low,

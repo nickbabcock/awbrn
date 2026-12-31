@@ -66,10 +66,15 @@ export default defineConfig({
       /** A figure that has just changed. */
       hit: { from: { transform: "scale(1.12)" } },
       waiting: { "50%": { opacity: "0.35" } },
-      // The lessons: a commander steps in, leans in to speak, a goal fills, corners close on a tile.
-      stepIn: { from: { transform: "translateX(-105%)" } },
-      lean: { "50%": { transform: "translateX(8px)" } },
+      // The lessons: a commander steps in, leans in to speak, a goal fills, corners close on a
+      // tile, and ground is taken in a flash.
+      stepIn: { from: { transform: "translateX(calc(-105% * var(--to-board)))" } },
+      lean: { "50%": { transform: "translateX(calc(16px * var(--to-board)))" } },
       fill: { from: { clipPath: "inset(0 100% 0 0)" }, to: { clipPath: "inset(0)" } },
+      take: {
+        "0%": { opacity: "0" },
+        "1%": { opacity: "1", filter: "brightness(1.8)" },
+      },
       closeIn: { from: { opacity: "0", transform: "scale(3)" } },
     },
   },

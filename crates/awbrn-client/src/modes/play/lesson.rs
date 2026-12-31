@@ -9,11 +9,10 @@
 
 mod setup;
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use awbrn_ai::{Agent, EASY, REFUSAL_LIMIT, StrategicAgent};
-use awbrn_game::GameCommand;
+use awbrn_game::{GameCommand, semantic_player_id};
 use awbrn_map::{Pos, Tile, ValidatedMapDocument};
 use awvm::query::reachable;
 use awvm::semantic::{
@@ -25,7 +24,7 @@ use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
 use serde::Serialize;
 
-pub use setup::{LessonArmy, LessonCapture, LessonCargo, LessonSetup, LessonUnit};
+pub use setup::{LessonArmy, LessonSetup, LessonUnit};
 
 use super::PendingCommandRejected;
 use super::feed::LiveFeed;
@@ -49,14 +48,11 @@ pub struct LessonReport {
     pub observation: Box<Observation>,
     /// What the player saw happen since the last report.
     pub events: Vec<ObservedEvent>,
-    /// More orders of a script or of the CPU are to come.
+    /// An order the player does not give is to come.
     pub is_playing: bool,
     pub is_player_turn: bool,
     /// How the match ended for the player, once it has.
     pub outcome: Option<LessonOutcome>,
-    /// Why a scripted order could not be given. The orders after it are
-    /// dropped.
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -68,21 +64,25 @@ pub enum LessonOutcome {
     Draw,
 }
 
+/// The player's seat, the first of every lesson.
+fn viewer() -> PlayerId {
+    semantic_player_id(0)
+}
+
 /// The lesson on the board the host numbered `ticket`.
 #[derive(Resource)]
 pub(crate) struct Lesson {
     ticket: u32,
     map: ValidatedMapDocument,
     players: Vec<LiveMatchPlayer>,
-    viewer: PlayerId,
     /// The position before each order, and the one the match stands at.
     history: Vec<State>,
-    luck: PlannerLuck,
-    script: VecDeque<Scripted>,
+    /// The page's order for the enemy, until the board has rested.
+    next: Option<Scripted>,
     /// The CPU, while it plays a turn.
     cpu: Option<Cpu>,
     /// What the page is still to be told.
-    news: Option<News>,
+    news: Option<Vec<ObservedEvent>>,
     rested: Duration,
 }
 
@@ -97,35 +97,21 @@ struct Cpu {
     agent: SyncCell<StrategicAgent>,
 }
 
-#[derive(Default)]
-struct News {
-    events: Vec<ObservedEvent>,
-    error: Option<String>,
-}
-
 /// Open a lesson as the board the host numbers `ticket`. A setup that makes
 /// no position is refused, and the board on screen stays.
 ///
 /// The view stays where it is when the board on screen is a lesson on the
-/// same ground, seen from the same army.
+/// same ground.
 pub fn open_lesson(world: &mut World, setup: LessonSetup, ticket: u32) -> Result<(), String> {
-    let setup::Opening {
-        state,
-        viewer,
-        players,
-    } = setup::open(&setup)?;
-    let keep_view = current(world).is_ok_and(|lesson| {
-        lesson.viewer == viewer
-            && lesson.map.to_document().terrain == setup.map.to_document().terrain
-    });
+    let setup::Opening { state, players } = setup::open(&setup)?;
+    let keep_view = current(world)
+        .is_ok_and(|lesson| lesson.map.to_document().terrain == setup.map.to_document().terrain);
     let lesson = Lesson {
         ticket,
         map: setup.map,
         players,
-        viewer,
         history: vec![state],
-        luck: setup.luck,
-        script: VecDeque::new(),
+        next: None,
         cpu: None,
         news: None,
         rested: Duration::ZERO,
@@ -163,22 +149,23 @@ pub fn order_lesson(world: &mut World, order: &GameCommand) -> Result<(), String
     taken
 }
 
-/// Play `orders` for whichever army has the turn, one after another as the
-/// board comes to rest, behind those still to be played.
-pub fn play_lesson(world: &mut World, orders: Vec<GameCommand>) -> Result<(), String> {
-    give(world, |lesson, _| {
-        lesson
-            .script
-            .extend(orders.into_iter().map(Scripted::Order));
-        Ok(())
-    })
+/// Play `order` for the enemy once the board has rested. One it cannot be
+/// given is left out: a script cannot know what the player will do.
+pub fn play_lesson(world: &mut World, order: GameCommand) -> Result<(), String> {
+    play(world, Scripted::Order(order))
 }
 
-/// Have the Easy CPU play a turn for the army that has it once the orders
-/// before are played.
+/// Have the Easy CPU play a turn for the enemy.
 pub fn play_lesson_cpu(world: &mut World) -> Result<(), String> {
+    play(world, Scripted::CpuTurn)
+}
+
+fn play(world: &mut World, next: Scripted) -> Result<(), String> {
     give(world, |lesson, _| {
-        lesson.script.push_back(Scripted::CpuTurn);
+        if lesson.is_playing() || lesson.is_player_turn() {
+            return Err("it is not the enemy's turn".to_string());
+        }
+        lesson.next = Some(next);
         Ok(())
     })
 }
@@ -203,13 +190,13 @@ fn give(
 
 /// Lay `lesson` on the board as it stands, with nothing more to play.
 fn show(world: &mut World, mut lesson: Lesson, keep_view: bool) -> Result<(), String> {
-    lesson.script.clear();
+    lesson.next = None;
     lesson.cpu = None;
-    lesson.news = Some(News::default());
+    lesson.news = Some(Vec::new());
     let board = LiveMatch {
         map: lesson.map.clone(),
         players: lesson.players.clone(),
-        observation: lesson.seen_by(&lesson.viewer)?,
+        observation: lesson.seen_by(&viewer())?,
         match_id: lesson.match_id(),
         index: lesson.position() as u32,
         keep_view,
@@ -239,11 +226,11 @@ impl Lesson {
     }
 
     fn is_playing(&self) -> bool {
-        self.cpu.is_some() || !self.script.is_empty()
+        self.cpu.is_some() || self.next.is_some()
     }
 
     fn is_player_turn(&self) -> bool {
-        self.state().turn.active_player == self.viewer
+        self.state().turn.active_player == viewer()
     }
 
     fn is_over(&self) -> bool {
@@ -254,24 +241,24 @@ impl Lesson {
     /// what the player sees of it.
     fn order(&mut self, order: &GameCommand, feed: &mut LiveFeed) -> Result<(), String> {
         let prior = self.state();
-        let (next, events) = ordered(prior, order, self.luck).map_err(|error| error.to_string())?;
-        let transition = observe_transition(&AwbwVisibility, prior, &next, &events, &self.viewer)
+        let (next, events) =
+            ordered(prior, order, PlannerLuck::Average).map_err(|error| error.to_string())?;
+        let transition = observe_transition(&AwbwVisibility, prior, &next, &events, &viewer())
             .map_err(|error| error.to_string())?;
         self.history.push(next);
-        let news = self.news.get_or_insert_default();
-        news.events.extend(transition.events.iter().cloned());
+        self.news
+            .get_or_insert_default()
+            .extend(transition.events.iter().cloned());
         feed.offer(&self.match_id(), self.position() as u32, transition);
         Ok(())
     }
 
-    /// Give the next order of the CPU's turn, or of the script.
+    /// Give the next order of the CPU's turn, or the page's.
     fn play_next(&mut self, feed: &mut LiveFeed) {
-        let played = if self.is_over() {
-            Err("the match is over".to_string())
-        } else if let Some(cpu) = self.cpu.take() {
+        let played = if let Some(cpu) = self.cpu.take() {
             self.play_cpu(cpu, feed)
         } else {
-            match self.script.pop_front() {
+            match self.next.take() {
                 None => return,
                 Some(Scripted::CpuTurn) => self.seat_cpu().and_then(|cpu| self.play_cpu(cpu, feed)),
                 Some(Scripted::Order(order)) => {
@@ -284,8 +271,9 @@ impl Lesson {
             }
         };
         if let Err(error) = played {
-            self.script.clear();
-            self.news.get_or_insert_default().error = Some(error);
+            warn!("the enemy's order was left out: {error}");
+            // The page is told of it all the same, to give the next.
+            self.news.get_or_insert_default();
         }
     }
 
@@ -339,12 +327,12 @@ impl Lesson {
         self.order(&GameCommand::EndTurn, feed)
     }
 
-    fn report(&self, news: News) -> Result<LessonReport, String> {
+    fn report(&self, events: Vec<ObservedEvent>) -> Result<LessonReport, String> {
         let state = self.state();
         let team = state
             .players
             .iter()
-            .find(|player| *player.id() == self.viewer)
+            .find(|player| *player.id() == viewer())
             .map(|player| &player.team);
         let outcome = match &state.match_state {
             Match::Active { .. } => None,
@@ -358,12 +346,11 @@ impl Lesson {
         };
         Ok(LessonReport {
             position: self.position(),
-            observation: Box::new(self.seen_by(&self.viewer)?),
-            events: news.events,
+            observation: Box::new(self.seen_by(&viewer())?),
+            events,
             is_playing: self.is_playing(),
             is_player_turn: self.is_player_turn(),
             outcome,
-            error: news.error,
         })
     }
 }

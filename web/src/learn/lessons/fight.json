@@ -17,75 +17,210 @@
         3, 1, 1, 5, 1, 1, 3, 1, 1, 2, 2, 2, 1, 3, 1, 1, 2, 5, 1, 3, 1, 1, 2, 2
       ],
       "units": [
-        { "position": [2, 3], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [9, 3], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [12, 3], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [1, 4], "unit": "tank", "faction": "os", "hp": 10 },
-        { "position": [3, 4], "unit": "tank", "faction": "os", "hp": 10 },
-        { "position": [6, 4], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [10, 4], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [2, 5], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [3, 5], "unit": "mech", "faction": "os", "hp": 10 },
-        { "position": [11, 5], "unit": "mech", "faction": "bm", "hp": 10 },
-        { "position": [12, 6], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [11, 7], "unit": "recon", "faction": "bm", "hp": 10 }
+        {
+          "position": [2, 3],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [9, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 3],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [1, 4],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 4],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 4],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 4],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 5],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [11, 5],
+          "unit": "mech",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 6],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 7],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        }
       ],
-      "metadata": { "name": "The river crossing", "author": "awbrn", "player_count": 2 }
+      "metadata": {
+        "name": "The river crossing",
+        "author": "awbrn",
+        "player_count": 2
+      }
     },
     "armies": [
-      { "faction": "os", "co": "andy", "powerUses": 10 },
-      { "faction": "bm", "co": "olaf", "powerUses": 10 }
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
     ],
-    "units": [{ "hp": 50, "at": { "x": 12, "y": 3 } }]
+    "units": [
+      {
+        "hp": 50,
+        "at": {
+          "x": 12,
+          "y": 3
+        }
+      }
+    ]
   },
   "firstDay": [
     {
       "type": "moveUnit",
       "unit_id": 7,
       "path": [
-        { "x": 10, "y": 4 },
-        { "x": 9, "y": 4 },
-        { "x": 8, "y": 4 }
+        {
+          "x": 10,
+          "y": 4
+        },
+        {
+          "x": 9,
+          "y": 4
+        },
+        {
+          "x": 8,
+          "y": 4
+        }
       ],
-      "action": { "type": "wait" }
+      "action": {
+        "type": "wait"
+      }
     },
     {
       "type": "moveUnit",
       "unit_id": 2,
       "path": [
-        { "x": 9, "y": 3 },
-        { "x": 8, "y": 3 },
-        { "x": 7, "y": 3 }
+        {
+          "x": 9,
+          "y": 3
+        },
+        {
+          "x": 8,
+          "y": 3
+        },
+        {
+          "x": 7,
+          "y": 3
+        }
       ],
-      "action": { "type": "wait" }
+      "action": {
+        "type": "wait"
+      }
     },
     {
       "type": "moveUnit",
       "unit_id": 12,
       "path": [
-        { "x": 11, "y": 7 },
-        { "x": 10, "y": 7 },
-        { "x": 9, "y": 7 }
+        {
+          "x": 11,
+          "y": 7
+        },
+        {
+          "x": 10,
+          "y": 7
+        },
+        {
+          "x": 9,
+          "y": 7
+        }
       ],
-      "action": { "type": "wait" }
+      "action": {
+        "type": "wait"
+      }
     },
     {
       "type": "moveUnit",
       "unit_id": 3,
       "path": [
-        { "x": 12, "y": 3 },
-        { "x": 12, "y": 4 },
-        { "x": 11, "y": 4 }
+        {
+          "x": 12,
+          "y": 3
+        },
+        {
+          "x": 12,
+          "y": 4
+        },
+        {
+          "x": 11,
+          "y": 4
+        }
       ],
-      "action": { "type": "wait" }
+      "action": {
+        "type": "wait"
+      }
     }
   ],
-  "marks": [{ "unit": 5, "tile": [5, 4] }],
+  "marks": [
+    {
+      "unit": 5,
+      "tile": [5, 4]
+    }
+  ],
   "goals": [
     {
       "id": "shot",
       "text": "Attack the Infantry by the bridge",
-      "when": { "seen": { "type": "combat-engaged", "by": "red" } },
+      "by": 2,
+      "when": {
+        "seen": {
+          "type": "combat-engaged",
+          "by": "red"
+        }
+      },
       "hints": [
         {
           "say": [
@@ -108,9 +243,16 @@
     },
     {
       "id": "village",
-      "text": "Have two units in the village on day 4",
+      "text": "Have two units at the cities on day 4",
       "by": 4,
-      "when": { "day": 4, "units": { "army": "red", "in": [2, 3, 5, 5] }, "min": 2 },
+      "when": {
+        "day": 4,
+        "units": {
+          "army": "red",
+          "in": [2, 3, 5, 5]
+        },
+        "min": 2
+      },
       "hints": [
         {
           "say": [
@@ -136,10 +278,30 @@
       "text": "Hold both bridges on day 6 or later",
       "when": {
         "all": [
-          { "day": 6 },
-          { "units": { "army": "red", "in": [7, 4, 7, 4] }, "min": 1 },
-          { "units": { "army": "red", "in": [7, 7, 7, 7] }, "min": 1 },
-          { "units": { "army": "blue", "in": [0, 0, 6, 9] }, "max": 0 }
+          {
+            "day": 6
+          },
+          {
+            "units": {
+              "army": "red",
+              "in": [7, 4, 7, 4]
+            },
+            "min": 1
+          },
+          {
+            "units": {
+              "army": "red",
+              "in": [7, 7, 7, 7]
+            },
+            "min": 1
+          },
+          {
+            "units": {
+              "army": "blue",
+              "in": [0, 0, 6, 9]
+            },
+            "max": 0
+          }
         ]
       },
       "hints": [
@@ -147,7 +309,7 @@
           "say": [
             {
               "who": "nell",
-              "text": "A unit with 5 HP does half the damage of a healthy one. Finish off Olaf's hurt units first, and the bridges will be easier to take."
+              "text": "Put one unit on each of the two bridges. Then make sure none of Olaf's units is left on our side of the river."
             }
           ]
         },
@@ -166,52 +328,58 @@
   "moments": [
     {
       "id": "open",
-      "when": { "start": true },
+      "when": {
+        "start": true
+      },
       "say": [
         [
           {
             "who": "nell",
             "text": "Welcome! That Infantry by the bridge is all alone. Select the marked Tank, stop right beside the Infantry, and choose Fire."
           },
-          { "who": "max", "text": "Finally! My Tank's been warmed up for an hour, and so have I!" }
+          {
+            "who": "max",
+            "text": "Finally! My Tank's been warmed up for an hour, and so have I!"
+          }
         ]
       ]
     },
     {
       "id": "counter",
-      "when": { "seen": { "type": "combat-engaged", "by": "red" } },
+      "when": {
+        "seen": {
+          "type": "combat-engaged",
+          "by": "red"
+        }
+      },
       "say": [
         [
           {
             "who": "nell",
-            "text": "The unit you attack shoots back if it survives. A hurt unit hits more softly, so I always like to go first!"
-          },
-          {
-            "who": "nell",
-            "text": "Every unit gets one order a day. Park the others in the woods or the village, where they're safer, and press End turn."
+            "text": "The unit you attack shoots back if it survives, so I like to go first! Each unit gets one order a day. When you're done, press End turn."
           }
         ]
       ]
     },
     {
       "id": "more",
-      "when": { "goal": "shot" },
+      "when": {
+        "goal": "shot"
+      },
       "say": [
         [
           {
             "who": "nell",
             "text": "Olaf wants our village! That's these three cities and the woods beside them. Have two units there on day 4, and it stays ours."
-          },
-          {
-            "who": "max",
-            "text": "Send our Mech after his Tanks! A Mech walks slowly, but it hits a Tank as hard as my own Tanks do!"
           }
         ]
       ]
     },
     {
       "id": "olaf",
-      "when": { "day": 2 },
+      "when": {
+        "day": 2
+      },
       "say": [
         [
           {
@@ -223,7 +391,9 @@
     },
     {
       "id": "forecast",
-      "when": { "day": 2 },
+      "when": {
+        "day": 2
+      },
       "say": [
         [
           {
@@ -235,12 +405,32 @@
     },
     {
       "id": "hurt",
-      "when": { "seen": { "type": "unit-changed", "of": "red", "reason": "combat" } },
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "combat"
+        }
+      },
       "say": [
         [
           {
             "who": "nell",
             "text": "Oh dear, one of our units is hurt. The number on it is its HP. At 5 HP it does only half the damage it did at 10, so give it cover."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "mech",
+      "when": {
+        "day": 3
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "Send our Mech after his Tanks! A Mech walks slowly, but it hits a Tank as hard as my own Tanks do!"
           }
         ]
       ]
@@ -267,23 +457,27 @@
     },
     {
       "id": "attack",
-      "when": { "goal": "village" },
+      "when": {
+        "goal": "village"
+      },
       "say": [
         [
           {
-            "who": "max",
-            "text": "We held the village! Olaf had his turn, so now it's our turn! Go get 'em!"
-          },
-          {
             "who": "nell",
-            "text": "Chase Olaf off our side of the river, and park a unit on each of the two bridges. Hold both on day 6, and you win!"
+            "text": "We held the village! Now chase Olaf back over the river, and park a unit on each of the two bridges. Hold both on day 6, and you win!"
           }
         ]
       ]
     },
     {
       "id": "nearly",
-      "when": { "units": { "army": "blue" }, "min": 2, "max": 2 },
+      "when": {
+        "units": {
+          "army": "blue"
+        },
+        "min": 2,
+        "max": 2
+      },
       "say": [
         [
           {
@@ -327,24 +521,13 @@
       ]
     },
     {
-      "id": "next",
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "Today those cities only gave us cover. Sami will show you how to own one, and a city you own pays you every day. Off you go!"
-          },
-          {
-            "who": "sami",
-            "text": "Reporting for duty, ma'am! I brought a map, a plan, and chocolate."
-          }
-        ]
-      ]
-    },
-    {
       "id": "fell",
       "when": {
-        "seen": { "type": "unit-removed", "of": "red", "reason": ["combat", "combat-counter"] }
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": ["combat", "combat-counter"]
+        }
       },
       "say": [
         [
@@ -374,6 +557,17 @@
           {
             "who": "nell",
             "text": "We have no units left, but we do have another chance! This time, use two of ours against one of theirs. I have a lucky feeling!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-shot",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf's army is here, so never mind that Infantry. Put two units in our village, on the three cities or the woods beside them, by day 4!"
           }
         ]
       ]
@@ -417,7 +611,7 @@
         [
           {
             "who": "nell",
-            "text": "We're back on an earlier morning, before things went wrong. The mark shows where we lost a unit, so try somewhere safer."
+            "text": "We're back on an earlier morning, before things went wrong. Try something different this time. I've poured you some tea!"
           }
         ]
       ]

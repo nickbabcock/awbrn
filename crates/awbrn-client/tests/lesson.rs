@@ -97,9 +97,19 @@ impl Page {
         order_lesson(self.app.world_mut(), &order)
     }
 
-    fn play(&mut self, orders: Value) {
-        let orders = serde_json::from_value(orders).unwrap();
-        play_lesson(self.app.world_mut(), orders).unwrap();
+    fn play(&mut self, order: Value) -> Result<(), String> {
+        play_lesson(self.app.world_mut(), serde_json::from_value(order).unwrap())
+    }
+
+    /// The CPU's whole turn.
+    fn play_cpu(&mut self) -> LessonReport {
+        play_lesson_cpu(self.app.world_mut()).unwrap();
+        loop {
+            let report = self.wait().0;
+            if !report.is_playing {
+                return report;
+            }
+        }
     }
 
     /// The next report, and the frames it took.
@@ -143,12 +153,11 @@ fn document(units: &[(PlayerFaction, Unit, u8, u8)]) -> AwbrnMapDocument {
 const OS: PlayerFaction = PlayerFaction::OrangeStar;
 const BM: PlayerFaction = PlayerFaction::BlueMoon;
 
-/// A tank facing a tank, a loaded black boat, and an infantry out of sight.
+/// A tank facing a tank, and an infantry out of sight.
 fn skirmish() -> Value {
     json!({
         "map": document(&[
             (OS, Unit::Tank, 2, 1),
-            (OS, Unit::BlackBoat, 1, 3),
             (BM, Unit::Tank, 5, 1),
             (BM, Unit::Infantry, 10, 0),
         ]),
@@ -160,10 +169,6 @@ fn skirmish() -> Value {
         "units": [
             { "at": { "x": 2, "y": 1 }, "hp": 64, "fuel": 31, "ammo": 2 },
             { "at": { "x": 5, "y": 1 }, "hp": 47 },
-            { "at": { "x": 1, "y": 3 }, "cargo": [
-                { "unit": "infantry", "hp": 33 },
-                { "unit": "mech" },
-            ] },
         ],
     })
 }
@@ -203,18 +208,6 @@ fn a_lesson_opens_on_the_position_it_is_written_with() {
         (&tank["hp"], &tank["fuel"], &tank["ammo"]),
         (&json!(64), &json!(31), &json!(2))
     );
-    let units = serde_json::to_value(&report.observation.units).unwrap();
-    let cargo: Vec<_> = (units.as_array().unwrap().iter())
-        .filter(|unit| unit["location"]["type"] == "cargo")
-        .map(|unit| (&unit["ref"]["unit"], &unit["kind"], &unit["hp"]))
-        .collect();
-    assert_eq!(
-        cargo,
-        [
-            (&json!(5), &json!("infantry"), &json!(33)),
-            (&json!(6), &json!("mech"), &json!(100)),
-        ]
-    );
     // An enemy's exact HP never reaches the page, nor a unit in the fog.
     let enemy = unit_at(&report, 5, 1).unwrap();
     assert_eq!(enemy["hp"], json!({ "displayed": 5 }));
@@ -233,7 +226,6 @@ fn a_setup_that_makes_no_position_says_why() {
         ("units", json!([{ "at": at(3, 1) }]), "no unit at 3, 1"),
         ("units", json!([{ "at": at(2, 1), "hp": 101 }]), "101"),
         ("units", json!([{ "at": at(2, 1), "hidden": true }]), "hide"),
-        ("captures", json!([{ "at": at(3, 1), "left": 5 }]), "3, 1"),
         (
             "armies",
             json!([{ "faction": "os", "co": "andy" }]),
@@ -247,8 +239,8 @@ fn a_setup_that_makes_no_position_says_why() {
     }
 }
 
-/// The player orders their own army on their own turn; the page's orders
-/// for the enemy come one at a time, each after a rest.
+/// The player orders their own army on their own turn; each of the enemy's
+/// orders waits for the board to rest.
 #[test]
 fn each_side_takes_its_turn() {
     let mut page = Page::new();
@@ -257,6 +249,7 @@ fn each_side_takes_its_turn() {
         "type": "moveUnit", "unit_id": 3, "path": [at(5, 1), at(6, 1)],
     });
     page.order(retreat.clone()).unwrap_err();
+    page.play(retreat.clone()).unwrap_err();
     page.order(attack()).unwrap();
     let (fought, _) = page.wait();
     let events = serde_json::to_value(&fought.events).unwrap();
@@ -267,54 +260,33 @@ fn each_side_takes_its_turn() {
     page.order(end_turn()).unwrap();
     assert!(!page.wait().0.is_player_turn);
     page.order(retreat.clone()).unwrap_err();
-    page.play(json!([retreat, end_turn()]));
-    for (position, is_playing) in [(3, true), (4, false)] {
+    for (order, position) in [(retreat, 3), (end_turn(), 4)] {
+        page.play(order.clone()).unwrap();
+        page.play(order).unwrap_err();
         let (report, frames) = page.wait();
-        assert_eq!((report.position, report.is_playing), (position, is_playing));
+        assert_eq!((report.position, report.is_playing), (position, false));
         assert!(FRAME * frames >= Duration::from_millis(450), "{frames}");
-        assert_eq!(report.is_player_turn, !is_playing);
+        assert_eq!(report.is_player_turn, position == 4);
     }
 }
 
-/// The player's tank stands on the path the script names.
+/// The player's tank stands on the path the script names, and then on the
+/// tile it ends on.
 #[test]
-fn a_scripted_move_goes_round_the_player() {
+fn a_scripted_move_goes_round_the_player_or_is_left_out() {
     let mut page = Page::new();
     page.open(skirmish());
     page.order(attack()).unwrap();
     page.wait();
     page.order(end_turn()).unwrap();
     page.wait();
-    page.play(json!([{
-        "type": "moveUnit", "unit_id": 3, "path": [at(5, 1), at(4, 1), at(3, 1)],
-    }]));
+    let to = |x: u8| json!({ "type": "moveUnit", "unit_id": 3, "path": [at(5, 1), at(x, 1)] });
+    page.play(to(4)).unwrap();
+    let (refused, _) = page.wait();
+    assert_eq!((refused.position, refused.events.len()), (2, 0));
+    page.play(to(3)).unwrap();
     let (moved, _) = page.wait();
-    assert_eq!(moved.error, None);
     assert!(unit_at(&moved, 3, 1).is_some());
-}
-
-/// An order that cannot be given drops those after it.
-#[test]
-fn a_match_won_stops_the_orders() {
-    let mut page = Page::new();
-    let mut setup = skirmish();
-    setup["map"] = json!(document(&[
-        (OS, Unit::Infantry, 11, 0),
-        (BM, Unit::Infantry, 5, 1),
-    ]));
-    setup["units"] = json!([]);
-    setup["captures"] = json!([{ "at": at(11, 0), "left": 10 }]);
-    page.open(setup);
-    let capture = json!({
-        "type": "moveUnit", "unit_id": 1, "path": [at(11, 0)],
-        "action": { "type": "capture" },
-    });
-    page.play(json!([capture, end_turn(), end_turn()]));
-    let (won, _) = page.wait();
-    assert_eq!(won.outcome, Some(LessonOutcome::Won));
-    let (stopped, _) = page.wait();
-    assert_eq!(stopped.error.as_deref(), Some("the match is over"));
-    assert!(!stopped.is_playing);
 }
 
 /// The CPU, in fog, orders its two units and ends its turn. Going back stops
@@ -325,13 +297,8 @@ fn the_cpu_plays_a_turn_and_the_page_goes_back() {
     let opened = page.open(skirmish());
     for _ in 0..2 {
         page.order(end_turn()).unwrap();
-        play_lesson_cpu(page.app.world_mut()).unwrap();
-        let mut report = page.wait().0;
-        assert!(report.is_playing);
-        while report.is_playing {
-            report = page.wait().0;
-        }
-        assert_eq!((report.position, report.error), (4, None));
+        let report = page.play_cpu();
+        assert_eq!(report.position, 4);
         assert!(report.is_player_turn);
 
         page.order(end_turn()).unwrap();
@@ -342,11 +309,10 @@ fn the_cpu_plays_a_turn_and_the_page_goes_back() {
         assert_eq!(back.observation, opened.observation);
         assert!(!back.is_playing);
     }
-    // The next position on the same ground keeps the view, until the board
-    // is seen from the other side.
+    // Another position keeps the view on the same ground alone.
     page.open(skirmish());
     let mut setup = skirmish();
-    setup["player"] = json!(1);
+    setup["map"]["terrain"][5] = json!(3);
     page.open(setup);
     let kept = page.opened.lock().unwrap().clone();
     assert_eq!(kept, [false, true, true, true, false]);
@@ -377,20 +343,25 @@ fn win(id: &str, line: &Value) {
             .unwrap_or_else(|error| panic!("{id}, order {at}: {error}"));
         report = page.wait().0;
         let day = report.observation.turn.day;
-        while !report.is_player_turn && report.outcome.is_none() {
-            match lesson["firstDay"].as_array().filter(|_| day == 1) {
-                Some(orders) => {
-                    let orders = orders.iter().cloned().chain([end_turn()]).collect();
-                    page.play(orders);
-                }
-                None => play_lesson_cpu(page.app.world_mut()).unwrap(),
-            }
-            report = page.wait().0;
-            while report.is_playing {
-                report = page.wait().0;
-            }
-            assert_eq!(report.error, None, "{id}, day {day}");
+        if report.is_player_turn || report.outcome.is_some() {
+            continue;
         }
+        let script = lesson["firstDay"].as_array().filter(|_| day == 1);
+        report = match script {
+            Some(script) => {
+                for order in script {
+                    page.play(order.clone()).unwrap();
+                    page.wait();
+                }
+                page.play(end_turn()).unwrap();
+                page.wait().0
+            }
+            None => page.play_cpu(),
+        };
+        assert!(
+            report.is_player_turn || report.outcome.is_some(),
+            "{id}, day {day}"
+        );
     }
     assert_eq!(json!(report.observation.turn.day), line["day"], "{id}");
     let by_match = lesson["goals"].as_array().unwrap().last().unwrap()["when"].is_null();

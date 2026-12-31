@@ -109,8 +109,8 @@ export function boardCommands(
       app.lesson_order(command);
       await taken();
     },
-    lessonPlay: async (orders: PlayerCommand[]) => {
-      app.lesson_play(orders);
+    lessonPlay: async (order: PlayerCommand) => {
+      app.lesson_play(order);
       await taken();
     },
     lessonPlayCpu: async () => {

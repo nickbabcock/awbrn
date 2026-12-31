@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { CoArt } from "#/components/CoArt.tsx";
+import { getCoFullArt } from "#/components/co_full_art.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { MatchFrame, useMatchMode } from "#/matches/components/MatchFrame.tsx";
 import { GoKey } from "#/matches/components/MatchKeys.tsx";
@@ -9,10 +9,11 @@ import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { css } from "#styled/css";
-import { ENEMY, Speaker, Speech, standingWords, useAnnounceLines } from "./Guide.tsx";
-import { linesOf, momentOf, type At, type LessonFile, type Standing } from "./lesson.ts";
+import { ENEMY, Speaker, Speech, standingWords } from "./Guide.tsx";
+import { lastTile, momentOf, type At, type LessonFile, type Standing } from "./lesson.ts";
 import { LESSONS, nextLesson, REGIONS } from "./lessons.ts";
 import picture from "./map.png?url";
+import { Wave } from "./Wave.tsx";
 
 const TILE = 16;
 const COLUMNS = 42;
@@ -20,9 +21,6 @@ const ROWS = 30;
 const REGION: At = [14, 10];
 /** What the map leaves the two sides on a desktop. */
 const SIDES = 416;
-
-const WAVE_MS = 900;
-const LAST_WAVE_MS = 1600;
 
 /** A lesson just won, on the map its ground is taken on. */
 export interface Victory {
@@ -41,77 +39,65 @@ export function LessonMap({
   /** The lesson the player comes from, if they won it. */
   won: Victory | null;
 }) {
-  // Until they choose another region.
-  const [victory, setVictory] = useState(won);
+  // What is shown follows from the region they choose, or until then from what they have won.
+  const [chosen, setChosen] = useState<LessonFile | null>(null);
   const mode = useMatchMode();
   const surfaceRef = useRef<HTMLElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const isSignedIn = useAppSession() !== null;
   const scale = useMapScale();
-  const [selected, setSelected] = useState(() => nextLesson(victory?.lesson.id, taken));
-  // The next commander steps in once the ground is taken.
-  const [isSettled, setIsSettled] = useState(false);
-  const isLast = victory?.lesson.id === "match";
-  useEffect(() => {
-    if (!victory) return;
-    const settle = () => setIsSettled(true);
-    const timer = window.setTimeout(settle, (isLast ? LAST_WAVE_MS : WAVE_MS) + 300);
-    window.addEventListener("pointerdown", settle, { once: true });
-    window.addEventListener("keydown", settle, { once: true });
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pointerdown", settle);
-      window.removeEventListener("keydown", settle);
-    };
-  }, [isLast, victory]);
+
+  const last = LESSONS.at(-1)!;
+  // Once Olaf is beaten, he holds nothing.
+  const isBeaten = taken.includes(last.id);
+  const isFinished = isBeaten && chosen === null;
+  const victory = chosen === null ? won : null;
+  const isLast = victory?.lesson === last;
+  const selected = chosen ?? (isBeaten ? (won?.lesson ?? last) : nextLesson(won?.lesson.id, taken));
+  const { speaker } = victory?.lesson ?? selected;
 
   // The board that had the focus is gone.
   useEffect(() => {
     if (won) mapRef.current?.focus();
   }, [won]);
+  // Their picture is there when the next lesson opens.
+  useEffect(() => {
+    new Image().src = getCoFullArt(selected.speaker)?.url ?? "";
+  }, [selected]);
 
-  const words = victory ? standingWords(victory.standing) : null;
-  const handOver = victory && !isLast && isSettled ? linesOf(victory.lesson, "next") : [];
-  useAnnounceLines(handOver);
-  const speaker = victory && (isLast || !isSettled) ? victory.lesson.speaker : selected.speaker;
   const isPhone = mode === "phone";
-  const main = isPhone ? undefined : speaker;
-  const again = (label: string) => (
+  const words = victory && standingWords(victory.standing);
+  const outline = css.raw(quietKey.outline, styles.key);
+  const again = isFinished ? (
     <Button
-      label={label}
-      onClick={() => onStart(victory!.lesson)}
+      label={selected === last ? "Rematch" : "Play it again"}
+      onClick={() => onStart(selected)}
       variant="secondary"
-      css={css.raw(quietKey.outline, styles.key)}
+      css={outline}
     />
-  );
+  ) : null;
 
-  // Once Olaf is beaten, he holds nothing, and whoever taught a lesson has a last word.
-  const isBeaten = taken.includes("match");
+  // Whoever taught a lesson has a last word once Olaf is beaten.
   const farewell = isBeaten
-    ? momentOf(LESSONS.at(-1)!, "farewell")
+    ? momentOf(last, "farewell")
         ?.say.flat()
-        .find(({ who }) => who === selected.speaker)
+        .find(({ who }) => who === speaker)
     : undefined;
-  const said = victory ? (
-    <Speech lines={[...words!.near, ...handOver]} main={main} />
+  const said = words ? (
+    <Speech lines={words.near} main={speaker} />
   ) : (
     <>
-      <Speech lines={[farewell ?? { who: selected.speaker, text: selected.brief }]} main={main} />
+      <Speech lines={[farewell ?? { who: speaker, text: selected.brief }]} main={speaker} />
       <h2 className={css(styles.title)}>{selected.title}</h2>
     </>
   );
-  const keys = isLast ? (
+  const keys = isFinished ? (
     <>
-      <RouterButton
-        label="Find a player"
-        to="/matches"
-        variant="secondary"
-        css={css.raw(quietKey.outline, styles.key)}
-      />
+      <RouterButton label="Find a player" to="/matches" variant="secondary" css={outline} />
       {isSignedIn ? null : (
         <span className={css(styles.note)}>To play against people, you need an account.</span>
       )}
-      {isPhone ? again("Rematch") : null}
+      {isPhone ? again : null}
       <RouterButton
         label="Play a match"
         search={{ cpu: "ai-easy-v2" }}
@@ -122,7 +108,12 @@ export function LessonMap({
     </>
   ) : victory ? (
     <>
-      {again("Play it again")}
+      <Button
+        label="Play it again"
+        onClick={() => onStart(victory.lesson)}
+        variant="secondary"
+        css={outline}
+      />
       <GoKey label="Next lesson" onPress={() => onStart(selected)} />
     </>
   ) : (
@@ -154,9 +145,9 @@ export function LessonMap({
       far={
         <Side
           army="bm"
-          foot={isLast && !isPhone ? again("Rematch") : null}
+          foot={isPhone ? null : again}
           head={<span className={css(styles.bar)} />}
-          stand={<CoArt coKey={ENEMY} facing="left" />}
+          stand={<Speaker isOut={isBeaten} spoken={0} who={ENEMY} />}
         >
           <Speech lines={words?.far ?? []} main={ENEMY} />
         </Side>
@@ -171,7 +162,7 @@ export function LessonMap({
           army="os"
           foot={mode === "side" ? null : keys}
           head={bar}
-          stand={<Speaker step={0} who={speaker} />}
+          stand={<Speaker spoken={0} who={speaker} />}
         >
           {said}
         </Side>
@@ -187,49 +178,34 @@ export function LessonMap({
           <div
             ref={mapRef}
             tabIndex={-1}
-            className={css(styles.map)}
+            className={css(styles.map, won !== null && styles.arriving)}
             style={{ "--map-w": `${COLUMNS * TILE * scale}px` }}
           >
             {LESSONS.map((lesson) => {
               const [column, row] = placeOf(lesson.id);
               const isTaken = taken.includes(lesson.id);
-              const isWave = victory?.lesson.id === lesson.id && !isSettled;
               return (
                 <span
-                  data-army={
-                    (isTaken || isBeaten) && !isWave && !(isLast && !isSettled) ? "os" : "bm"
-                  }
+                  data-army={isTaken || (isBeaten && !isLast) ? "os" : "bm"}
                   key={lesson.id}
                   className={css(styles.ground)}
                   style={{ gridArea: `${row + 1} / ${column + 1}` }}
-                >
-                  {isWave && !isLast ? (
-                    <Wave from={lastTile(victory.standing)} ms={WAVE_MS} size={REGION} />
-                  ) : null}
-                </span>
+                />
               );
             })}
-            {isLast && !isSettled ? (
-              <Wave
-                from={[2 * REGION[0] + 12, 2 * REGION[1] + 1]}
-                ms={LAST_WAVE_MS}
-                size={[COLUMNS, ROWS]}
-              />
-            ) : null}
+            {/* The last ground taken takes all of it, from there out. */}
+            {isLast ? <Wave from={lastOnMap(victory!)} ms={1600} size={[COLUMNS, ROWS]} /> : null}
             <img alt="" draggable={false} src={picture} className={css(styles.picture)} />
             {LESSONS.map((lesson) => {
               const [column, row] = placeOf(lesson.id);
               const isTaken = taken.includes(lesson.id);
-              const isSelected = lesson === selected && !isLast && (!victory || isSettled);
+              const isSelected = lesson === selected && !isFinished;
               return (
                 <button
                   aria-label={`${lesson.region}, ${lesson.title}${isTaken ? ", taken" : ""}`}
                   aria-pressed={isSelected}
                   key={lesson.id}
-                  onClick={() => {
-                    setSelected(lesson);
-                    setVictory(null);
-                  }}
+                  onClick={() => setChosen(lesson)}
                   type="button"
                   className={css(styles.region, isSelected && styles.regionOn)}
                   style={{ gridArea: `${row + 1} / ${column + 1}` }}
@@ -246,7 +222,7 @@ export function LessonMap({
                     </span>
                   ) : null}
                   <b className={css(styles.name)}>{lesson.region}</b>
-                  {isTaken && !(lesson.id === victory?.lesson.id && !isSettled) ? (
+                  {isTaken ? (
                     <span className={css(styles.holder)}>
                       <CoFace
                         coKey={lesson.speaker}
@@ -259,6 +235,11 @@ export function LessonMap({
               );
             })}
           </div>
+          {isPhone ? (
+            <div data-army="os" className={css(styles.standing)}>
+              <Speaker spoken={0} who={speaker} />
+            </div>
+          ) : null}
         </div>
       }
     />
@@ -291,36 +272,16 @@ function Side({
   );
 }
 
-/** The army's color taking ground a tile at a time, outward from `from`. */
-function Wave({ from, ms, size: [width, height] }: { from: At; ms: number; size: At }) {
-  const farthest = Math.max(from[0], width - 1 - from[0]) + Math.max(from[1], height - 1 - from[1]);
-  return (
-    <span
-      data-army="os"
-      className={css(styles.wave)}
-      style={{ gridTemplateColumns: `repeat(${width}, minmax(0, 1fr))` }}
-    >
-      {Array.from({ length: width * height }, (_, at) => {
-        const away = Math.abs((at % width) - from[0]) + Math.abs(Math.floor(at / width) - from[1]);
-        const style: CSSProperties = { animationDelay: `${Math.round((away / farthest) * ms)}ms` };
-        return <span key={at} className={css(styles.waveTile)} style={style} />;
-      })}
-    </span>
-  );
-}
-
 function placeOf(id: string): At {
   const row = REGIONS.findIndex((ids) => ids.some((each) => each === id));
   return [REGIONS[row]!.findIndex((each) => each === id), row];
 }
 
-/** Where the last thing the player saw happened. */
-function lastTile({ happened }: Standing): At {
-  const at = happened.findLast((event) => typeof event.at === "string")?.at;
-  const [x, y] = String(at ?? "7,5")
-    .split(",")
-    .map(Number);
-  return [x!, y!];
+/** Where on the whole map a match was won. */
+function lastOnMap({ lesson, standing }: Victory): At {
+  const [column, row] = placeOf(lesson.id);
+  const [x, y] = lastTile(standing);
+  return [column * REGION[0] + x, row * REGION[1] + y];
 }
 
 /** How many times its size the map stands at, in half steps: the art is not resampled at a whole one. */
@@ -381,6 +342,13 @@ const styles = {
     gap: "3",
     minBlockSize: "0",
     paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
+    fontSize: {
+      base: "18",
+      _flankWide: "[24px]",
+      _flankShort: "16",
+      _flankShorter: "15",
+      _flankSide: "13",
+    },
     overflowY: "auto",
   }),
   title: css.raw({ color: "text" }),
@@ -408,6 +376,7 @@ const styles = {
     color: "army.text",
   }),
   underWords: css.raw({
+    fontSize: "16",
     display: "flex",
     flexDirection: "column",
     flexGrow: "1",
@@ -419,11 +388,20 @@ const styles = {
     display: "grid",
     justifyItems: "center",
     // Held at the top on a phone, whatever is said under it.
-    alignItems: { base: "center", _upright: "start" },
+    alignItems: { base: "center", _upright: "stretch" },
+    gridTemplateRows: { _upright: "auto minmax(0, 1fr)" },
     inlineSize: "100%",
     blockSize: "100%",
     minBlockSize: "0",
     overflow: "hidden",
+  }),
+  // Whoever talks, in what is left between the map and their words.
+  standing: css.raw({
+    position: "relative",
+    overflow: "hidden",
+    inlineSize: "100%",
+    minBlockSize: "0",
+    backgroundColor: "army.dark",
   }),
   map: css.raw({
     position: "relative",
@@ -435,14 +413,12 @@ const styles = {
     isolation: "isolate",
     outlineStyle: "none",
   }),
-  ground: css.raw({ position: "relative", backgroundColor: "army.accent" }),
-  wave: css.raw({ ...fill, display: "grid" }),
-  waveTile: css.raw({
-    backgroundColor: "army.accent",
+  // Out of the won board, which stood there in the same color.
+  arriving: css.raw({
     animationName: { base: "appear", _reducedMotion: "none" },
-    animationDuration: "1ms",
-    animationFillMode: "backwards",
+    animationDuration: "320ms",
   }),
+  ground: css.raw({ position: "relative", backgroundColor: "army.accent" }),
   // One row of the picture stands over the map's top, for what is tall there.
   picture: css.raw({
     position: "absolute",

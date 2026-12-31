@@ -17,45 +17,174 @@
         2, 2, 1, 3, 1, 2, 1, 3, 1, 101, 3, 1, 2, 2, 2, 2, 2, 1, 1, 1, 3, 1, 1, 109, 2, 2, 2, 2
       ],
       "units": [
-        { "position": [12, 2], "unit": "artillery", "faction": "bm", "hp": 10 },
-        { "position": [12, 3], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [0, 4], "unit": "tank", "faction": "os", "hp": 10 },
-        { "position": [2, 4], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [4, 4], "unit": "mech", "faction": "os", "hp": 10 },
-        { "position": [8, 4], "unit": "recon", "faction": "bm", "hp": 10 },
-        { "position": [0, 5], "unit": "artillery", "faction": "os", "hp": 10 },
-        { "position": [1, 5], "unit": "artillery", "faction": "os", "hp": 10 },
-        { "position": [3, 5], "unit": "artillery", "faction": "os", "hp": 10 },
-        { "position": [6, 5], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [8, 5], "unit": "md-tank", "faction": "bm", "hp": 10 },
-        { "position": [11, 5], "unit": "tank", "faction": "bm", "hp": 10 },
-        { "position": [12, 5], "unit": "infantry", "faction": "bm", "hp": 10 },
-        { "position": [1, 6], "unit": "tank", "faction": "os", "hp": 10 },
-        { "position": [3, 6], "unit": "infantry", "faction": "os", "hp": 10 },
-        { "position": [7, 6], "unit": "infantry", "faction": "bm", "hp": 10 }
+        {
+          "position": [12, 2],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [0, 4],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 4],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 4],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [0, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [1, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 5],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [8, 5],
+          "unit": "md-tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 5],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 5],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [1, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 6],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [7, 6],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        }
       ],
-      "metadata": { "name": "The long guns", "author": "awbrn", "player_count": 2 }
+      "metadata": {
+        "name": "The long guns",
+        "author": "awbrn",
+        "player_count": 2
+      }
     },
     "armies": [
-      { "faction": "os", "co": "andy", "powerUses": 10 },
-      { "faction": "bm", "co": "olaf", "powerUses": 10 }
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
     ],
     "units": [
-      { "fuel": 0, "at": { "x": 12, "y": 2 } },
-      { "hp": 100, "at": { "x": 8, "y": 5 } },
-      { "hp": 90, "at": { "x": 11, "y": 5 } }
-    ]
+      {
+        "fuel": 0,
+        "at": {
+          "x": 12,
+          "y": 2
+        }
+      },
+      {
+        "hp": 100,
+        "at": {
+          "x": 8,
+          "y": 5
+        }
+      },
+      {
+        "hp": 90,
+        "at": {
+          "x": 11,
+          "y": 5
+        }
+      }
+    ],
+    "seamHp": 70
   },
   "firstDay": [],
-  "marks": [{ "unit": 9, "tile": [3, 5] }],
+  "marks": [
+    {
+      "unit": 9,
+      "tile": [3, 5]
+    }
+  ],
   "goals": [
     {
       "id": "tank",
       "text": "Destroy the Tank with Artillery's help",
       "when": {
         "all": [
-          { "seen": { "type": "unit-removed", "of": "blue", "turn": "red", "kind": "tank" } },
-          { "seen": { "type": "combat-engaged", "by": "red", "byKind": "artillery" } }
+          {
+            "seen": {
+              "type": "unit-removed",
+              "of": "blue",
+              "turn": "red",
+              "kind": "tank"
+            }
+          },
+          {
+            "seen": {
+              "type": "combat-engaged",
+              "by": "red",
+              "byKind": "artillery"
+            }
+          }
         ]
       },
       "hints": [
@@ -81,7 +210,14 @@
     {
       "id": "pass",
       "text": "Keep Olaf out of the pass until day 4",
-      "when": { "day": 4, "units": { "army": "blue", "in": [0, 3, 4, 7] }, "max": 0 },
+      "when": {
+        "day": 4,
+        "units": {
+          "army": "blue",
+          "in": [0, 3, 4, 7]
+        },
+        "max": 0
+      },
       "hints": [
         {
           "say": [
@@ -117,7 +253,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The cracked pieces of pipe are seams. Fire at one like you'd fire at a unit. Three shots from healthy Artillery will break it."
+              "text": "The seams are the two odd pieces in that pipe. Fire at one like you'd fire at a unit. Two shots from healthy Artillery will break it."
             }
           ]
         },
@@ -159,23 +295,27 @@
   "moments": [
     {
       "id": "open",
-      "when": { "start": true },
+      "when": {
+        "start": true
+      },
       "say": [
         [
           {
             "who": "grit",
             "text": "Howdy, partner. Select that marked Artillery, don't move it, and Fire at the Tank three spaces off. That Tank can't shoot back."
-          },
-          {
-            "who": "grit",
-            "text": "Artillery can't move and fire on the same day, and it can't hit what's right next to it. I'm no use up close before breakfast, either."
           }
         ]
       ]
     },
     {
       "id": "easy",
-      "when": { "seen": { "type": "combat-engaged", "by": "red", "byKind": "artillery" } },
+      "when": {
+        "seen": {
+          "type": "combat-engaged",
+          "by": "red",
+          "byKind": "artillery"
+        }
+      },
       "say": [
         [
           {
@@ -187,20 +327,14 @@
     },
     {
       "id": "wall",
-      "when": { "goal": "tank" },
+      "when": {
+        "goal": "tank"
+      },
       "say": [
         [
           {
-            "who": "max",
-            "text": "There's a Md Tank coming, and that's one BIG tank! Let me at it!"
-          },
-          {
             "who": "grit",
-            "text": "Your Tank would barely scratch it, Maxie. Artillery hits a Md Tank three times as hard, so let it come to us."
-          },
-          {
-            "who": "grit",
-            "text": "Put two soldiers side by side in that gap. Tanks have to go the long way around, and our Artillery fires right over their heads."
+            "text": "A Md Tank's comin', and your Tank would barely scratch it. Put two soldiers side by side in that gap, and let our Artillery do the hittin'."
           }
         ]
       ]
@@ -220,7 +354,7 @@
         [
           {
             "who": "grit",
-            "text": "That Md Tank's scrap now, and it was the biggest thing Olaf had out here. I'd stand up and cheer, but I just got comfortable."
+            "text": "That Md Tank's scrap now. I'd stand up and cheer, but I just got comfortable."
           },
           {
             "who": "max",
@@ -231,16 +365,14 @@
     },
     {
       "id": "pipe",
-      "when": { "goal": "pass" },
+      "when": {
+        "goal": "pass"
+      },
       "say": [
         [
           {
             "who": "grit",
-            "text": "Nothin' crosses that pipe, and nothin' breaks it. But the cracked pieces are seams, and those do break! Fire at one like it's a unit."
-          },
-          {
-            "who": "grit",
-            "text": "A seam takes damage like a Neotank standin' on a road. That's one of the heaviest tanks, with no cover. And it never shoots back!"
+            "text": "Nothin' gets through that pipe, but it has two seams, and those do break. They've taken some hits already. Fire at one like it's a unit."
           }
         ]
       ]
@@ -248,25 +380,26 @@
     {
       "id": "crack",
       "when": {
-        "seen": { "type": "tile-changed", "reason": "destructible-damaged", "turn": "red" }
+        "seen": {
+          "type": "tile-changed",
+          "reason": "destructible-damaged",
+          "turn": "red"
+        }
       },
       "say": [
         [
           {
             "who": "grit",
-            "text": "That seam's dented, and dents don't mend. A healthy Artillery takes off 40 of its 99 HP, and a Tank or Mech takes 15. No luck in it!"
-          },
-          { "who": "max", "text": "Nobody told me there'd be math!" },
-          {
-            "who": "grit",
-            "text": "Just three Artillery shots break a whole pipe seam, Maxie. That's all the math there is. Go have a sandwich."
+            "text": "A seam takes damage like a Neotank standin' on a road: one of the heaviest tanks, with no cover. It never mends, and it never shoots back!"
           }
         ]
       ]
     },
     {
       "id": "gap",
-      "when": { "goal": "seam" },
+      "when": {
+        "goal": "seam"
+      },
       "say": [
         [
           {
@@ -275,7 +408,7 @@
           },
           {
             "who": "grit",
-            "text": "Olaf's Tanks can drive through that hole too, Maxie. Keep somebody in front of the Artillery."
+            "text": "So can Olaf's, Maxie. Keep somebody in front of the Artillery."
           }
         ]
       ]
@@ -283,7 +416,18 @@
     {
       "id": "olafgun",
       "when": {
-        "all": [{ "goal": "seam" }, { "units": { "army": "blue", "kind": "artillery" }, "min": 1 }]
+        "all": [
+          {
+            "goal": "seam"
+          },
+          {
+            "units": {
+              "army": "blue",
+              "kind": "artillery"
+            },
+            "min": 1
+          }
+        ]
       },
       "say": [
         [
@@ -301,7 +445,12 @@
     {
       "id": "brink",
       "when": {
-        "seen": { "type": "tile-changed", "reason": "capture-changed", "turn": "red", "at": "12,4" }
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,4"
+        }
       },
       "say": [
         [
@@ -346,49 +495,20 @@
       ]
     },
     {
-      "id": "next",
-      "say": [
-        [
-          {
-            "who": "grit",
-            "text": "Jess is next. She's got Tanks with no fuel and no ammo, and she'll teach you to look after 'em. Wipe your boots first, partner."
-          },
-          { "who": "jess", "text": "I heard that, Grit! When did you last check your oil?" }
-        ]
-      ]
-    },
-    {
       "id": "move",
-      "when": { "doing": { "kind": "artillery", "lacks": "Fire", "moved": true, "foe": [2, 3] } },
+      "when": {
+        "doing": {
+          "kind": "artillery",
+          "lacks": "Fire",
+          "moved": true,
+          "foe": [2, 3]
+        }
+      },
       "say": [
         [
           {
             "who": "grit",
             "text": "Hold on there. Artillery can't move and fire on the same day. Leave it where it is, and it can fire tomorrow."
-          }
-        ],
-        [
-          {
-            "who": "grit",
-            "text": "No firin' after movin', not with Artillery. If you'd rather shoot today, cancel that move and let it fire from where it started."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "pipehit",
-      "when": { "doing": { "refused": "pipe" } },
-      "say": [
-        [
-          {
-            "who": "grit",
-            "text": "That's solid pipe, and nothin' breaks it. Aim for one of the cracked pieces instead. That's a seam."
-          }
-        ],
-        [
-          {
-            "who": "grit",
-            "text": "You could shoot that pipe 'til supper and never scratch it. Only the seams break, and those are the pieces with the cracks."
           }
         ]
       ]

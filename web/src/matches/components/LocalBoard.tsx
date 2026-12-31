@@ -87,9 +87,11 @@ export function LocalBoard({
   back,
   boardCount,
   dockEnd,
+  dockKeys = null,
   failure = null,
   far,
   goKey: pageKey,
+  hasNext = true,
   isOver = false,
   keys,
   lost,
@@ -100,8 +102,9 @@ export function LocalBoard({
   runner,
   scoreline,
   seat,
-  stand,
+  stands,
   title,
+  words,
 }: {
   asks: ReturnType<typeof useAsk>;
   back: ReactNode;
@@ -109,15 +112,19 @@ export function LocalBoard({
   boardCount: number;
   /** A phone's keys after the three places of its dock. */
   dockEnd?: ReactNode;
+  /** A phone's keys where the white one stands, while there is none. */
+  dockKeys?: ReactNode;
   /** Why there is no board. */
   failure?: ReactNode;
   /** What stands under the far army on a desktop. */
   far?: ReactNode;
-  /** The page's own white key. Given, even as null, the next unit has none. */
+  /** The page's own white key. */
   goKey?: ReactNode;
+  /** Offers the next unit or base, as a match does. */
+  hasNext?: boolean;
   /** No more orders are taken. */
   isOver?: boolean;
-  /** The page's keys: over the near side's, or with a `goKey` of its own, in a phone's dock too. */
+  /** The page's keys, over the near side's on a desktop. */
   keys: ReactNode;
   /** What an engine that failed takes with it. */
   lost: string;
@@ -134,9 +141,11 @@ export function LocalBoard({
   scoreline?: ReactNode;
   /** The player's own army. Without one, each army is the player's in its turn. */
   seat?: number;
-  /** Who stands at the near side's head, where it is not the army's commander. */
-  stand?: ReactNode;
+  /** Who stands at the head of each side, in place of its commander. */
+  stands?: { near: ReactNode; far: ReactNode };
   title: string;
+  /** What each of them says, under their picture. */
+  words?: { near: ReactNode; far: ReactNode };
 }) {
   const {
     canvasContainerRef,
@@ -272,7 +281,7 @@ export function LocalBoard({
         onPress={() => nameTarget(aim.target, true)}
         ref={power.goKeyRef}
       />
-    ) : pageKey === undefined && (white === "nextUnit" || white === "nextBase") ? (
+    ) : hasNext && (white === "nextUnit" || white === "nextBase") ? (
       <GoKey
         hint="E"
         key="go"
@@ -309,9 +318,10 @@ export function LocalBoard({
       onOpen={openArmySheet}
       power={power}
       side="near"
-      stand={stand}
+      stand={stands?.near}
       view={flanks.near}
       viewerTeam={viewerTeam}
+      words={words?.near}
     >
       {near ??
         (power.armed === null ? (
@@ -353,8 +363,10 @@ export function LocalBoard({
       onOpen={openArmySheet}
       isCrowded={flanks.others.length > 0}
       side="far"
+      stand={stands?.far}
       view={flanks.far}
       viewerTeam={viewerTeam}
+      words={words?.far}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
       {isPhone ? null : (
@@ -440,7 +452,7 @@ export function LocalBoard({
           <>
             <DockSlots
               end={mode === "side" || isOver ? null : endTurnKey("dock")}
-              main={goKey ?? (pageKey === undefined ? null : keys)}
+              main={goKey ?? dockKeys}
               middle={
                 power.armed !== null ? (
                   <DockStopKey label="Cancel" onPress={power.letGo} />

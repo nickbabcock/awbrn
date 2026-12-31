@@ -1,52 +1,70 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { coRoster } from "#/co_roster.ts";
 import { CoFace } from "#/components/CoFace.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
 import { useAnnounce } from "#/ui/announce.ts";
 import { css } from "#styled/css";
-import { VisuallyHidden } from "#styled/jsx";
-import type { Goal, LessonFile, Line, Standing } from "./lesson.ts";
+import { tallyOf, type Goal, type LessonFile, type Line, type Standing } from "./lesson.ts";
+import { useBeat } from "./useBeat.ts";
 
 /** The one commander of the lessons who is not on the player's side. */
 export const ENEMY = "olaf";
 export const armyOf = (who: string) => (who === ENEMY ? "bm" : "os");
 export const nameOf = (who: string) => coRoster.find(({ key }) => key === who)?.displayName ?? who;
 
-/** The commander at a side's head, stepping toward the board with each new thing they say. */
-export function Speaker({ step, who }: { step: number; who: string }) {
+/** The commander at a side's head, leaning toward the board with each thing they say. */
+export function Speaker({
+  isOut,
+  spoken,
+  who,
+}: {
+  isOut?: boolean;
+  /** How many times they have spoken. */
+  spoken: number;
+  who: string;
+}) {
+  const isEnemy = who === ENEMY;
+  // Each steps in from the outer edge and leans to the board.
+  const toBoard = { "--to-board": isEnemy ? -1 : 1 } as CSSProperties;
   return (
-    <span key={who} className={css(styles.enter)}>
-      <span key={step} className={css(styles.enter, step > 0 && styles.lean)}>
-        <CoArt coKey={who} facing="right" />
+    <span key={who} className={css(styles.step, styles.enter)} style={toBoard}>
+      <span key={spoken} className={css(styles.step, spoken > 0 && styles.lean)}>
+        <CoArt coKey={who} facing={isEnemy ? "left" : "right"} isOut={isOut} />
       </span>
     </span>
   );
 }
 
-/** What is said, a face beside whoever does not stand at the side's head. */
+/** What is said, under the name of who says it, with a face for whoever is not in the picture. */
 export function Speech({ lines, main }: { lines: readonly Line[]; main?: string }) {
   return lines.map(({ text, who }, index) => (
-    <p key={text} className={css(styles.line, who !== main && styles.lineFaced)}>
-      {who === main ? (
-        <VisuallyHidden>{nameOf(who)}: </VisuallyHidden>
-      ) : lines[index - 1]?.who === who ? (
-        <span />
-      ) : (
-        <CoFace coKey={who} factionCode={armyOf(who)} size="md" />
+    <p key={text} className={css(styles.line)}>
+      {lines[index - 1]?.who === who ? null : (
+        <b className={css(styles.name)}>
+          {who === main ? null : <CoFace coKey={who} factionCode={armyOf(who)} isDecorative />}
+          {nameOf(who)}
+        </b>
       )}
       <span>{text}</span>
     </p>
   ));
 }
 
-/** The words that stand on each side: the last said there, the enemy's only until somebody answers. */
+const isEnemys = ({ who }: Line) => who === ENEMY;
+
+/** The words on each side: the last said there today, the enemy's only until somebody answers. */
 export function standingWords({ log }: Standing) {
-  const ours = (lines: readonly Line[]) => lines.filter(({ who }) => who !== ENEMY);
+  const today = log.slice(log.findLastIndex((lines) => lines.length === 0) + 1);
+  const ours = today.findLast((lines) => !lines.every(isEnemys)) ?? [];
   return {
-    near: ours(log.findLast((lines) => ours(lines).length > 0) ?? []),
-    far: (log.at(-1) ?? []).filter(({ who }) => who === ENEMY),
+    near: ours.filter((line) => !isEnemys(line)),
+    far: (log.at(-1) ?? []).filter(isEnemys),
   };
 }
+
+/** How many times `who` has spoken. */
+export const spokenBy = (who: string, { log }: Standing) =>
+  log.filter((lines) => lines.some((line) => line.who === who)).length;
 
 export function useAnnounceLines(lines: readonly Line[]) {
   const announce = useAnnounce();
@@ -66,40 +84,42 @@ export function useGuideAnnouncer({ goals }: LessonFile, { log, met }: Standing)
   }, [announceGoal, goal]);
 }
 
-const FILL_MS = 320;
-const REST_MS = 600;
+const FILLED_MS = 920;
 
 /** The open goal. One just met fills with the army's color before the next takes its place; one too late does not. */
 export function GoalLine({
   goals,
-  standing: { happened, met },
+  isRow = false,
+  standing,
 }: {
   goals: readonly Goal[];
+  /** On one line, for a phone. */
+  isRow?: boolean;
   standing: Standing;
 }) {
+  const { end, happened, met } = standing;
   const [shown, setShown] = useState(met);
-  const isFilled =
+  const isWon = end === "won";
+  const isMet =
     met > shown && happened.some(({ id, type }) => type === "goal" && id === goals[shown]?.id);
-  useEffect(() => {
-    if (met === shown) return;
-    const settle = () => setShown(met);
-    const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!isFilled || isStill) return settle();
-    const timer = window.setTimeout(settle, FILL_MS + REST_MS);
-    window.addEventListener("pointerdown", settle, { once: true });
-    window.addEventListener("keydown", settle, { once: true });
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pointerdown", settle);
-      window.removeEventListener("keydown", settle);
-    };
-  }, [isFilled, met, shown]);
-  const goal = goals[Math.min(shown, goals.length - 1)];
+  // One too late, or taken back, gives its place at once.
+  if (met !== shown && !isMet && !isWon) setShown(met);
+  useBeat(isMet && !isWon, FILLED_MS, () => setShown(met));
+  const goal = goals[isWon ? goals.length - 1 : shown];
   if (!goal) return null;
+  const isFilled = isMet || isWon;
+  // A match won another way leaves what was counted short.
+  const tally = isWon
+    ? null
+    : [goal.when, ...(goal.when?.all ?? [])]
+        .map((when) => when && tallyOf(when, standing))
+        .find((counted) => counted && counted.of > 1);
   return (
-    <p className={css(styles.goal)}>
-      <span className={css(styles.goalWord)}>Goal</span>
-      <b className={css(styles.goalText)}>
+    <p className={css(styles.goal, isRow && styles.goalRow)}>
+      <span className={css(styles.goalWord)}>
+        Goal{tally ? ` ${Math.min(tally.done, tally.of)}/${tally.of}` : ""}
+      </span>
+      <b className={css(styles.goalText, isRow && styles.goalTextRow)}>
         {goal.text}
         {isFilled ? (
           <span aria-hidden="true" className={css(styles.goalFill)}>
@@ -112,9 +132,8 @@ export function GoalLine({
 }
 
 const styles = {
+  step: css.raw({ position: "absolute", inset: "0" }),
   enter: css.raw({
-    position: "absolute",
-    inset: "0",
     animationName: { base: "stepIn", _reducedMotion: "none" },
     animationDuration: "240ms",
     animationTimingFunction: "[cubic-bezier(.2, .8, .2, 1)]",
@@ -123,25 +142,24 @@ const styles = {
     animationName: { base: "lean", _reducedMotion: "none" },
     animationDuration: "180ms",
   }),
+  // Its size is the box's it stands in.
   line: css.raw({
-    margin: "0",
+    display: "flex",
+    flexDirection: "column",
     flexShrink: "0",
-    fontSize: {
-      base: "16",
-      _flankWide: "20",
-      _flankShort: "15",
-      _flankShorter: "14",
-      _flankSide: "13",
-    },
+    gap: "0.5",
+    margin: "0",
     fontWeight: "650",
-    lineHeight: "1.35",
+    lineHeight: "1.3",
     textWrap: "pretty",
   }),
-  lineFaced: css.raw({
-    display: "grid",
-    gridTemplateColumns: "64px minmax(0, 1fr)",
+  name: css.raw({
+    display: "flex",
     alignItems: "center",
-    columnGap: "3",
+    gap: "2",
+    fontSize: "[max(12px, 0.78em)]",
+    fontWeight: "850",
+    lineHeight: "1.2",
   }),
   goal: css.raw({
     display: "flex",
@@ -155,7 +173,18 @@ const styles = {
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "2px",
   }),
-  goalWord: css.raw({ fontSize: "13", fontWeight: "700" }),
+  goalRow: css.raw({
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: "2",
+    marginBlockStart: "0",
+    paddingBlock: "1.5",
+    paddingInline: "2.5",
+    borderBlockStartStyle: "none",
+    backgroundColor: "ink.900",
+    color: "text.body",
+  }),
+  goalWord: css.raw({ flexShrink: "0", fontSize: "13", fontWeight: "700" }),
   goalText: css.raw({
     position: "relative",
     color: "text",
@@ -164,6 +193,7 @@ const styles = {
     fontWeight: "850",
     lineHeight: "1.2",
   }),
+  goalTextRow: css.raw({ fontSize: "14", fontStretch: "92%" }),
   goalFill: css.raw({
     position: "absolute",
     inset: "[0 -6px]",
