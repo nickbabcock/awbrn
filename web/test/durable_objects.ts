@@ -10,6 +10,8 @@ import { beforeAll } from "vitest";
  * it any faster, so an object is started. Doing that in a hook pays for it
  * once, under the hook's budget, rather than in whichever test starts one
  * first, whose 5 s budget it would otherwise eat into.
+ *
+ * It also loads the app's Wasm, which `match_host_fixture.ts` needs.
  */
 export function startDurableObjectBeforeTests(
   namespace: DurableObjectNamespace<Rpc.DurableObjectBranded>,

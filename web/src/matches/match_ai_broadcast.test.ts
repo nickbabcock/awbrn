@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import map178597 from "../../../assets/maps/178597.json";
 import sahara from "../../../assets/maps/30765.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
-
-initSync({ module: serverWasmModule });
+import { importAwbwMapDocument, WasmMatch } from "#/wasm/awbrn_server.js";
+import "../../test/server_wasm.ts";
 
 /** A fixed seed, so a seat the server plays decides the same way every run. */
 const SEED_ONE = "0000000000000001".repeat(2);

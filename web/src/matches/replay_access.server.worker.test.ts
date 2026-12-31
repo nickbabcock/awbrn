@@ -16,7 +16,7 @@ function matchId(): string {
 
 /**
  * A user and the session cookie a signed-in browser sends. Written directly
- * rather than signed up, as match_socket.test.ts explains; a role given is
+ * rather than signed up, as match_socket.worker.test.ts explains; a role given is
  * written to the user row, which is where the moderator's grant is read from.
  */
 async function signedIn(
