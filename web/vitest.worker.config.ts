@@ -46,21 +46,13 @@ export default defineProject(async () => {
     ],
     test: {
       name: "worker",
-      exclude: [
-        "src/canvas_courier/ring_buffer.test.ts",
-        "src/canvas_courier/host.test.ts",
-        "src/engine/game_runner.test.ts",
-        "src/engine/render/**/*.test.ts",
-        "src/engine/seated_small_map_image.test.ts",
-        "src/engine/worker_module.test.ts",
-        "src/matches/components/review_key_rules.test.ts",
-        "src/matches/components/review_return.test.ts",
-        "src/matches/components/tap_guard.test.ts",
-        "src/replay/archive_corpus.test.ts",
-        "src/theme/*.test.ts",
-      ],
-      include: ["src/**/*.test.ts"],
-      setupFiles: ["./test/apply-migrations.ts"],
+      include: ["src/**/*.worker.test.ts"],
+      // Starting a runtime takes far longer than a file's tests do, so files
+      // share a few. `test/reset.ts` clears what the last file left.
+      isolate: false,
+      maxWorkers: 4,
+      sequence: { groupOrder: 1 },
+      setupFiles: ["./test/reset.ts"],
     },
   };
 });
