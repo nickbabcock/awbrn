@@ -166,9 +166,11 @@ second list. For every cargo location:
 - occupied slots are dense from zero through `n-1`; and
 - following transport references is acyclic and respects ruleset nesting.
 
-AWBW currently has no nested transport capability, so AWBW cargo transports
-MUST be on the board. Cargo units do not occupy board positions and do not
-participate directly in board-position uniqueness.
+A transport that is itself cargo keeps its own cargo: in AWBW, a loaded APC can
+be aboard a Lander. When a unit is removed, every unit aboard it is removed
+too, in slot order, each followed by the units aboard it. Cargo units do not
+occupy board positions and do not participate directly in board-position
+uniqueness.
 
 ## Match status and outcome
 

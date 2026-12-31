@@ -622,12 +622,11 @@ fn read_hovered_tile(info: &HoverInfo<'_, '_>, position: Option<Pos>, key: &mut 
             let disclose_cargo = !info.visibility.fog_active()
                 || info.friendly_factions.0.contains(&actual_faction.0);
             if disclose_cargo {
-                let carried = info
+                // A carried APC is followed by the units aboard it.
+                for cargo_entity in info
                     .transports
-                    .get(unit_entity)
-                    .into_iter()
-                    .flat_map(HasCargo::iter);
-                for cargo_entity in carried {
+                    .iter_descendants_depth_first::<HasCargo>(unit_entity)
+                {
                     // A carried unit captures nothing; it is not on the ground.
                     if let Ok((state, _, health, ammo, fuel, _)) = info.units.get(cargo_entity) {
                         key.cargo.push(unit_key(state, health, ammo, fuel, None));
@@ -1160,7 +1159,7 @@ mod tests {
     use super::*;
     use crate::core::coords::position_to_world_translation;
     use crate::projection::ProjectedUnitOverlayFlags;
-    use awbrn_bevy::world::{CarriedBy, Hiding};
+    use awbrn_bevy::world::CarriedBy;
     use awbrn_map::Dimensions;
     use awbrn_types::PlayerFaction;
     use bevy::ecs::system::RunSystemOnce;
@@ -1440,7 +1439,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_is_reported_in_the_order_it_was_loaded() {
+    fn every_unit_aboard_is_reported_in_the_order_it_was_loaded() {
         let mut app = hover_app();
 
         let transport = spawn_unit(
@@ -1449,19 +1448,16 @@ mod tests {
             awbrn_types::Unit::Lander,
             PlayerFaction::OrangeStar,
         );
-        let mut loaded = Vec::new();
-        for carried in [awbrn_types::Unit::Mech, awbrn_types::Unit::Infantry] {
-            let entity = spawn_carried_unit(&mut app, carried, PlayerFaction::OrangeStar);
+        let mut load = |unit, carrier| {
+            let entity = spawn_carried_unit(&mut app, unit, PlayerFaction::OrangeStar);
             app.world_mut()
                 .entity_mut(entity)
-                .insert(CarriedBy(transport));
-            loaded.push(entity);
-        }
-        // Put the two carried units in separate archetypes, so a readout that
-        // scans the world instead of asking the transport reports them in the
-        // order the archetypes happen to sit in rather than the order they
-        // were loaded in.
-        app.world_mut().entity_mut(loaded[0]).insert(Hiding);
+                .insert(CarriedBy(carrier));
+            entity
+        };
+        let apc = load(awbrn_types::Unit::Apc, transport);
+        load(awbrn_types::Unit::Mech, transport);
+        load(awbrn_types::Unit::Infantry, apc);
 
         let unit = hover_at(&mut app, Pos::new(0, 0)).unwrap().unit.unwrap();
 
@@ -1470,7 +1466,7 @@ mod tests {
             .iter()
             .map(|cargo| cargo.name.as_str())
             .collect();
-        assert_eq!(names, ["Mech", "Infantry"]);
+        assert_eq!(names, ["APC", "Infantry", "Mech"]);
     }
 
     /// The readout's Warn figures follow the board's own reading of the
