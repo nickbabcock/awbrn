@@ -1,11 +1,5 @@
 import type { MatchResults } from "#/wasm/awbrn_server.js";
-import type {
-  AiProfileId,
-  MatchOutcome,
-  MatchSetup,
-  RankedPool,
-  SeatResultReason,
-} from "./schemas.ts";
+import type { MatchOutcome, MatchSetup, RankedPool, SeatResultReason } from "./schemas.ts";
 
 /** One `match_results` row for the global database. */
 export interface MatchResultRow {
@@ -13,7 +7,7 @@ export interface MatchResultRow {
   slotIndex: number;
   /** The person who held the seat, or null when the server played it. */
   userId: string | null;
-  aiProfileId: AiProfileId | null;
+  aiProfileId: string | null;
   teamId: string | null;
   outcome: MatchOutcome;
   placement: number;

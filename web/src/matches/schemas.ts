@@ -393,7 +393,7 @@ export interface MatchesAwaitingResponse {
 export interface MatchParticipantSnapshot {
   /** Null when the server plays this seat. */
   userId: string | null;
-  aiProfileId: AiProfileId | null;
+  aiProfileId: string | null;
   /** The person's name, or the opponent's label. Always something to show. */
   userName: string;
   slotIndex: number;
@@ -477,7 +477,9 @@ export const matchSetupPlayerSchema = z.object({
    * them that could disagree.
    */
   userId: z.string().nullable().default(null),
-  aiProfileId: aiProfileIdSchema.nullable().default(null),
+  // Any id, as a match may outlast its opponent's version. The engine plays
+  // the retired ones it keeps and refuses the rest.
+  aiProfileId: z.string().min(1).nullable().default(null),
   factionId: z.number().int(),
   /** The seat's side (1 is A), or null in a free-for-all. */
   team: z.number().int().min(1).max(MAX_SIDES).nullable(),
@@ -526,7 +528,7 @@ export interface MatchHistorySeat {
   slotIndex: number;
   /** Null when the server played this seat. */
   userId: string | null;
-  aiProfileId: AiProfileId | null;
+  aiProfileId: string | null;
   userName: string;
   factionId: number;
   coId: number | null;

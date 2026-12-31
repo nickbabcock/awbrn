@@ -433,6 +433,7 @@ export class MatchDurableObject extends DurableObject<Env> {
       if (this.enforceClock(setup).includes(slotIndex)) {
         sendJson(ws, { type: "error", message: "your clock ran out" });
         await this.armAlarm(setup);
+        this.publishTurnInBackground(setup);
         return;
       }
 
@@ -450,18 +451,9 @@ export class MatchDurableObject extends DurableObject<Env> {
       }
       this.broadcastActionResponse(response, setup, game);
       this.broadcastClock(setup, game, clockBefore);
-      // The badge that counts a player's waiting matches reads the global
-      // database, and nothing here waits on that read, so the publish stays
-      // off the path the acting player is timed on. A publish that fails is
-      // made again by the next settle, so the error is reported and not thrown
-      // into the websocket message context.
-      this.ctx.waitUntil(
-        this.publishTurnState(setup).catch((error: unknown) => {
-          logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
-        }),
-      );
       await this.recordResultInBackground(setup);
       await this.armAlarm(setup);
+      this.publishTurnInBackground(setup);
     } catch (error) {
       if (this.stopAfterCrash(setup, error)) return;
       // A refused command's message is the one the engine writes for the
@@ -510,14 +502,8 @@ export class MatchDurableObject extends DurableObject<Env> {
       const setup: MatchSetup = { ...created, rngSeed: newMatchRngSeed() };
       this.wasmMatch = new WasmMatch(setup);
       this.appendEvent({ kind: "setup", payload: setup });
-      // The opening turn is published as the match starts, and a publish that
-      // fails is made again by the next settle rather than failing the start.
-      this.ctx.waitUntil(
-        this.publishTurnState(setup).catch((error: unknown) => {
-          logFailure("match.turn_publish_failed", { matchId, opening: true }, error);
-        }),
-      );
       await this.armAlarm(setup);
+      this.publishTurnInBackground(setup);
 
       return ok({ matchId, joinSlug: null });
     } catch (error) {
@@ -1406,6 +1392,21 @@ export class MatchDurableObject extends DurableObject<Env> {
       const action = clockActionFromPayload(row.payload, row.createdAt.getTime());
       return action === null ? [] : [action];
     });
+  }
+
+  /**
+   * Publish the turn without making the player wait for the global database.
+   *
+   * A publish that fails is tried again on an alarm of its own, so call this
+   * after `armAlarm`, which would move that alarm to the next deadline.
+   */
+  private publishTurnInBackground(setup: MatchSetup): void {
+    this.ctx.waitUntil(
+      this.publishTurnState(setup).catch(async (error: unknown) => {
+        logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
+        await this.armAlarm(setup, 1);
+      }),
+    );
   }
 
   /**
