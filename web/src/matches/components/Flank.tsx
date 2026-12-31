@@ -45,6 +45,7 @@ export function ArmyFlank({
   power,
   say,
   side,
+  stand,
   view,
   viewerTeam = null,
 }: {
@@ -66,6 +67,8 @@ export function ArmyFlank({
   /** What heads the side: "Your turn". */
   say?: string | null;
   side: FlankSide;
+  /** Who stands at its head, where it is not its commander. */
+  stand?: ReactNode;
   view: ArmyView;
   viewerTeam?: number | null;
 }) {
@@ -107,11 +110,13 @@ export function ArmyFlank({
               backgroundColor: isOn ? "army.dark" : "army.wash",
             })}
           />
-          <CoArt
-            coKey={entry.coKey}
-            facing={side === "near" ? "right" : "left"}
-            isOut={entry.eliminated}
-          />
+          {stand ?? (
+            <CoArt
+              coKey={entry.coKey}
+              facing={side === "near" ? "right" : "left"}
+              isOut={entry.eliminated}
+            />
+          )}
         </button>
         {say ? (
           <span aria-hidden="true" className={css(styles.say, say.length > 10 && styles.sayLong)}>
