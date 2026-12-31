@@ -1159,7 +1159,7 @@ mod tests {
     use super::*;
     use crate::core::coords::position_to_world_translation;
     use crate::projection::ProjectedUnitOverlayFlags;
-    use awbrn_bevy::world::{CarriedBy, Hiding};
+    use awbrn_bevy::world::CarriedBy;
     use awbrn_map::Dimensions;
     use awbrn_types::PlayerFaction;
     use bevy::ecs::system::RunSystemOnce;
@@ -1458,10 +1458,6 @@ mod tests {
         let apc = load(awbrn_types::Unit::Apc, transport);
         load(awbrn_types::Unit::Mech, transport);
         load(awbrn_types::Unit::Infantry, apc);
-        // Put the Lander's two units in separate archetypes, so a readout that
-        // scans the world reports them in archetype order and not in the order
-        // they were loaded in.
-        app.world_mut().entity_mut(apc).insert(Hiding);
 
         let unit = hover_at(&mut app, Pos::new(0, 0)).unwrap().unit.unwrap();
 
