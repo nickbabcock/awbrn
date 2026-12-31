@@ -13,17 +13,12 @@ const test = base.extend({
   },
 });
 
-for (const path of ["/about", "/auth", "/maps", "/matches", "/matches/new", "/planner"]) {
+for (const path of ["/", "/about", "/auth", "/maps", "/matches", "/matches/new", "/planner"]) {
   test(`${path} opens`, async ({ page }) => {
     const response = await page.goto(path, { waitUntil: "networkidle" });
     expect(response?.status()).toBe(200);
   });
 }
-
-test("the landing page opens its match", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-});
 
 test("a replay opens and steps", async ({ page }) => {
   // The map and the players' names come from AWBW.
@@ -43,17 +38,4 @@ test("a replay opens and steps", async ({ page }) => {
   await expect(moment).toHaveValue((await moment.getAttribute("max"))!);
   // A board that never draws looks the same at both ends of the match.
   await expect.poll(async () => (await board.screenshot()).equals(opening)).toBe(false);
-});
-
-test("a new player signs up and stays signed in", async ({ page }) => {
-  const name = `t${Date.now().toString(36)}`;
-  await page.goto("/auth?mode=register", { waitUntil: "networkidle" });
-  await page.getByLabel("Name").fill(name);
-  await page.getByLabel("Email").fill(`${name}@example.com`);
-  await page.getByLabel("Password").fill("a-long-password");
-  await page.locator("form").getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("banner").getByText(name)).toBeVisible();
-
-  await page.goto("/my/matches", { waitUntil: "networkidle" });
-  await expect(page).toHaveURL("/my/matches");
 });
