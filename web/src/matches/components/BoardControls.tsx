@@ -328,25 +328,32 @@ export function useTableLayout(
  * Open each desktop board at the layout's scale, on what the engine opens it
  * on: the player's army in a match, else the middle of the table, and again as
  * the table grows or shrinks under a scale the viewer left alone (`opensView`). A phone keeps the engine's own opening and its touch floor.
+ * True once the board stands at its opening view.
  */
-export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): void {
+export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): boolean {
   const hasView = useGameStore((state) => state.boardView !== null);
   const scale = layout.mode === "box" ? layout.scale : null;
 
   const opened = useRef<OpenedBoard | null>(null);
+  const [isOpened, setIsOpened] = useState(false);
   useEffect(() => {
     if (!hasView) {
       opened.current = null;
+      setIsOpened(false);
       return;
     }
     const view = useGameStore.getState().boardView;
     const shown = view === null || view.wholeMap ? null : view.scale;
     if (scale === null || !opensView(opened.current, board, scale, shown)) return;
     opened.current = { board, scale };
-    void runner.openView(scale).catch((error: unknown) => {
-      console.error("Error opening the board view:", error);
-    });
+    void runner
+      .openView(scale)
+      .catch((error: unknown) => {
+        console.error("Error opening the board view:", error);
+      })
+      .finally(() => setIsOpened(true));
   }, [board, hasView, runner, scale]);
+  return hasView && (isOpened || layout.mode === "fill");
 }
 
 const styles = {

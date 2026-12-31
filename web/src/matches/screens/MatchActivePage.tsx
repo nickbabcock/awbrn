@@ -923,7 +923,7 @@ function ActiveMatchScreen({
   // it loads. A reconnect sends the same board again, which keeps the view
   // the player had, zoom and all. A turn or a return from review loads none.
   const openings = useSession(matchSession, (state) => state.boardAsk.openings);
-  useOpeningView(runner, layout, openings);
+  const isOpened = useOpeningView(runner, layout, openings);
   const { data: catalogEntry } = useQuery(
     mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
   );
@@ -1636,6 +1636,7 @@ function ActiveMatchScreen({
         table={
           <BoardTable
             canvasContainerRef={canvasContainerRef}
+            isOpened={isOpened}
             layout={layout}
             floating={calculator}
             notice={notice}

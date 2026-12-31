@@ -151,7 +151,7 @@ export function ReplayScreen({
     if (replayPosition !== null) return;
     setArchiveCount((count) => count + 1);
   }, [replayPosition]);
-  useOpeningView(runner, layout, archiveCount);
+  const isOpened = useOpeningView(runner, layout, archiveCount);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
   const [isLogOpen, setIsLogOpen] = useState(false);
@@ -497,6 +497,7 @@ export function ReplayScreen({
         table={
           <BoardTable
             canvasContainerRef={canvasContainerRef}
+            isOpened={isOpened}
             layout={layout}
             floating={calculator}
             notice={

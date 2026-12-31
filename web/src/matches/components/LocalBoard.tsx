@@ -170,7 +170,7 @@ export function LocalBoard({
     beside: isPhone ? 0 : FLANKS_MIN,
     fills: isPhone,
   });
-  useOpeningView(runner, layout, boardCount);
+  const isOpened = useOpeningView(runner, layout, boardCount);
   const coverBoard = useBoardCover(runner);
   const { coverByTargets, targetsRise } = useTargetsCover(canvasContainerRef, coverBoard);
   const { ask, error } = asks;
@@ -525,6 +525,7 @@ export function LocalBoard({
         table={
           <BoardTable
             canvasContainerRef={canvasContainerRef}
+            isOpened={isOpened}
             layout={layout}
             notice={notice}
             overlay={

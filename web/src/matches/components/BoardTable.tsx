@@ -9,7 +9,6 @@ import {
 import { matchLayout } from "#/matches/components/matchLayout.ts";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
-import { useHasBoardView } from "#/matches/components/BoardControls.tsx";
 import type { TableLayout } from "#/matches/components/table_layout.ts";
 import { css } from "#styled/css";
 import type { SystemStyleObject } from "#styled/types";
@@ -33,6 +32,7 @@ import type { SystemStyleObject } from "#styled/types";
 export function BoardTable({
   canvasContainerRef,
   floating,
+  isOpened,
   layout,
   notice = null,
   overlay,
@@ -45,6 +45,8 @@ export function BoardTable({
   canvasContainerRef: RefObject<HTMLDivElement | null>;
   /** What stands over the whole table, such as a panel the player opened. */
   floating?: ReactNode;
+  /** The board stands at its opening view (`useOpeningView`), so it can be shown. */
+  isOpened: boolean;
   layout: TableLayout;
   notice?: ReactNode;
   overlay?: ReactNode;
@@ -59,7 +61,6 @@ export function BoardTable({
   const { box } = layout;
   const boxRef = useRef<HTMLDivElement>(null);
   const nudge = useDeviceGridNudge(boxRef);
-  const hasBoardView = useHasBoardView();
 
   return (
     <div ref={tableRef} className={css(styles.table, cssProp)}>
@@ -78,18 +79,18 @@ export function BoardTable({
           data-board-canvas=""
         >
           {/* Until the engine reports its view, the canvas may show a frame
-              drawn before the board is (black); the table's ink shows
+              drawn before the board is (black), or a view it does not open at; the table's ink shows
               instead. Transparent rather than hidden, so it keeps the keys. */}
           <div
-            aria-busy={hasBoardView ? undefined : true}
+            aria-busy={isOpened ? undefined : true}
             ref={canvasContainerRef}
-            className={css(styles.canvasHost, !hasBoardView && styles.canvasHostWaiting)}
+            className={css(styles.canvasHost, !isOpened && styles.canvasHostWaiting)}
           />
-          {overlay}
+          {isOpened ? overlay : null}
         </div>
         <span aria-hidden="true" className={css(styles.focusRing)} />
       </div>
-      {waiting !== null && !hasBoardView ? (
+      {waiting !== null && !isOpened ? (
         <Waiting isSaid={isWaitingSaid} label={waiting} css={styles.waiting} />
       ) : null}
       {floating}
