@@ -132,11 +132,10 @@ pub enum PlayUiPhase {
 
 /// A target the player has already answered for, waiting to be fired on.
 ///
-/// Aiming and firing are two separate answers with any pointer: a finger's
-/// second tap on the target it aimed at, or a mouse's second click on the
-/// target whose orders its first click opened. Both end here: the destination
-/// is proposed the ordinary way, and the menu that would ask which order to
-/// give commits the attack instead of drawing itself.
+/// A mouse aims by hovering, so its click is the answer; a finger's is its
+/// second tap on the target it aimed at. Both end here: the destination is
+/// proposed the ordinary way, and the menu that would ask which order to give
+/// commits the attack instead of drawing itself.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PendingAttackConfirmation(pub Option<Pos>);
 
@@ -366,8 +365,6 @@ pub(crate) struct PointerPolicy<'w> {
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
     frame: ResMut<'w, pointer::FrameWhenHandFree>,
-    time: Option<Res<'w, Time>>,
-    opened: ResMut<'w, pointer::ClickOpenedOrders>,
 }
 
 /// Bring the selected unit and everywhere it can go into view.
@@ -1287,7 +1284,6 @@ impl Plugin for PlayPlugin {
             .init_resource::<ProposedMovePath>()
             .init_resource::<pointer::PickedUpByRest>()
             .init_resource::<pointer::FrameWhenHandFree>()
-            .init_resource::<pointer::ClickOpenedOrders>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
             .init_resource::<OfferedActions>()

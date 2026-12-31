@@ -996,15 +996,11 @@ mod tests {
     use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use std::path::Path;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
-    /// One click on a target never fires. A hover aims by passing, so the
-    /// click opens the orders on Fire at it, the same orders a click on a
-    /// destination opens, and a second click on the target answers them.
-    /// A pipe seam beside a road is a target a player can click meaning to
-    /// walk there; the menu is where they find out it is a shot.
+    /// A hover aims, with the forecast up, so the click on a target fires. The
+    /// clicks a player adds to it send nothing more.
     #[test]
-    fn a_click_on_a_target_opens_the_orders_and_a_second_click_fires() {
+    fn one_click_on_a_hovered_target_fires() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 3);
         app.world_mut()
@@ -1044,7 +1040,6 @@ mod tests {
             Some(99),
         );
 
-        app.insert_resource(Time::<()>::default());
         click_tile(&mut app, origin);
         // The hover a mouse's click always follows.
         {
@@ -1054,83 +1049,14 @@ mod tests {
         };
         app.update();
         click_tile(&mut app, target);
-        app.update();
-
-        assert!(
-            commands.lock().unwrap().is_empty(),
-            "one click sends nothing"
-        );
-        assert_eq!(
-            *app.world().resource::<PlayUiPhase>(),
-            PlayUiPhase::DestinationSelected
-        );
-        let menu = menus
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find_map(|event| event.menu.clone())
-            .expect("the click opened the orders");
-        assert_eq!(menu.destination, Tile::new(2, 1));
-        let preselected = menu.preselected.expect("the orders open on a row");
-        assert_eq!(
-            menu.options[preselected].action,
-            UnitOrder::Move {
-                action: PostMoveAction::Attack {
-                    target: target.into()
-                }
-            },
-            "the orders open on Fire at the target that was clicked"
-        );
-
-        // The page hears the press go down outside the orders and dismisses
-        // them, before the board hears the click. A press on the target the
-        // orders were opened on is the answer arriving, not a change of mind.
-        // The board's cursor stands where the press is: here, the keyboard's
-        // stands in for the pointer's.
-        app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
-        app.world_mut()
-            .write_message(UnitActionDismissed(Dismissal::PressOutside));
-        app.update();
-        assert_eq!(
-            *app.world().resource::<PlayUiPhase>(),
-            PlayUiPhase::DestinationSelected,
-            "the orders stay open under the press on their target"
-        );
-        assert!(
-            crate::modes::play::unit_actions_open(app.world()),
-            "and the page is told they are kept"
-        );
-
-        // A double-click's second press comes too soon to be an answer to
-        // orders the player has not yet seen.
-        let advance = |app: &mut App, millis: u64| {
-            (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
-        };
-        advance(&mut app, 120);
         click_tile(&mut app, target);
-        app.update();
-        assert!(
-            commands.lock().unwrap().is_empty(),
-            "a double-click is one click"
-        );
-        assert_eq!(
-            *app.world().resource::<PlayUiPhase>(),
-            PlayUiPhase::DestinationSelected
-        );
-
-        // Frames pass, and a click once the orders have been seen answers
-        // them.
-        advance(&mut app, 300);
-        advance(&mut app, 16);
         click_tile(&mut app, target);
-        // The choice is read on the next frame, which is where the order is
-        // sent and the board starts waiting on the server.
-        app.update();
+
         let commands = commands.lock().unwrap();
-        let command = commands.last().expect("the second click fired");
+        assert_eq!(commands.len(), 1, "the extra clicks send nothing");
+        assert_eq!(commands[0].path.last(), Some(&Pos::new(2, 1).into()));
         assert_eq!(
-            command.action,
+            commands[0].action,
             PostMoveAction::Attack {
                 target: target.into()
             }
@@ -1138,6 +1064,14 @@ mod tests {
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::AwaitingServer
+        );
+        assert!(
+            menus
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|event| event.menu.is_none()),
+            "no orders open on the way"
         );
     }
 
@@ -1152,7 +1086,6 @@ mod tests {
             (Pos::new(1, 0), Pos::new(2, 1)),
         ] {
             let mut app = friendly_board(5, 3);
-            app.insert_resource(Time::<()>::default());
             app.insert_resource(EventSink::<UnitActionsChanged>::new(|_| {}));
             let commands = capture::<MoveCommandRequested>(&mut app);
             for (at, unit, faction) in [
@@ -1168,27 +1101,14 @@ mod tests {
             click_tile(&mut app, Pos::new(0, 1));
             click_tile(&mut app, chosen);
 
-            let press_target = |app: &mut App| {
-                app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
-                app.world_mut()
-                    .write_message(UnitActionDismissed(Dismissal::PressOutside));
-                app.update();
-                click_tile(app, target);
-                app.update();
-            };
-            press_target(&mut app);
-            press_target(&mut app);
-            assert!(
-                commands.lock().unwrap().is_empty(),
-                "a double-click is one click"
-            );
-
-            for millis in [300, 16] {
-                (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
-            }
-            press_target(&mut app);
+            app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
+            app.world_mut()
+                .write_message(UnitActionDismissed(Dismissal::PressOutside));
+            app.update();
+            click_tile(&mut app, target);
+            app.update();
             let commands = commands.lock().unwrap();
-            let command = commands.last().expect("the next click fires");
+            let command = commands.last().expect("the click fires");
             assert_eq!(command.path.last(), Some(&fires_from.into()));
             assert_eq!(
                 command.action,

@@ -108,17 +108,6 @@ pub(crate) const FRAME_WHEN_HAND_FREE: Duration = Duration::from_millis(450);
 /// reach for the unit where it stood before.
 pub(crate) const RECALL_AFTER_SLIDE: Duration = Duration::from_millis(250);
 
-/// How soon after a click opens the orders on a target a second click on it
-/// is the same click bounced, as a double-click is: the second click that
-/// fires is a second answer, after the orders have been seen.
-pub(crate) const BOUNCED_CLICK: Duration = Duration::from_millis(300);
-
-/// The target a mouse's click last opened the orders on, and the board clock
-/// when it did; see [`BOUNCED_CLICK`]. Without a clock there is nothing to
-/// time, and nothing is held.
-#[derive(Resource, Debug, Default)]
-pub(crate) struct ClickOpenedOrders(Option<(Pos, Duration)>);
-
 /// The unit a finger picked up, whose range is framed once the hand is free:
 /// [`FRAME_WHEN_HAND_FREE`] with no press on the board.
 ///
@@ -685,47 +674,15 @@ pub(super) fn handle_tap(
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
-            // No single press fires: the first holds the aim on a target, and a
-            // second on the same target fires. The keyboard's cursor aims as it
-            // moves, so its one confirm fires.
+            // A mouse and the keyboard's cursor aim as they move, with the
+            // forecast up, so one press fires. A finger has no hover: its
+            // first tap aims, and its second fires.
             let was_aimed = selection.proposed_path.attack_intent == Some(tapped);
-            let orders_open_on_it = *selection.phase == PlayUiPhase::DestinationSelected
-                && selection
-                    .pending_destination
-                    .0
-                    .as_ref()
-                    .is_some_and(|pending| pending.attack_intent == Some(tapped));
-            // A mouse's double-click on a target is one click to the eye: the
-            // second press lands before the orders are seen.
-            // The board reads a press a frame after it comes, so the press
-            // may have come as early as the last frame began.
-            let clicked = !coarse && world.is_some();
-            let now = policy.time.as_ref().map(|time| time.elapsed());
-            let earliest =
-                (policy.time.as_ref()).map(|time| time.elapsed().saturating_sub(time.delta()));
-            if clicked
-                && orders_open_on_it
-                && let (Some(earliest), Some((at, opened))) = (earliest, policy.opened.0)
-                && at == tapped
-                && earliest.saturating_sub(opened) < BOUNCED_CLICK
-            {
-                return;
-            }
-            policy.opened.0 = now
-                .filter(|_| clicked && !orders_open_on_it)
-                .map(|now| (tapped, now));
-            let fires = if clicked {
-                orders_open_on_it
-            } else {
-                was_aimed
-            };
             aim_from(tapped, approach, selection);
             if coarse && !was_aimed {
                 return;
             }
-            if fires {
-                answers.confirmation.0 = Some(tapped);
-            }
+            answers.confirmation.0 = Some(tapped);
             confirm_selected_destination(approach, unit_selection, selection);
             return;
         }
@@ -836,7 +793,7 @@ fn aim_from(target: Pos, approach: Pos, selection: &mut PlaySelectionState<'_>) 
 }
 
 /// Hold the aim on a target named on the list of those in reach, or fire on
-/// it: what a press on it, and a second, do on the board.
+/// it: what a finger's first tap on it, and its second, do on the board.
 pub(crate) fn answer_named_target(
     mut named: MessageReader<TargetNamed>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
