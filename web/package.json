@@ -19,6 +19,7 @@
     "prepare": "panda codegen",
     "preview": "vite build --mode local-preview && vite preview --port 4173 --strictPort",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -42,6 +43,7 @@
     "@cloudflare/vitest-plugin": "1.13.2",
     "@pandacss/dev": "2.8.0",
     "@pandacss/vite": "2.8.0",
+    "@playwright/test": "1.66.1",
     "@types/node": "catalog:",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
