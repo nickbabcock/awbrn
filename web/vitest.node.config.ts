@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { defineProject } from "vitest/config";
 
 /**
@@ -14,8 +13,8 @@ export default defineProject({
       enforce: "pre",
       load(id) {
         if (!id.endsWith(".wasm")) return null;
-        const bytes = readFileSync(id).toString("base64");
-        return `export default new WebAssembly.Module(Buffer.from("${bytes}", "base64"));`;
+        return `import { readFileSync } from "node:fs";
+export default new WebAssembly.Module(readFileSync(${JSON.stringify(id)}));`;
       },
     },
   ],
