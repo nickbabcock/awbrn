@@ -61,7 +61,7 @@ export interface Condition {
 /** What an event must be, in all it names. */
 interface Seen {
   type?: ObservedEvent["type"];
-  reason?: OneOrMore<Reason>;
+  reason?: OneOrMore<string>;
   /** Of a public event, what it tells; of any other, the kind of its unit. */
   kind?: OneOrMore<UnitKind> | "power-activated";
   /** Whose unit it is, and what it fought. */
@@ -77,20 +77,6 @@ interface Seen {
   /** What is left to capture of it, of 20. */
   left?: readonly number[];
 }
-
-type Reason =
-  | "automatic-repair"
-  | "automatic-supply"
-  | "capture-changed"
-  | "combat"
-  | "combat-counter"
-  | "destructible-damaged"
-  | "fuel-depleted"
-  | "unit-loaded"
-  | "unit-production"
-  | "unit-supply"
-  | "unit-unloaded"
-  | "units-joined";
 
 export interface Line {
   who: string;
@@ -188,11 +174,14 @@ export function hear(lesson: LessonFile, was: Standing, report: LessonReport): S
     fell: fell ?? (isTurn ? was.fell : null),
   };
   const isWon = report.outcome === "won";
+  let late: string | null = null;
   while (next.met < lesson.goals.length) {
-    const goal = lesson.goals[next.met]!;
+    const { by = Infinity, id, when } = lesson.goals[next.met]!;
     // To win the match is to win the lesson, whatever goal was open.
-    if (!isWon && !(goal.when && holds(goal.when, next))) break;
-    next = passed(next, goal.id, "goal");
+    const isMet = isWon || (when !== undefined && holds(when, next));
+    if (!isMet && !(isTurn && report.outcome === undefined && board.turn.day > by)) break;
+    next = passed(next, id, isMet ? "goal" : "goal-late");
+    late = isMet ? null : id;
   }
   if (next.met === lesson.goals.length) {
     const isRout = isWon && events.some(isBlueLoss) && momentOf(lesson, "win-rout");
@@ -204,9 +193,7 @@ export function hear(lesson: LessonFile, was: Standing, report: LessonReport): S
   if (was.board !== null && !isPlayers(was.board.turn.active_player)) {
     next = { ...next, log: [...next.log, []] };
   }
-  const { by, id } = lesson.goals[next.met]!;
-  if (by === undefined || board.turn.day <= by) return speak(lesson, next);
-  return call(lesson, passed(next, id, "goal-late"), [`late-${id}`]);
+  return late ? call(lesson, next, [`late-${late}`]) : speak(lesson, next);
 }
 
 const passed = (was: Standing, id: string, type: "goal" | "goal-late"): Standing => ({

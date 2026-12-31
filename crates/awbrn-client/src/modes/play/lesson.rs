@@ -60,8 +60,8 @@ pub struct LessonReport {
 #[serde(rename_all = "camelCase")]
 pub enum LessonOutcome {
     Won,
+    /// Or drawn.
     Lost,
-    Draw,
 }
 
 /// The player's seat, the first of every lesson.
@@ -99,13 +99,8 @@ struct Cpu {
 
 /// Open a lesson as the board the host numbers `ticket`. A setup that makes
 /// no position is refused, and the board on screen stays.
-///
-/// The view stays where it is when the board on screen is a lesson on the
-/// same ground.
 pub fn open_lesson(world: &mut World, setup: LessonSetup, ticket: u32) -> Result<(), String> {
     let setup::Opening { state, players } = setup::open(&setup)?;
-    let keep_view = current(world)
-        .is_ok_and(|lesson| lesson.map.to_document().terrain == setup.map.to_document().terrain);
     let lesson = Lesson {
         ticket,
         map: setup.map,
@@ -116,7 +111,7 @@ pub fn open_lesson(world: &mut World, setup: LessonSetup, ticket: u32) -> Result
         news: None,
         rested: Duration::ZERO,
     };
-    show(world, lesson, keep_view)
+    show(world, lesson, false)
 }
 
 /// Put the lesson back as it stood after `position` orders, as the board the
@@ -340,8 +335,7 @@ impl Lesson {
                 Outcome::Victory { winners, .. } if winners.iter().any(|w| Some(w) == team) => {
                     LessonOutcome::Won
                 }
-                Outcome::Victory { .. } => LessonOutcome::Lost,
-                Outcome::Draw { .. } | Outcome::Cancelled { .. } => LessonOutcome::Draw,
+                _ => LessonOutcome::Lost,
             }),
         };
         Ok(LessonReport {

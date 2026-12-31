@@ -290,7 +290,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "Move a foot soldier onto the marked Com Tower and choose Capture, two days in a row."
+              "text": "Move a foot soldier onto the marked Com Tower and choose Capture each day until it's ours."
             }
           ],
           "mark": [8, 7]
@@ -347,7 +347,7 @@
         [
           {
             "who": "andy",
-            "text": "Fighting fills the power meter! Getting hit fills it even faster."
+            "text": "Fights fill the power meter, except while a power is on. Getting hit fills it faster!"
           }
         ]
       ]
@@ -551,7 +551,7 @@
         [
           {
             "who": "max",
-            "text": "Nobody does that to my team! Pull the hurt ones back, use the power, and then hit 'em!"
+            "text": "Nobody does that to my team! Pull the hurt ones back, and then hit 'em together!"
           }
         ]
       ]

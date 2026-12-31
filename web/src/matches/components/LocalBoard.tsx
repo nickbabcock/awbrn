@@ -179,7 +179,8 @@ export function LocalBoard({
     beside: isPhone ? 0 : FLANKS_MIN,
     fills: isPhone,
   });
-  const isOpened = useOpeningView(runner, layout, boardCount);
+  // Until the first opens, the board of the page before is still there.
+  const isOpened = useOpeningView(runner, layout, boardCount) && boardCount > 0;
   const coverBoard = useBoardCover(runner);
   const { coverByTargets, targetsRise } = useTargetsCover(canvasContainerRef, coverBoard);
   const { ask, error } = asks;

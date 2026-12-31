@@ -238,7 +238,7 @@
           "say": [
             {
               "who": "drake",
-              "text": "The Tank needs the Lander, not the Black Boat. They have to meet at a beach or a Port."
+              "text": "Only a Lander carries a Tank. If ours is sunk, our Port can build another."
             }
           ]
         },
@@ -390,7 +390,7 @@
         [
           {
             "who": "eagle",
-            "text": "There's Olaf's Sub!"
+            "text": "Look out for Olaf's Sub!"
           },
           {
             "who": "drake",
@@ -408,7 +408,7 @@
         [
           {
             "who": "drake",
-            "text": "The Tank's ashore! Olaf's headquarters is south, and there's a Com Tower up north."
+            "text": "The Tank's ashore! Olaf's headquarters is in the east, just south of the Com Tower."
           }
         ]
       ]
@@ -533,12 +533,6 @@
         }
       },
       "say": [
-        [
-          {
-            "who": "drake",
-            "text": "We lost a unit over there. Bring more help across, so nobody fights alone."
-          }
-        ],
         [
           {
             "who": "drake",

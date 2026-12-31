@@ -24,10 +24,12 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
   });
   useEffect(() => void arrive(), []);
 
-  const start = ({ id }: LessonFile) => {
-    setVictory(null);
-    void navigate({ search: { lesson: id } });
-  };
+  // However a lesson is opened, the last victory is over.
+  useEffect(() => {
+    if (lesson) setVictory(null);
+  }, [lesson]);
+
+  const start = ({ id }: LessonFile) => void navigate({ search: { lesson: id } });
   if (taken === null) return <ShellMode mode="pushed" />;
   if (lesson) {
     return (

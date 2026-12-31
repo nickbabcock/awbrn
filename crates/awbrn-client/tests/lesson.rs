@@ -309,13 +309,9 @@ fn the_cpu_plays_a_turn_and_the_page_goes_back() {
         assert_eq!(back.observation, opened.observation);
         assert!(!back.is_playing);
     }
-    // Another position keeps the view on the same ground alone.
     page.open(skirmish());
-    let mut setup = skirmish();
-    setup["map"]["terrain"][5] = json!(3);
-    page.open(setup);
     let kept = page.opened.lock().unwrap().clone();
-    assert_eq!(kept, [false, true, true, true, false]);
+    assert_eq!(kept, [false, true, true, false]);
 }
 
 /// Each lesson of the tutorial, played to its end by an army that wins it. A
@@ -364,6 +360,30 @@ fn win(id: &str, line: &Value) {
         );
     }
     assert_eq!(json!(report.observation.turn.day), line["day"], "{id}");
-    let by_match = lesson["goals"].as_array().unwrap().last().unwrap()["when"].is_null();
-    assert_eq!(report.outcome == Some(LessonOutcome::Won), by_match, "{id}");
+    let goal = &lesson["goals"].as_array().unwrap().last().unwrap()["when"];
+    if goal.is_null() {
+        assert_eq!(report.outcome, Some(LessonOutcome::Won), "{id}");
+        return;
+    }
+    // Two lessons are won by where the player stands, or by what they own.
+    let board = serde_json::to_value(&report.observation.board).unwrap();
+    let own = goal["own"].as_array().into_iter().flatten();
+    let stands = goal["all"].as_array().into_iter().flatten();
+    let stands = stands.filter_map(|part| part["units"]["in"].as_array());
+    let coordinate = |value: &Value| value.as_u64().unwrap() as u8;
+    let mut wanted = 0;
+    for tile in own {
+        let (x, y) = (coordinate(&tile[0]), coordinate(&tile[1]));
+        assert_eq!(
+            board["tiles"][y as usize][x as usize]["owner"], "0",
+            "{id} {x},{y}"
+        );
+        wanted += 1;
+    }
+    for area in stands {
+        let unit = unit_at(&report, coordinate(&area[0]), coordinate(&area[1]));
+        assert_eq!(unit.unwrap()["owner"], "0", "{id} {area:?}");
+        wanted += 1;
+    }
+    assert_eq!(wanted, 2, "{id}");
 }

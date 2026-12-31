@@ -260,14 +260,6 @@
           "say": [
             {
               "who": "eagle",
-              "text": "A T-Copter carries one Infantry or Mech, and it can unload on a mountain."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "eagle",
               "text": "Load an Infantry onto the T-Copter, fly to the marked tile, and choose Unload."
             }
           ],
@@ -333,6 +325,34 @@
       ]
     },
     {
+      "id": "fuel",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Our Fighter's low on fuel, and at zero it crashes. Rest it on our Airport tonight!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "copter",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "A T-Copter carries one Infantry or Mech, and it can unload on a mountain."
+          }
+        ]
+      ]
+    },
+    {
       "id": "aa",
       "when": {
         "goal": "gun"
@@ -356,20 +376,6 @@
           {
             "who": "eagle",
             "text": "Olaf has a Bomber! Our Fighter can shoot it down, but B-Copters can't."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "fuel",
-      "when": {
-        "day": 2
-      },
-      "say": [
-        [
-          {
-            "who": "jess",
-            "text": "Aircraft burn fuel every day and crash at zero. They refill at our Airport overnight."
           }
         ]
       ]

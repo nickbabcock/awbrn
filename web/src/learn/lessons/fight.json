@@ -349,7 +349,7 @@
         [
           {
             "who": "nell",
-            "text": "A unit that survives shoots back, so go first! Now put an Infantry on a city and Capture."
+            "text": "Survivors shoot back, so go first! Now put an Infantry on a city and choose Capture."
           }
         ]
       ]
@@ -367,7 +367,7 @@
         [
           {
             "who": "nell",
-            "text": "Capture started! It takes two days, so leave it there and choose Capture again tomorrow."
+            "text": "Capture started! Leave it there and choose Capture again each day until it's ours."
           }
         ]
       ]
@@ -435,7 +435,12 @@
     {
       "id": "mech",
       "when": {
-        "day": 3
+        "day": 3,
+        "units": {
+          "army": "red",
+          "kind": "mech"
+        },
+        "min": 1
       },
       "say": [
         [

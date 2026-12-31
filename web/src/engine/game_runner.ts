@@ -421,8 +421,7 @@ export class GameRunner {
   /**
    * Open a lesson on the position `lesson` writes, refused with why when it
    * makes none. The store's `lesson` says how it stands each time the board
-   * comes to rest. A lesson on the ground and for the army of the one on
-   * screen keeps the view.
+   * comes to rest.
    */
   loadLesson(lesson: Lesson): BoardHandle {
     return this.askForBoard((game, ticket) => game.loadLesson(lesson, ticket));

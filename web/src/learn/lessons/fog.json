@@ -202,7 +202,7 @@
               "text": "Put a foot soldier on the marked tile and another two spaces south. Keep the Artillery behind."
             }
           ],
-          "mark": [4, 4]
+          "mark": [4, 3]
         }
       ]
     },
@@ -427,7 +427,7 @@
         [
           {
             "who": "sonja",
-            "text": "We can't fire at an enemy we can't see. Send another unit forward to look first."
+            "text": "This Artillery has no target. It needs an enemy we can see, two or three spaces away."
           }
         ]
       ]

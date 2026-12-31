@@ -66,7 +66,7 @@ export function standingWords({ log }: Standing) {
 export const spokenBy = (who: string, { log }: Standing) =>
   log.filter((lines) => lines.some((line) => line.who === who)).length;
 
-export function useAnnounceLines(lines: readonly Line[]) {
+function useAnnounceLines(lines: readonly Line[]) {
   const announce = useAnnounce();
   const said = lines.map(({ text, who }) => `${nameOf(who)}: ${text}`).join(" ");
   useEffect(() => {

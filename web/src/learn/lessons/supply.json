@@ -266,7 +266,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "Move the APC to the marked tile and choose Supply. It touches three units from there."
+              "text": "Move the APC to the marked tile and choose Supply. It touches four units from there."
             }
           ],
           "mark": [3, 4]
@@ -275,7 +275,7 @@
     },
     {
       "id": "tank",
-      "text": "Get two Tanks back to 8 HP",
+      "text": "Get two Tanks back to 8 HP by day 4",
       "by": 4,
       "when": {
         "units": {
@@ -460,7 +460,7 @@
         [
           {
             "who": "jess",
-            "text": "Olaf's Artillery can't move, but it can fire! Get a Tank right beside it, where it can't."
+            "text": "Olaf's Artillery is out of fuel, but it can still fire! It can't hit a Tank right beside it."
           }
         ]
       ]

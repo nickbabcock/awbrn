@@ -106,7 +106,7 @@ export const SITE_SECTIONS: readonly SiteSection[] = [
   },
   {
     id: "learn",
-    label: "Learn to play",
+    label: "Learn",
     icon: IconLearn,
     isMinor: true,
     to: "/learn",

@@ -192,14 +192,6 @@
           "say": [
             {
               "who": "grit",
-              "text": "Select the marked Artillery, leave it where it is, and choose Fire. That Tank's close enough."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "grit",
               "text": "Fire the Artillery at the marked Tank. Then walk the Mech up beside it and fire again."
             }
           ],
@@ -209,7 +201,7 @@
     },
     {
       "id": "pass",
-      "text": "Keep Olaf out of the pass until day 4",
+      "text": "Keep the pass clear on day 4 or later",
       "when": {
         "day": 4,
         "units": {
@@ -284,7 +276,7 @@
           "say": [
             {
               "who": "grit",
-              "text": "The marked buildin' is Olaf's headquarters. Get a foot soldier on it and Capture."
+              "text": "The marked buildin' is Olaf's headquarters. Get a foot soldier on it and choose Capture."
             }
           ],
           "mark": [12, 4]
@@ -320,7 +312,7 @@
         [
           {
             "who": "grit",
-            "text": "See that? Hit 'em from far off, and nothin' shoots back. Send the Mech to finish it."
+            "text": "Hit 'em from far off, and nothin' shoots back. If it's still standin', send in the Mech."
           }
         ]
       ]
@@ -334,7 +326,7 @@
         [
           {
             "who": "grit",
-            "text": "A Md Tank's comin'. Block that gap with two soldiers, and let our Artillery do the hittin'."
+            "text": "A big MD Tank's comin'. Block that gap with two soldiers, and let our Artillery hit it."
           }
         ]
       ]
@@ -345,7 +337,7 @@
         [
           {
             "who": "grit",
-            "text": "A Md Tank's comin'. Block that gap with two soldiers. Our Artillery can shoot over 'em."
+            "text": "A big MD Tank's comin'. Block that gap with two soldiers. Our Artillery shoots over 'em."
           }
         ]
       ]
@@ -365,7 +357,7 @@
         [
           {
             "who": "grit",
-            "text": "That Md Tank's scrap now. I'd cheer, but I just got comfortable."
+            "text": "That MD Tank's scrap now. I'd cheer, but I just got comfortable."
           },
           {
             "who": "max",
@@ -401,7 +393,7 @@
         [
           {
             "who": "grit",
-            "text": "A seam's as tough as a Neotank on a road. It never shoots back, though."
+            "text": "A seam's as tough as a Neo Tank on a road, and that's one heavy tank. Keep firin'!"
           }
         ]
       ]

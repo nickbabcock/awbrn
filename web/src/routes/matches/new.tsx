@@ -30,7 +30,8 @@ export const Route = createFileRoute("/matches/new")({
   validateSearch: (search: Record<string, unknown>): NewMatchSearch => {
     const chosen = mapIdSchema.safeParse(search.map);
     const cpu = aiProfileDisplay(String(search.cpu))?.id;
-    return { ...(chosen.success && { map: chosen.data }), ...(cpu && { cpu }) };
+    // Named even when dropped: the router keeps what is left out as it was typed.
+    return { cpu, map: chosen.data };
   },
   loaderDeps: ({ search }) => ({ map: search.map }),
   // The form opens on a map, its seats and its dock in the first paint: the

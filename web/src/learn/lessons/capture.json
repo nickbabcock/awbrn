@@ -257,7 +257,7 @@
         [
           {
             "who": "sami",
-            "text": "Cities pay us, and money builds Tanks! Move the marked Infantry onto the city ahead and Capture."
+            "text": "Cities pay us every day! Move the marked Infantry onto the city ahead and choose Capture."
           },
           {
             "who": "nell",
@@ -324,7 +324,11 @@
     {
       "id": "base",
       "when": {
-        "day": 2
+        "day": 2,
+        "units": {
+          "army": "red"
+        },
+        "max": 5
       },
       "say": [
         [

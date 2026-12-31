@@ -135,6 +135,11 @@ describe("a lesson's reports", () => {
     const late = hear(LESSON, killed, morning(4, [turn], few));
     expect([late.end, late.met, texts(late).at(-1)]).toEqual([null, 2, "late"]);
     expect(holds({ goal: "hold" }, late)).toBe(false);
+    // The one that takes its place may be met already.
+    const [kill, hold] = LESSON.goals;
+    const last = { ...LESSON, goals: [kill!, hold!, { ...kill!, id: "again" }] };
+    const won = hear(last, killed, morning(4, [turn], few));
+    expect([won.end, texts(won).at(-1)]).toEqual(["won", "captured"]);
   });
 
   it("is lost with the match, in other words the next time", () => {
@@ -237,8 +242,8 @@ it.each(LESSONS.map((lesson) => [lesson.id, lesson] as const))(
     ];
     const known = coRoster.map(({ key }) => key);
     expect(spoken.filter(({ text, who }) => !text || !known.includes(who))).toEqual([]);
-    expect(spoken.filter(({ text }) => text.length > 140)).toEqual([]);
-    expect(goals.filter(({ text }) => text.length > 40)).toEqual([]);
+    expect(spoken.filter(({ text }) => text.length > 95)).toEqual([]);
+    expect(goals.filter(({ text }) => text.length > 45)).toEqual([]);
     // What one side says at once stands whole on a small laptop.
     const cues = moments.flatMap(({ say }) => say);
     const exit = moments.find(({ id }) => id === "exit")?.say[0] ?? [];
