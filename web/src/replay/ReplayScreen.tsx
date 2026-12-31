@@ -333,7 +333,6 @@ export function ReplayScreen({
     <ArmySide
       head={<DayHead back={back} day={day} />}
       isLit={flanks.near ? isLit(flanks.near) : undefined}
-      isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.near)}
       side="near"
@@ -390,7 +389,6 @@ export function ReplayScreen({
         </div>
       }
       isLit={flanks.far ? isLit(flanks.far) : undefined}
-      isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.far)}
       isCrowded={flanks.others.length > 0}
@@ -399,7 +397,6 @@ export function ReplayScreen({
       viewerTeam={viewerTeam}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : <TileWindow />}
       {log ? (
         <TurnLog
           viewer="watcher"
@@ -503,6 +500,7 @@ export function ReplayScreen({
             notice={
               notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine css={styles.line} /> : null)
             }
+            overlay={isPhone ? null : <TileWindow />}
             tableRef={tableRef}
             waiting={notice ? null : "Loading the replay"}
           />

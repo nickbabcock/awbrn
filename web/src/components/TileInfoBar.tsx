@@ -1,4 +1,6 @@
-import { type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { freeCorner, type LabelBox } from "#/matches/components/target_labels.ts";
+import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { LabLine, type LabReadout } from "#/matches/components/UnitRules.tsx";
 import type {
   HoveredCargoUnit,
@@ -285,17 +287,79 @@ function Coordinates({ tile }: { tile: HoveredTile }) {
   );
 }
 
+const CORNERS = [
+  "auto auto 8px 8px",
+  "auto 8px 8px auto",
+  "8px auto auto 8px",
+  "8px 8px auto auto",
+];
+
+/**
+ * Keeps the readout in a corner of the board, off the tile it reads and the tiles beside it, the
+ * selected unit, its targets, the forecasts and an open menu.
+ */
+function useFreeCorner() {
+  const ref = useRef<HTMLElement>(null);
+  const corner = useRef(0);
+  // After every render, as whatever it keeps clear of is drawn by the page around it.
+  useLayoutEffect(() => {
+    const place = () => {
+      const panel = ref.current;
+      const surface = panel?.parentElement;
+      const { attackPreview, boardView, hoveredTile, inspectedUnit, unitActions } =
+        useGameStore.getState();
+      if (!panel || !surface || !boardView || !hoveredTile) return;
+      const size = TILE_PX * boardView.scale;
+      /** A tile's box, with `by` tiles around it. */
+      const box = (tile: { x: number; y: number }, by = 0): LabelBox => ({
+        left: (tile.x - by - boardView.view.x) * size,
+        top: (tile.y - by - boardView.view.y) * size,
+        width: (1 + 2 * by) * size,
+        height: (1 + 2 * by) * size,
+      });
+      const tiles = [
+        inspectedUnit?.position,
+        unitActions?.destination,
+        ...(attackPreview?.targets ?? []).map(({ target }) => target),
+      ].filter((tile) => tile !== undefined);
+      const origin = surface.getBoundingClientRect();
+      const drawn = [...surface.querySelectorAll("[role=dialog], [data-forecasts] > *")].map(
+        (element) => {
+          const { height, left, top, width } = element.getBoundingClientRect();
+          return { left: left - origin.left, top: top - origin.top, width, height };
+        },
+      );
+      const free = freeCorner(
+        corner.current,
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: surface.clientWidth, height: surface.clientHeight },
+        [box(hoveredTile, 1), ...tiles.map((tile) => box(tile)), ...drawn],
+      );
+      panel.style.visibility = free < 0 ? "hidden" : "visible";
+      if (free < 0) return;
+      corner.current = free;
+      panel.style.inset = CORNERS[free]!;
+    };
+    place();
+    return useGameStore.subscribe((state, previous) => {
+      if (state.boardView !== previous.boardView) place();
+    });
+  });
+  return ref;
+}
+
 /**
  * What the board does not show of the tile under the cursor: its shelter, what
- * is left of a capture, and the unit's cargo, ammo and fuel.
+ * is left of a capture, and the unit's cargo, ammo and fuel. It takes no press from the board.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
+  const ref = useFreeCorner();
   if (tile === null) return null;
   const unit = tile.unit;
   const stock = unit === undefined ? null : stockWords(unit);
   return (
-    <section aria-label="Tile under the cursor" className={css(docked.window)}>
+    <section ref={ref} aria-label="Tile under the cursor" className={css(docked.window)}>
       <HStack align="center" gap="2" as="span">
         <b className={css(docked.windowName)}>{tile.terrainName}</b>
         <DefenseStars count={tile.defenseStars} />
@@ -458,13 +522,22 @@ const docked = {
     animationTimingFunction: "step",
   }),
   window: css.raw({
-    display: { base: "flex", _flankSide: "none" },
+    position: "absolute",
+    zIndex: "1",
+    display: "flex",
     flexDirection: "column",
-    flexShrink: "0",
-    minBlockSize: { base: "53px", _flankWide: "61px" },
-    fontSize: { base: "13", _flankWide: "15" },
+    minInlineSize: "144px",
+    paddingBlock: "1.5",
+    paddingInline: "2.5",
+    outlineColor: "mark",
+    outlineStyle: "solid",
+    outlineWidth: "2px",
+    backgroundColor: "ink.900",
+    color: "text",
+    fontSize: "15",
     fontWeight: "550",
     lineHeight: "1.35",
+    pointerEvents: "none",
     userSelect: "none",
   }),
   // Cargo stands a little over a line of the window, which keeps its height.

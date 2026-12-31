@@ -68,6 +68,31 @@ export function placeLabels(
   return placed;
 }
 
+/** The readout's room to the board's edge. */
+const CORNER_GAP = 8;
+
+/**
+ * The corner where a box covers nothing that is kept clear: the one it is in while it can stay,
+ * else the first of bottom left, bottom right, top left and top right. -1 where every one is taken.
+ */
+export function freeCorner(
+  current: number,
+  { width, height }: { width: number; height: number },
+  surface: { width: number; height: number },
+  kept: readonly LabelBox[],
+): number {
+  const isFree = (corner: number) => {
+    const box = {
+      left: corner % 2 === 0 ? CORNER_GAP : surface.width - width - CORNER_GAP,
+      top: corner < 2 ? surface.height - height - CORNER_GAP : CORNER_GAP,
+      width,
+      height,
+    };
+    return kept.every((other) => overlap(box, other) === 0);
+  };
+  return [current, 0, 1, 2, 3].find(isFree) ?? -1;
+}
+
 /** A tile's eight neighbors, as places in `across` and `down`: middle, one side, the other. */
 const SPOTS = [
   [0, 1],

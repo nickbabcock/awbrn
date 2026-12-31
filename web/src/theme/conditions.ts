@@ -39,12 +39,12 @@ export const conditions = {
   shortCalculator: "@media (max-height: 799px)",
 
   // How an army's side of the match tightens, by its own room. One property
-  // names only sizes that do not overlap. The commander gives way first and the
-  // clock next, never a key.
+  // names only sizes that do not overlap. The commander gives way first,
+  // never a key.
   flankWide: "@container flank (width >= 370px) and (height > 980px)",
   flankShort: "@container flank (740px < height <= 870px)",
   flankShorter: "@container flank (500px <= height <= 740px)",
-  /** `flankShorter` with the width for a picture beside the clock, and without. */
+  /** `flankShorter` with the width for a picture beside the figures, and without. */
   flankShorterRoomy: "@container flank (width >= 250px) and (500px <= height <= 740px)",
   flankShorterNarrow: "@container flank (width < 250px) and (640px < height <= 740px)",
   /** And with the height for neither. */

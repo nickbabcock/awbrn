@@ -36,13 +36,11 @@ export function Scoreline({
 }) {
   const { near, far, others } = flanks;
   // One size for both, which the longer of them sets.
-  const isClockLong = [near, far].some((view) => (view?.clock?.value.length ?? 0) > 5);
   return (
     <>
       <HStack gap="0">
         {near ? (
           <Half
-            isClockLong={isClockLong}
             isLit={isLit(near)}
             isOver={isOver}
             onOpen={onOpen}
@@ -53,7 +51,6 @@ export function Scoreline({
         ) : null}
         {far ? (
           <Half
-            isClockLong={isClockLong}
             isLit={isLit(far)}
             isOver={isOver}
             onOpen={onOpen}
@@ -109,7 +106,6 @@ export function Scoreline({
 }
 
 function Half({
-  isClockLong,
   isLit: isOn,
   isOver,
   onOpen,
@@ -117,7 +113,6 @@ function Half({
   view,
   viewerTeam,
 }: {
-  isClockLong: boolean;
   isLit: boolean;
   isOver: boolean;
   onOpen: (playerId: number) => void;
@@ -199,7 +194,7 @@ function Half({
         </span>
       </span>
       {clock && !entry.eliminated ? (
-        <b className={css(styles.clock, isClockLong && styles.clockLong)}>
+        <b className={css(styles.clock)}>
           <VisuallyHidden>{clock.label}</VisuallyHidden>
           <span
             aria-hidden="true"
@@ -275,7 +270,7 @@ const styles = {
   power: css.raw({ paddingBlock: "[1px]", paddingInline: "1" }),
   struck: css.raw({ textDecorationLine: "line-through" }),
   funds: css.raw({
-    fontSize: "[19px]",
+    fontSize: "[28px]",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
     fontWeight: "900",
@@ -284,14 +279,13 @@ const styles = {
   }),
   clock: css.raw({
     flexShrink: "0",
-    fontSize: "[34px]",
+    fontSize: "[19px]",
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: "900",
+    fontWeight: "700",
     lineHeight: "1",
     whiteSpace: "nowrap",
   }),
-  clockLong: css.raw({ fontSize: "22" }),
   critical: css.raw({ paddingInline: "[3px]", backgroundColor: "ink.900", color: "text" }),
   row: css.raw({ display: "flex", margin: "0", padding: "0", listStyle: "none" }),
   cellItem: css.raw({ flexGrow: "1", flexBasis: "0", minInlineSize: "0" }),

@@ -48,7 +48,6 @@ describe.each([2, 6])("a match of %i armies", (count) => {
         {(["near", "far"] as const).map((side) => (
           <ArmySide
             head={null}
-            isTimed
             key={side}
             onOpen={ignore}
             say={null}

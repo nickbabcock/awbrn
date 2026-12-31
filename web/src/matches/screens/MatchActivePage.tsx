@@ -430,7 +430,10 @@ export function MatchActivePage({
       // name: each is titled with its army, as the turn and the log say.
       army: withCallName(army, armies),
       isViewer: seatSlot === playerId,
-      clock: readArmyClock(clock, playerId, now, match.settings.clock.initialMs),
+      clock:
+        matchResults === null
+          ? readArmyClock(clock, playerId, now, match.settings.clock.initialMs)
+          : null,
       fall: eliminated ? readFall(falls.get(playerId), fallDays[playerId] ?? null) : null,
       onFactionChange: army.hasLiveStats
         ? (factionId) => {
@@ -1400,7 +1403,6 @@ function ActiveMatchScreen({
       gain={gainOf(flanks.near)}
       head={<DayHead back={back} day={headingDay} />}
       isLit={flanks.near ? isLit(flanks.near) : undefined}
-      isTimed={!isOver}
       onOpen={openArmySheet}
       power={power}
       say={flanks.near ? sayFor(flanks.near, sides) : null}
@@ -1455,7 +1457,6 @@ function ActiveMatchScreen({
       }
       gain={gainOf(flanks.far)}
       isLit={flanks.far ? isLit(flanks.far) : undefined}
-      isTimed={!isOver}
       onOpen={openArmySheet}
       say={flanks.far ? sayFor(flanks.far, sides) : null}
       isCrowded={flanks.others.length > 0}
@@ -1464,7 +1465,6 @@ function ActiveMatchScreen({
       viewerTeam={viewerTeam}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : <TileWindow lab={labReadout} />}
       {isReviewOffered && hasOutline ? (
         <SessionTurnLog
           armies={armies}
@@ -1648,6 +1648,7 @@ function ActiveMatchScreen({
                 {isPhone || isReviewing ? null : (
                   <BoardForecast entry={viewerEntry} ownerOf={ownerOfFaction} />
                 )}
+                {isPhone ? null : <TileWindow lab={labReadout} />}
               </>
             }
             tableRef={tableRef}

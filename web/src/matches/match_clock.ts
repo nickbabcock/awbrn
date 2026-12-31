@@ -216,7 +216,7 @@ export function formatClockDuration(ms: number): string {
 }
 
 /**
- * A span as the match screen's big clock shows it: `6:42` under an hour, then
+ * A span as the match screen's clock shows it: `6:42` under an hour, then
  * the two largest units, as {@link formatClockDuration} gives them.
  */
 export function formatClockFace(ms: number): string {

@@ -40,7 +40,6 @@ export function ArmyFlank({
   head,
   isCrowded = false,
   isLit,
-  isTimed,
   onOpen,
   power,
   say,
@@ -59,8 +58,6 @@ export function ArmyFlank({
   isCrowded?: boolean;
   /** Wears the full color at its head: the army on the move, unless said. */
   isLit?: boolean;
-  /** A match with clocks. Without them the funds are the big figure. */
-  isTimed: boolean;
   /** Opens the army sheet (the CO, the powers, the faction picker). */
   onOpen: () => void;
   /** The viewer's hold on this army's power. */
@@ -134,54 +131,47 @@ export function ArmyFlank({
             {say}
           </span>
         ) : null}
-        <button
-          aria-haspopup="dialog"
-          aria-label={[
-            `${army.name}${view.isViewer ? " (you)" : ""}`,
-            coName(entry),
-            teamName(entry),
-            isOn && !say ? "on the move" : null,
-          ]
-            .filter(Boolean)
-            .join(", ")
-            .concat(": open army details")}
-          onClick={onOpen}
-          type="button"
-          className={css(styles.who)}
-        >
-          <FactionCrest factionCode={code} size={14} />
-          <b className={css(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
-          <span className={css(styles.co)}>{entry.coName ?? ""}</span>
-          {team === null ? null : (
-            <TeamTag isMine={team === viewerTeam} onInk size={18} team={team} />
-          )}
-        </button>
+        <span className={css(styles.line)}>
+          <button
+            aria-haspopup="dialog"
+            aria-label={[
+              `${army.name}${view.isViewer ? " (you)" : ""}`,
+              coName(entry),
+              teamName(entry),
+              isOn && !say ? "on the move" : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+              .concat(": open army details")}
+            onClick={onOpen}
+            type="button"
+            className={css(styles.who)}
+          >
+            <FactionCrest factionCode={code} size={14} />
+            <b className={css(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
+            <span className={css(styles.co)}>{entry.coName ?? ""}</span>
+            {team === null ? null : (
+              <TeamTag isMine={team === viewerTeam} onInk size={18} team={team} />
+            )}
+          </button>
+          {clock === null || entry.eliminated ? null : <Clock clock={clock} isOn={isOn} />}
+        </span>
         {entry.eliminated ? (
           <span className={css(styles.out)}>{fall?.reason ?? "Out"}</span>
-        ) : isTimed ? (
-          <BigClock clock={clock} isOn={isOn} />
         ) : hasMoney ? (
-          <span className={css(styles.clock, isOn ? styles.clockLong : styles.clockLongOff)}>
-            <VisuallyHidden>Funds: </VisuallyHidden>
-            {funds}
-          </span>
-        ) : null}
-      </div>
-      {!hasMoney || entry.eliminated ? null : (
-        <span className={css(styles.money)}>
-          {isTimed ? (
+          <span className={css(styles.money)}>
             <b key={funds} className={css(styles.figure)}>
               <VisuallyHidden>Funds: </VisuallyHidden>
               {funds}
             </b>
-          ) : null}
-          {income === undefined ? null : (
-            <span key={`+${income}`} className={css(styles.figure, styles.income)}>
-              <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
-            </span>
-          )}
-        </span>
-      )}
+            {income === undefined ? null : (
+              <span key={`+${income}`} className={css(styles.figure, styles.income)}>
+                <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
+              </span>
+            )}
+          </span>
+        ) : null}
+      </div>
       {view.isRecordOnly || entry.eliminated ? null : (
         <PowerBlock entry={entry} gain={gain} power={power} />
       )}
@@ -241,25 +231,18 @@ export function DayHead({ back, day }: { back: ReactNode; day: number | null }) 
   );
 }
 
-/** The clock as the biggest thing on the side. Its room is held until it is known. */
-function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
-  const isLong = (clock?.value.length ?? 0) > 5;
+/** An army's clock, beside its name. Its box is one size, however loud it gets. */
+function Clock({ clock, isOn }: { clock: ArmyClock; isOn: boolean }) {
+  const pressure = isOn ? clock.pressure : "steady";
   return (
     <span
-      aria-label={clock?.label}
-      role={clock ? "timer" : undefined}
-      title={clock?.detail}
-      className={css(
-        styles.clock,
-        !isOn && styles.clockOff,
-        isLong && (isOn ? styles.clockLong : styles.clockLongOff),
-      )}
+      aria-label={clock.label}
+      role="timer"
+      title={clock.detail}
+      className={css(styles.clock, pressure !== "steady" && styles.clockLow)}
     >
-      <span
-        aria-hidden="true"
-        className={css(clock?.pressure === "critical" && isOn && styles.critical)}
-      >
-        {clock?.value ?? "\u00a0"}
+      <span aria-hidden="true" className={css(pressure === "critical" && styles.critical)}>
+        {clock.value}
       </span>
     </span>
   );
@@ -436,7 +419,7 @@ const styles = {
     flexShrink: "0",
     marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankSide: "[-10px]" },
     paddingInline: { base: "3.5", _flankWide: "7", _flankSide: "2.5" },
-    // Beside the clock, tall enough to hold a face to the chin.
+    // Beside the figures, tall enough to hold a face to the chin.
     minBlockSize: { _flankShorterRoomy: "176px" },
     paddingBlockEnd: { base: "3", _flankWide: "4.5", _flankSide: "2.5" },
     // Where the picture stands at the head's end, the step would cut its face.
@@ -597,86 +580,36 @@ const styles = {
   }),
   struck: css.raw({ textDecorationLine: "line-through" }),
   out: css.raw({ marginBlockStart: "1.5", fontSize: "15", fontWeight: "700" }),
-  // One height whatever it says, so nothing under it moves as it runs down.
+  line: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    // Beside the picture, where it stands at the head's end.
+    paddingInlineEnd: { _flankShorterRoomy: "[96px]" },
+  }),
   clock: css.raw({
     display: "flex",
-    alignItems: "flex-end",
-    blockSize: {
-      base: "74px",
-      _flankWide: "93px",
-      _flankShort: "61px",
-      _flankShorter: "47px",
-      _flankSide: "47px",
-    },
-    marginBlockStart: { base: "2.5", _flankSide: "1.5" },
-    marginInlineStart: "[-2px]",
-    fontSize: {
-      base: "[92px]",
-      _flankWide: "[116px]",
-      _flankShort: "[76px]",
-      _flankShorter: "[58px]",
-      _flankSide: "[58px]",
-    },
+    alignItems: "center",
+    justifyContent: "flex-end",
+    flexShrink: "0",
+    inlineSize: { base: "48px", _flankWide: "84px" },
+    blockSize: { base: "24px", _flankWide: "32px" },
+    marginInlineStart: "auto",
+    fontSize: { base: "15", _flankWide: "[19px]", _flankSide: "14" },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: "900",
-    letterSpacing: "-0.01em",
-    lineHeight: "0.8",
+    fontWeight: "700",
+    lineHeight: "1",
     whiteSpace: "nowrap",
   }),
-  clockOff: css.raw({
-    blockSize: {
-      base: "48px",
-      _flankWide: "77px",
-      _flankShort: "48px",
-      _flankShorter: "39px",
-      _flankSide: "29px",
-    },
-    fontSize: {
-      base: "[60px]",
-      _flankWide: "[96px]",
-      _flankShort: "[60px]",
-      _flankShorter: "[48px]",
-      _flankSide: "[36px]",
-    },
-  }),
-  clockLong: css.raw({
-    blockSize: {
-      base: "45px",
-      _flankWide: "74px",
-      _flankShort: "45px",
-      _flankShorter: "39px",
-      _flankSide: "34px",
-    },
-    fontSize: {
-      base: "[56px]",
-      _flankWide: "[92px]",
-      _flankShort: "[56px]",
-      _flankShorter: "[48px]",
-      _flankSide: "[42px]",
-    },
-  }),
-  clockLongOff: css.raw({
-    blockSize: {
-      base: "37px",
-      _flankWide: "58px",
-      _flankShort: "37px",
-      _flankShorter: "37px",
-      _flankSide: "26px",
-    },
-    fontSize: {
-      base: "[46px]",
-      _flankWide: "[72px]",
-      _flankShort: "[46px]",
-      _flankShorter: "[46px]",
-      _flankSide: "[32px]",
-    },
+  clockLow: css.raw({
+    fontSize: { base: "18", _flankWide: "[28px]" },
+    fontWeight: "900",
   }),
   // Nearly out of time: the clock turns inside out.
   critical: css.raw({
-    display: "inline-block",
-    paddingBlock: "[0.1em]",
-    paddingInline: "[0.08em]",
+    paddingBlock: "[2px]",
+    paddingInline: "[0.2em]",
     backgroundColor: "ink.900",
     color: "text",
   }),
@@ -686,33 +619,28 @@ const styles = {
     flexWrap: "wrap",
     alignItems: "baseline",
     gap: "[4px 10px]",
-    flexShrink: "0",
+    marginBlockStart: { base: "2.5", _flankSide: "1.5" },
+    // Clear of the head's cut corner, or of the picture.
+    paddingInlineEnd: {
+      base: "[34px]",
+      _flankWide: "5",
+      _flankShorterRoomy: "[96px]",
+      _flankSide: "0",
+    },
   }),
   figure: css.raw({
-    fontSize: {
-      base: "[36px]",
-      _flankWide: "[46px]",
-      _flankShort: "[30px]",
-      _flankShorter: "[30px]",
-      _flankSide: "24",
-    },
+    fontSize: { base: "[min(46px, 17cqi)]", _flankWide: "[72px]" },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
     fontWeight: "900",
-    lineHeight: "0.95",
+    lineHeight: "0.8",
     transformOrigin: "0 100%",
     animationName: { base: "hit", _reducedMotion: "none" },
     animationDuration: "280ms",
     animationTimingFunction: "[cubic-bezier(.2, .8, .2, 1)]",
   }),
   income: css.raw({
-    fontSize: {
-      base: "24",
-      _flankWide: "[30px]",
-      _flankShort: "20",
-      _flankShorter: "20",
-      _flankSide: "17",
-    },
+    fontSize: { base: "[min(24px, 9cqi)]", _flankWide: "[34px]" },
     fontWeight: "700",
   }),
   // Yours to use: the block turns to ink and stands out from the ground.

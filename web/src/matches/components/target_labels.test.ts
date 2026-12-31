@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeLabels, type LabelBox } from "#/matches/components/target_labels.ts";
+import { freeCorner, placeLabels, type LabelBox } from "#/matches/components/target_labels.ts";
 
 const SURFACE = { width: 640, height: 480 };
 const SIZE = 48;
@@ -114,5 +114,25 @@ describe("placeLabels", () => {
     const sizes = crowd.map(() => wide);
     expect(placeLabels(crowd, sizes, undefined, SURFACE, [])).not.toContain(null);
     expect(placeLabels([tile(-3, 2)], [LABEL], undefined, SURFACE, [])).toEqual([null]);
+  });
+});
+
+describe("freeCorner", () => {
+  const READOUT = { width: 144, height: 70 };
+  const corner = (current: number, ...kept: LabelBox[]) =>
+    freeCorner(current, READOUT, SURFACE, kept);
+  const bottomLeft = asBox(tile(0, 9));
+  const bottomRight = asBox(tile(12, 9));
+
+  it("leaves a corner only for something it would cover, and does not hurry back", () => {
+    expect(corner(0)).toBe(0);
+    expect(corner(0, bottomLeft)).toBe(1);
+    expect(corner(1)).toBe(1);
+    expect(corner(1, bottomRight)).toBe(0);
+    expect(corner(0, bottomLeft, bottomRight)).toBe(2);
+  });
+
+  it("has nowhere to stand on a board that is all taken", () => {
+    expect(corner(0, { left: 0, top: 0, ...SURFACE })).toBe(-1);
   });
 });

@@ -268,7 +268,7 @@ function BoardLabels({
   }, [aimed, isSmall, preview, shown]);
 
   return (
-    <div aria-hidden="true" ref={ref} className={css(styles.labels)}>
+    <div aria-hidden="true" data-forecasts="" ref={ref} className={css(styles.labels)}>
       {shown.map((aim, index) => {
         const key = `${aim.target.x},${aim.target.y}`;
         return index === aimed ? (
