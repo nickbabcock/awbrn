@@ -36,6 +36,7 @@ test("a replay opens and steps", async ({ page }) => {
 
   const moment = page.getByRole("slider", { name: "Moment of the match" });
   await expect(moment).toHaveValue("0");
+  await expect(page.getByText("Loading the replay")).toBeHidden();
   const board = page.getByRole("application", { name: "Game board" });
   const opening = await board.screenshot();
   await page.getByRole("button", { name: "Go to the end" }).click();

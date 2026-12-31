@@ -3,7 +3,10 @@ import { defineConfig } from "@playwright/test";
 
 const SITE = "http://localhost:4173";
 
-/** Opens the production build in Chrome, as `mise run preview:web` serves it. */
+/**
+ * Opens the production build in Chrome, as `mise run preview:web` serves it.
+ * Both use the local database, so each run leaves one test account there.
+ */
 export default defineConfig({
   testDir: "browser",
   outputDir: "node_modules/.playwright",
