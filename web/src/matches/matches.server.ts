@@ -3,7 +3,6 @@ import { coDisplayName, coRoster } from "#/co_roster.ts";
 import { matchSettingsSchema } from "./schemas";
 import { aiSeatName } from "./ai_profiles.ts";
 import type {
-  AiProfileId,
   MatchBrowseRequest,
   MatchBrowseResponse,
   MatchBrowseSeat,
@@ -1823,7 +1822,7 @@ function parseMatchSettingsValue(value: unknown): MatchResult<MatchSettings> {
  * A person's name, or the opponent's. Every seat has one, so nothing that
  * draws a lobby has to hold a blank.
  */
-function seatDisplayName(userName: string | null, aiProfileId: AiProfileId | null): string {
+function seatDisplayName(userName: string | null, aiProfileId: string | null): string {
   return userName ?? (aiProfileId === null ? "Unknown" : aiSeatName(aiProfileId));
 }
 

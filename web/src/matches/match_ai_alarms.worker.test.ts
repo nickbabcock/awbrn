@@ -230,6 +230,14 @@ describe("the server's seats", () => {
     expect(await read(host)).toMatchObject({ events: turns.flat(), owed: undefined });
   });
 
+  it("still owe their turns after their version is retired", async () => {
+    const setup = tableSetup(1);
+    setup.players[0]!.aiProfileId = "ai-hard-v2";
+    const host = await start(setup);
+    await evictDurableObject(host);
+    expect((await read(host)).owed).toBe(0);
+  });
+
   it("are not held back by a publish that fails, which the person's turn retries", async () => {
     const setup = tableSetup(2);
     await insertMatchRow(setup);

@@ -674,6 +674,27 @@ impl UnitStore {
             .collect()
     }
 
+    /// Every unit aboard `transport`, in slot order. A unit that carries others
+    /// comes just before them, as a loaded T-Copter on a Cruiser does.
+    pub fn aboard(&self, transport: UnitId) -> Vec<UnitId> {
+        let mut cargo: Vec<_> = self
+            .units
+            .iter()
+            .filter_map(|unit| match unit.location {
+                Location::Cargo {
+                    transport: carrier,
+                    slot,
+                } if carrier == transport => Some((slot, unit.id)),
+                _ => None,
+            })
+            .collect();
+        cargo.sort_unstable();
+        cargo
+            .into_iter()
+            .flat_map(|(_, unit)| std::iter::once(unit).chain(self.aboard(unit)))
+            .collect()
+    }
+
     /// Add a unit. Panics on a duplicate id, which the reducer must not
     /// produce: ids come from `next_unit_id`, which only ever moves forward.
     pub fn push(&mut self, unit: Unit) {
@@ -1236,11 +1257,9 @@ impl State {
         if carrier.owner != unit.owner {
             return Err(cargo_error(CargoFault::OwnerDiffers));
         }
-        // AWBW has no nested transport capability, so a carrier is on the board
-        // (`spec/model/state.md`, cargo invariants).
-        if !matches!(carrier.location, Location::Board { .. }) {
-            return Err(cargo_error(CargoFault::TransportNotOnBoard));
-        }
+        // The carrier may be cargo itself. Ships carry aircraft or ground units,
+        // and those carry only foot soldiers, so the cargo check below also
+        // rules out a cycle.
         let Some(capability) = ruleset::profile(carrier.kind).transport else {
             return Err(cargo_error(CargoFault::TransportCarriesNothing));
         };
@@ -1396,8 +1415,6 @@ pub enum CargoFault {
     TransportAbsent,
     #[error("the transport belongs to another player")]
     OwnerDiffers,
-    #[error("the transport is not on the board, which AWBW requires")]
-    TransportNotOnBoard,
     #[error("the transport carries no cargo")]
     TransportCarriesNothing,
     #[error("slot {slot} is beyond a capacity of {capacity}")]

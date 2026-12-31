@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { aiProfiles, initSync } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { aiProfiles } from "#/wasm/awbrn_server.js";
+import "../../test/server_wasm.ts";
 import { aiProfileDisplay, aiProfileDisplays, aiSeatName } from "./ai_profiles.ts";
 import { aiProfileIds } from "./schemas.ts";
-
-initSync({ module: serverWasmModule });
 
 describe("the opponent roster", () => {
   /**
@@ -25,6 +23,7 @@ describe("the opponent roster", () => {
     expect(aiSeatName("ai-easy-v2")).toBe("Easy CPU");
     expect(aiSeatName("ai-medium-v2")).toBe("Medium CPU");
     expect(aiSeatName("ai-hard-v5")).toBe("Hard CPU");
+    expect(aiSeatName("ai-hard-v2")).toBe("CPU");
   });
 
   it("does not resolve an opponent it has no profile for", () => {

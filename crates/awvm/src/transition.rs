@@ -1042,7 +1042,7 @@ pub(crate) fn board_position(unit: &Unit) -> Option<Pos> {
     }
 }
 
-/// Remove a board unit and any units it carried.
+/// Remove a board unit and every unit aboard it.
 ///
 /// Cargo has no board position of its own, so it cannot outlive its carrier.
 /// The loss is a consequence of losing the carrier, not a separate strike, so
@@ -1054,27 +1054,15 @@ pub(crate) fn remove_unit_and_cargo(
     reason: KnownReason,
     events: &mut Vec<Event>,
 ) {
-    let mut cargo: Vec<_> = state
+    let aboard = state.units.aboard(unit);
+    state
         .units
-        .iter()
-        .filter_map(|candidate| match candidate.location {
-            Location::Cargo { transport, slot } if transport == unit => Some((slot, candidate.id)),
-            _ => None,
-        })
-        .collect();
-    cargo.sort();
-    state.units.retain(|candidate| {
-        candidate.id != unit
-            && !matches!(
-                candidate.location,
-                Location::Cargo { transport, .. } if transport == unit
-            )
-    });
+        .retain(|candidate| candidate.id != unit && !aboard.contains(&candidate.id));
     events.push(Event::UnitRemoved {
         unit,
         reason: reason.into(),
     });
-    for (_, cargo) in cargo {
+    for cargo in aboard {
         events.push(Event::UnitRemoved {
             unit: cargo,
             reason: KnownReason::CarrierLost.into(),

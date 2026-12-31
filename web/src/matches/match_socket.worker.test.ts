@@ -45,7 +45,7 @@ function matchId(): string {
  * site's secret as better-auth's own test helpers sign in, and the copy is the
  * one the site hands a browser that sends the token alone. Signing up would
  * hash a password, tens of milliseconds a user and several times that under
- * load, and none of these tests is about passwords; auth.server.test.ts signs
+ * load, and none of these tests is about passwords; auth.server.worker.test.ts signs
  * up for real. A role given is the user's when the copy is made.
  */
 async function signedIn(role?: string): Promise<{ userId: string; cookie: string }> {

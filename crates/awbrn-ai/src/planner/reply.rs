@@ -20,8 +20,8 @@
 use crate::agents::greedy::{CaptureTurn, capture_strength};
 use awvm::ruleset::{self, TerrainTrait};
 use awvm::semantic::{
-    CAPTURE_REQUIRED_POINTS, CellIdx, Location, Match, PlayerIdx, PlayerStatus, State, TileOwner,
-    UnitId, UnitStore,
+    CAPTURE_REQUIRED_POINTS, CellIdx, Match, PlayerIdx, PlayerStatus, State, TileOwner, UnitId,
+    UnitStore,
 };
 use awvm::session::{
     AttackCandidate, LegalScope, LegalVisitor, Order, OrderKind, OrderMask, Session, TargetKind,
@@ -667,9 +667,8 @@ fn wound(state: &mut State, health: &[(UnitId, f64)]) {
         }
     }
     if !gone.is_empty() {
-        state.units.retain(|unit| {
-            !gone.contains(&unit.id)
-                && !matches!(unit.location, Location::Cargo { transport, .. } if gone.contains(&transport))
-        });
+        let aboard: Vec<_> = gone.iter().flat_map(|&id| state.units.aboard(id)).collect();
+        gone.extend(aboard);
+        state.units.retain(|unit| !gone.contains(&unit.id));
     }
 }

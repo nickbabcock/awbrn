@@ -1,8 +1,9 @@
 import { defineProject } from "vitest/config";
 
 /**
- * The tests that need neither the worker nor a DOM: pure logic, and what the
- * page's components draw, rendered to markup.
+ * The tests that do not need the worker's runtime: logic, and what the page's
+ * components draw, rendered to markup. A test runs here unless it is named
+ * `*.worker.test.ts`.
  */
 export default defineProject({
   resolve: {
@@ -11,20 +12,7 @@ export default defineProject({
   test: {
     name: "node",
     environment: "node",
-    include: [
-      "src/canvas_courier/ring_buffer.test.ts",
-      "src/canvas_courier/host.test.ts",
-      "src/engine/game_runner.test.ts",
-      "src/engine/render/**/*.test.ts",
-      "src/engine/seated_small_map_image.test.ts",
-      "src/engine/worker_module.test.ts",
-      "src/learn/lesson_map.test.ts",
-      "src/matches/components/review_key_rules.test.ts",
-      "src/matches/components/review_return.test.ts",
-      "src/matches/components/tap_guard.test.ts",
-      "src/replay/archive_corpus.test.ts",
-      "src/theme/*.test.ts",
-      "src/**/*.test.tsx",
-    ],
+    include: ["src/**/*.test.{ts,tsx}"],
+    exclude: ["src/**/*.worker.test.ts"],
   },
 });
