@@ -11,8 +11,8 @@
       "height": 10,
       "terrain": [
         2, 2, 1, 3, 1, 1, 2, 2, 1, 1, 3, 1, 2, 2, 2, 1, 38, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1,
-        3, 1, 1, 2, 2, 2, 1, 1, 3, 1, 43, 1, 1, 18, 15, 15, 15, 15, 2, 2, 15, 15, 15, 22, 45, 1, 1,
-        42, 1, 1, 3, 1, 2, 2, 1, 1, 3, 16, 1, 3, 1, 1, 40, 1, 1, 1, 2, 2, 1, 1, 1, 16, 1, 1, 1, 3,
+        3, 1, 1, 2, 2, 2, 1, 1, 3, 1, 45, 1, 1, 18, 15, 15, 15, 15, 2, 2, 15, 15, 15, 22, 140, 1, 1,
+        146, 1, 1, 3, 1, 2, 2, 1, 1, 3, 16, 1, 3, 1, 1, 40, 1, 1, 1, 2, 2, 1, 1, 1, 16, 1, 1, 1, 3,
         25, 15, 15, 15, 2, 2, 15, 15, 15, 24, 43, 1, 1, 1, 38, 1, 1, 3, 2, 2, 3, 1, 1, 3, 1, 1, 2,
         1, 1, 1, 1, 2, 2, 1, 1, 1, 43, 1, 1, 2, 2, 2, 3, 1, 1, 3, 2, 2, 1, 3, 1, 1, 2, 2
       ],
@@ -276,17 +276,14 @@
       ]
     },
     {
-      "id": "airport",
-      "text": "Capture Olaf's Airport",
-      "when": {
-        "own": [[12, 3]]
-      },
+      "id": "lab",
+      "text": "Capture Olaf's Lab",
       "hints": [
         {
           "say": [
             {
               "who": "jess",
-              "text": "Build aircraft at our Airport to clear the way. Then send a foot soldier to capture."
+              "text": "On a map with no headquarters, an army that loses its last Lab is out."
             }
           ]
         },
@@ -294,7 +291,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "The marked building is Olaf's Airport. A healthy foot soldier captures it in two days."
+              "text": "The marked building is Olaf's only Lab. A healthy foot soldier captures it in two days."
             }
           ],
           "mark": [12, 3]
@@ -312,7 +309,7 @@
         [
           {
             "who": "eagle",
-            "text": "Mountains? My B-Copters fly right over! Fire at that Artillery. It can't hit aircraft!"
+            "text": "My B-Copters fly right over mountains! Fire at that Artillery. It can't hit aircraft!"
           }
         ]
       ]
@@ -406,11 +403,11 @@
         [
           {
             "who": "eagle",
-            "text": "Two soldiers are across! Only they can capture that Airport. I admit it."
+            "text": "Two soldiers are across! Capture Olaf's Lab, at the end of the north road, and we win!"
           },
           {
             "who": "jess",
-            "text": "Say that again, Eagle. I'll write down the date."
+            "text": "There's no headquarters here, so his last Lab decides it."
           }
         ]
       ]
@@ -443,7 +440,7 @@
         [
           {
             "who": "olaf",
-            "text": "You are capturing my AIRPORT? On FOOT? Does he even have a ticket?"
+            "text": "You are capturing my LAB? On FOOT? My scientists are at LUNCH!"
           }
         ]
       ]
@@ -488,7 +485,7 @@
         [
           {
             "who": "eagle",
-            "text": "We lost an aircraft! Nothing gets cover up here, so rest the hurt ones at our Airport."
+            "text": "We lost an aircraft! Rest the hurt ones at our Airport, or build another there."
           }
         ]
       ]
@@ -517,7 +514,7 @@
         [
           {
             "who": "eagle",
-            "text": "The Airport is ours! My aircraft were glorious, but a soldier on foot captured it!"
+            "text": "That was Olaf's last Lab, so we win! And a soldier on FOOT did it! I salute you!"
           }
         ]
       ]
@@ -564,7 +561,7 @@
         [
           {
             "who": "jess",
-            "text": "We lost a ground unit. Only a foot soldier can capture that Airport, so protect them."
+            "text": "We lost a ground unit. Only a foot soldier can capture that Lab, so protect them."
           }
         ]
       ]
@@ -581,7 +578,7 @@
         [
           {
             "who": "eagle",
-            "text": "I threw my scarf on the floor! Repair at our Airport this time, and we'll win!"
+            "text": "I threw my scarf on the floor! Guard our Lab this time, and we'll win!"
           }
         ]
       ]
@@ -592,7 +589,7 @@
         [
           {
             "who": "eagle",
-            "text": "No more waiting! One foot soldier is enough to take the Airport. Or destroy every enemy!"
+            "text": "No headquarters here, so capture Olaf's Lab to win! One foot soldier is enough."
           }
         ]
       ]
