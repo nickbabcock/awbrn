@@ -6,18 +6,6 @@ import { defineProject } from "vitest/config";
  * `*.worker.test.ts`.
  */
 export default defineProject({
-  plugins: [
-    {
-      // As in a worker, importing a `.wasm` file gives a compiled module.
-      name: "wasm-module",
-      enforce: "pre",
-      load(id) {
-        if (!id.endsWith(".wasm")) return null;
-        return `import { readFileSync } from "node:fs";
-export default new WebAssembly.Module(readFileSync(${JSON.stringify(id)}));`;
-      },
-    },
-  ],
   resolve: {
     tsconfigPaths: true,
   },
