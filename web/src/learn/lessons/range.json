@@ -157,7 +157,59 @@
     ],
     "seamHp": 70
   },
-  "firstDay": [],
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 11,
+      "path": [
+        {
+          "x": 8,
+          "y": 5
+        },
+        {
+          "x": 7,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        {
+          "x": 11,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 4
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 13,
+      "path": [
+        {
+          "x": 12,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
   "marks": [
     {
       "unit": 9,

@@ -290,7 +290,7 @@
           "say": [
             {
               "who": "jess",
-              "text": "A Tank that starts the day on our city gets 2 HP back. Or Join two hurt Tanks into one."
+              "text": "Pick a hurt Tank, move it onto another hurt Tank, and choose Join. Their HP adds up."
             }
           ]
         },
@@ -381,7 +381,11 @@
         [
           {
             "who": "jess",
-            "text": "Our Tanks are hurt. Rest one on our city overnight for 2 HP, or Join two into one."
+            "text": "Our Tanks are hurt. Leave one on our city overnight, and it gets 2 HP back."
+          },
+          {
+            "who": "jess",
+            "text": "Or drive one hurt Tank onto another and choose Join. They become one stronger Tank."
           }
         ]
       ]

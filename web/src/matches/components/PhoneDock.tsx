@@ -82,7 +82,7 @@ export function DockPowerKey({
   /** Set once a power is ready to use. */
   onArm?: () => void;
   /** Before then, the key opens the army, with what each power does. */
-  onOpen: () => void;
+  onOpen?: () => void;
 }) {
   const meter = readPowerMeter(entry);
   const ready = readyPowers(entry).at(-1);
