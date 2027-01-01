@@ -74,8 +74,7 @@ export default defineConfig(({ mode = "production" }) => {
       env: {
         AUTH_URL: bindings.text(LOCAL_URLS[mode] ?? SITE_URL),
         AUTH_LOCAL_PREVIEW: mode === "local-preview" && bindings.text("true"),
-        // Signs sessions: `openssl rand -base64 32 | cf workers secrets update
-        // AUTH_SECRET --worker awbrn-web --type secret_text`. A production build
+        // Signs sessions. The README's first deploy sets it. A production build
         // refuses one shorter than 32 characters or the one in .dev.vars.example.
         //
         // Optional, so not listed: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and
@@ -87,9 +86,8 @@ export default defineConfig(({ mode = "production" }) => {
         // The renderer that draws a map screenshot reads the sprite atlases through
         // this binding, so it reads the same files the browser is served.
         ASSETS: bindings.assets(),
-        // A deploy finds or creates both by name. Migrating the deployed database
-        // takes its id: `cf d1 list`, then `cf d1 migrations apply <id> --dir
-        // drizzle/global`.
+        // A deploy finds or creates both by name. The README says how to migrate
+        // the database.
         DB: bindings.d1({ name: "awbrn-db", id: LOCAL_URLS[mode] && LOCAL_DB_ID }),
         CONTENT: bindings.r2({ name: "awbrn-content" }),
 
