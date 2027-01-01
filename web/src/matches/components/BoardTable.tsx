@@ -78,9 +78,9 @@ export function BoardTable({
           className={css({ display: "flex", flexDirection: "column" }, styles.box)}
           data-board-canvas=""
         >
-          {/* Until the engine reports its view, the canvas may show a frame
-              drawn before the board is (black), or a view it does not open at; the table's ink shows
-              instead. Transparent rather than hidden, so it keeps the keys. */}
+          {/* Until the board is opened, the canvas may be black or show another
+              view; the table's ink shows instead. Transparent rather than
+              hidden, so it keeps the keys. */}
           <div
             aria-busy={isOpened ? undefined : true}
             ref={canvasContainerRef}

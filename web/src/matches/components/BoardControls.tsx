@@ -327,8 +327,9 @@ export function useTableLayout(
 /**
  * Open each desktop board at the layout's scale, on what the engine opens it
  * on: the player's army in a match, else the middle of the table, and again as
- * the table grows or shrinks under a scale the viewer left alone (`opensView`). A phone keeps the engine's own opening and its touch floor.
- * True once this board stands at its opening view.
+ * the table grows or shrinks under a scale the viewer left alone (`opensView`).
+ * A phone keeps the engine's own opening and its touch floor. True once this
+ * board stands at its opening view.
  */
 export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): boolean {
   const hasView = useGameStore((state) => state.boardView !== null);
