@@ -32,7 +32,10 @@ use bevy::{
 };
 use keyboard::BoardKey;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use tsify::Ts;
 use wasm_bindgen::prelude::*;
 use web_sys::OffscreenCanvas;
@@ -48,6 +51,27 @@ const ASSET_ROOT: &str = "../../assets";
 
 #[cfg(target_arch = "wasm32")]
 use bevy::asset::io::{AssetSourceBuilder, wasm::HttpWasmAssetReader};
+
+static PANIC_MESSAGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps what the last panic said. Call it after Bevy sets its own hook, which
+/// still writes each to the console.
+fn keep_panic_message() {
+    let log = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Ok(mut message) = PANIC_MESSAGE.lock() {
+            *message = Some(info.to_string());
+        }
+        log(info);
+    }));
+}
+
+/// What the engine panicked with, and where, once it has. The error JavaScript
+/// catches says only "unreachable".
+#[wasm_bindgen(js_name = panicMessage)]
+pub fn panic_message() -> Option<String> {
+    PANIC_MESSAGE.lock().ok()?.clone()
+}
 
 /// Declares every event the page is sent, once: the [`GameEvent`] union and
 /// the sink that sends each, so an event cannot be declared and never sent.
@@ -428,6 +452,7 @@ impl BevyApp {
                     silence_startup_warning: true,
                 }),
         );
+        keep_panic_message();
         if canvas.is_some() {
             app.add_systems(PreStartup, setup_added_window);
         }

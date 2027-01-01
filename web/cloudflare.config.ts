@@ -105,6 +105,7 @@ export default defineConfig(({ mode = "production" }) => {
         AWBW_ACTOR_RATE_LIMITER: rateLimit("73184204", 20, 60),
         WS_UPGRADE_RATE_LIMITER: rateLimit("73184206", 10, 10),
         PUSH_SUBSCRIBE_RATE_LIMITER: rateLimit("73184207", 10, 60),
+        CRASH_REPORT_RATE_LIMITER: rateLimit("73184208", 10, 60),
         // src/auth/auth_rate_limit.server.ts says what each auth limiter counts.
         AUTH_SIGN_IN_RATE_LIMITER: rateLimit("73184301", 10, 60),
         AUTH_ACCOUNT_RATE_LIMITER: rateLimit("73184302", 15, 60),

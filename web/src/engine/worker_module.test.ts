@@ -21,6 +21,8 @@ vi.mock("./render/parity/control.ts", async (importOriginal) => {
   return { ...actual, compareFrames: vi.fn(actual.compareFrames) };
 });
 
+const panicMessage = vi.fn(() => "panicked at board.rs:12:5");
+
 /**
  * The engine, as the worker sees it: an app that records what it was made
  * with and drains the editor fixture's frames, one an update.
@@ -50,7 +52,11 @@ function fakeEngine(build: EngineBuild) {
   }
   vi.mocked(engine).mockResolvedValue({
     build,
-    glue: { BevyApp, drawNodeLayout: () => editorFixture.layout },
+    glue: {
+      BevyApp,
+      drawNodeLayout: () => editorFixture.layout,
+      panicMessage,
+    },
     memory,
   } as never);
   return made;
@@ -106,6 +112,21 @@ describe("createGame", () => {
     await expect(game.parity()).resolves.toBeNull();
   });
 
+  it("tells the page of a crash even when the engine cannot say why", async () => {
+    fakeEngine("pixi");
+    fakeBackend();
+    const told: BoardNews[] = [];
+    const { uncaught } = await start({ mode: "pixi", pixi }, (news) => told.push(news));
+    const trap = new WebAssembly.RuntimeError("stack overflow");
+    panicMessage.mockImplementationOnce(() => {
+      throw trap;
+    });
+    uncaught.get("unhandledrejection")!({ reason: trap });
+    expect(told).toEqual([
+      { crashed: { message: "RuntimeError: stack overflow", stack: trap.stack } },
+    ]);
+  });
+
   it.each(["frame", "error", "unhandledrejection"])(
     "stops the loop and tells the page when the engine crashes in a %s",
     async (where) => {
@@ -121,7 +142,9 @@ describe("createGame", () => {
         throw other;
       });
       expect(tick).toThrow(other);
-      uncaught.get("error")!({ error: other });
+      const preventDefault = vi.fn();
+      uncaught.get("error")!({ error: other, preventDefault });
+      expect(preventDefault).not.toHaveBeenCalled();
       expect(told).toEqual([]);
 
       const trap = new WebAssembly.RuntimeError("unreachable");
@@ -130,8 +153,11 @@ describe("createGame", () => {
           throw trap;
         });
         expect(tick).toThrow(trap);
-      } else uncaught.get(where)!({ error: trap, reason: trap });
-      expect(told).toEqual([{ crashed: true }]);
+      } else uncaught.get(where)!({ error: trap, reason: trap, preventDefault });
+      expect(preventDefault).toHaveBeenCalledTimes(where === "error" ? 1 : 0);
+      expect(told).toEqual([
+        { crashed: { message: "panicked at board.rs:12:5", stack: trap.stack } },
+      ]);
       update.mockClear();
       tick();
       expect(update).not.toHaveBeenCalled();
