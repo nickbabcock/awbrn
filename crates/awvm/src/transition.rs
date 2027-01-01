@@ -34,7 +34,6 @@ pub use initialization::{InitializeError, initialize_match};
 pub(crate) use movement::*;
 pub(crate) use powers::area_strike_centers;
 pub(crate) use property::*;
-pub(crate) use transport::*;
 pub(crate) use turn::*;
 
 /// One command, as `spec/schema/command.schema.json` describes it.

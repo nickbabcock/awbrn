@@ -106,7 +106,6 @@ pub(super) fn execute_prepared_supply(prepared: MovementAction<'_, SupplyProof>)
     let state = movement.state();
     let unit_id = movement.unit();
     let plan = movement.plan();
-    let unit = &state.units[plan.unit_index()];
     let mut outcome = execute_planned_movement(state, unit_id, plan, trap);
     if outcome.trapped {
         return Execution {
@@ -115,30 +114,7 @@ pub(super) fn execute_prepared_supply(prepared: MovementAction<'_, SupplyProof>)
             random_consumed: 0,
         };
     }
-    let actual_destination =
-        board_position(&outcome.state.units[plan.unit_index()]).expect("mover remains on board");
-    let mut supply_ids: Vec<_> = state
-        .units
-        .iter()
-        .filter(|target| {
-            target.id != unit_id
-                && supply_target_eligible(
-                    state,
-                    unit.owner,
-                    plan.actor_team(),
-                    target.owner,
-                    targets,
-                )
-                && board_position(target).is_some_and(|position| {
-                    position.x.abs_diff(actual_destination.x)
-                        + position.y.abs_diff(actual_destination.y)
-                        == 1
-                })
-        })
-        .map(|target| target.id)
-        .collect();
-    supply_ids.sort();
-    for id in supply_ids {
+    for id in adjacent_supply_set(&outcome.state, unit_id, targets) {
         let target = outcome
             .state
             .units
@@ -169,20 +145,39 @@ pub(super) fn execute_prepared_supply(prepared: MovementAction<'_, SupplyProof>)
     }
 }
 
-pub(crate) fn supply_target_eligible(
+/// The units that an adjacent supply by `source` reaches, in ID order: those
+/// beside it and the cargo they carry, but not the source's own cargo.
+pub(super) fn adjacent_supply_set(
     state: &State,
-    source_owner: PlayerIdx,
-    source_team: &crate::semantic::TeamId,
-    target_owner: PlayerIdx,
+    source: UnitId,
     targets: TargetSet,
-) -> bool {
-    match targets {
-        TargetSet::OwnedUnits => target_owner == source_owner,
-        TargetSet::FriendlyUnits => state
-            .players
-            .get(target_owner.get())
-            .is_some_and(|owner| owner.team == source_team),
-    }
+) -> Vec<UnitId> {
+    let source = state.units.get(source).expect("supply source exists");
+    let position = board_position(source).expect("supply source is on the board");
+    let eligible = |target: &Unit| match targets {
+        TargetSet::OwnedUnits => target.owner == source.owner,
+        TargetSet::FriendlyUnits => {
+            state.player(target.owner).team == state.player(source.owner).team
+        }
+    };
+    let beside = |target: &Unit| {
+        eligible(target)
+            && board_position(target)
+                .is_some_and(|at| at.x.abs_diff(position.x) + at.y.abs_diff(position.y) == 1)
+    };
+    let mut reached: Vec<_> = state
+        .units
+        .iter()
+        .filter(|target| match &target.location {
+            Location::Cargo { transport, .. } => {
+                eligible(target) && state.units.get(*transport).is_some_and(beside)
+            }
+            _ => beside(target),
+        })
+        .map(|target| target.id)
+        .collect();
+    reached.sort();
+    reached
 }
 
 impl<'a> DestinationAction<'a> for Repair {

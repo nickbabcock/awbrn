@@ -155,3 +155,5 @@ jobs:
       run: mise run build:web:ci
     - name: Run web tests
       run: mise run test:web
+    - name: Open the site in a browser
+      run: mise run test:browser

@@ -87,7 +87,7 @@ pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 
 /// The largest scale, in logical pixels per map pixel. The resting maximum is
 /// the largest whole number of device pixels per map pixel within it.
-const MAX_CAMERA_SCALE: f32 = 8.0;
+const MAX_CAMERA_SCALE: f32 = 6.0;
 const MIN_CAMERA_SCALE: f32 = 0.2;
 const TOUCH_WHEEL_PIXEL_ZOOM_RATE: f32 = 0.0015;
 const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
@@ -6978,15 +6978,15 @@ mod tests {
         // Steps closer than 1.1x give way: every whole one up to 11 device
         // pixels, then every second or third, and last the maximum.
         let all = [
-            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 13.0, 15.0, 17.0, 19.0, 21.0,
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 13.0, 15.0,
         ];
         let cases: [(f32, usize, &[f32]); 6] = [
-            (1.0, 7, &[8.0]),
-            (1.25, 9, &[10.0]),
-            (1.5, 10, &[12.0]),
-            (1.75, 11, &[14.0]),
-            (2.0, 12, &[16.0]),
-            (3.0, 16, &[24.0]),
+            (1.0, 5, &[6.0]),
+            (1.25, 6, &[7.0]),
+            (1.5, 8, &[9.0]),
+            (1.75, 9, &[10.0]),
+            (2.0, 10, &[12.0]),
+            (3.0, 13, &[18.0]),
         ];
         for (ratio, whole, last) in cases {
             let devices = [&all[..whole], last].concat();
@@ -7002,7 +7002,7 @@ mod tests {
                     "{ratio}: {found} != {device}"
                 );
             }
-            assert_eq!(*stops.last().unwrap(), MAX_CAMERA_SCALE);
+            assert_eq!(*stops.last().unwrap(), limits.max);
             for stop in &stops {
                 assert!(limits.is_at_rest(*stop), "{ratio}: {stop}");
             }
@@ -7037,9 +7037,9 @@ mod tests {
         assert_eq!(limits.step(2.0, i32::MAX), limits.max);
         assert_eq!(limits.step(2.0, i32::MIN), limits.fit);
 
-        // A fit of 19.3 device pixels at 3 rests at 19: 20 is too close to
-        // that to stop at, and 23 gives way to the maximum.
-        let raw = 19.3 / 3.0;
+        // A fit of 13.3 device pixels at 3 rests at 13: 14 is too close to
+        // that to stop at, and 17 gives way to the maximum.
+        let raw = 13.3 / 3.0;
         let limits = limits_at(
             Vec2::new(160.0, 176.0) * raw,
             3.0,
@@ -7048,7 +7048,7 @@ mod tests {
         );
         let devices: Vec<f32> = limits.key_stops().iter().map(|stop| stop * 3.0).collect();
         assert_eq!(devices.len(), 3, "{devices:?}");
-        for (found, device) in devices.iter().zip([19.0, 21.0, 24.0]) {
+        for (found, device) in devices.iter().zip([13.0, 15.0, 18.0]) {
             assert!((found - device).abs() < 1e-4, "{devices:?}");
         }
 
@@ -7208,8 +7208,8 @@ mod tests {
         let fit = |ratio, ceiling| limits_at(large, ratio, (10, 10), ceiling).fit;
         assert_eq!(fit(1.0, FitCeiling::Opening), 2.0);
         assert_eq!(fit(1.25, FitCeiling::Opening), 2.4);
-        assert_eq!(fit(1.25, FitCeiling::Maximum), 8.0);
-        assert_eq!(fit(1.1, FitCeiling::Maximum), 8.0 / 1.1);
+        assert_eq!(fit(1.25, FitCeiling::Maximum), 7.0 / 1.25);
+        assert_eq!(fit(1.1, FitCeiling::Maximum), 6.0 / 1.1);
     }
 
     #[test]
@@ -9242,8 +9242,8 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         assert!(app.world().resource::<CameraMotion>().gesture().is_some());
 
-        // At 1.1 device pixels a pixel the largest whole step is 8 device
-        // pixels, below 8x.
+        // At 1.1 device pixels a pixel the largest whole step is 6 device
+        // pixels, below 6x.
         let dense = Viewport::from_physical(440, 330, 1.1);
         app.insert_resource(dense);
         advance(&mut app, 1.0 / 60.0);

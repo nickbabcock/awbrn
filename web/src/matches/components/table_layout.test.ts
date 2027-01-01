@@ -29,18 +29,18 @@ describe("openingScale", () => {
     expect(openingScale({ width: 1204, height: 940 }, map, 1)).toBe(3);
     expect(openingScale({ width: 1204, height: 900 }, map, 1)).toBe(2);
     expect(openingScale({ width: 1203, height: 1300 }, map, 1)).toBe(2);
-    // Past 3x it shows the whole map or is not used, up to 8x.
+    // Past 3x it shows the whole map or is not used, up to 6x.
     const small = { width: 15, height: 12 };
     expect(openingScale({ width: 1000, height: 836 }, small, 1)).toBe(4);
     expect(openingScale({ width: 1000, height: 835 }, small, 1)).toBe(3);
-    expect(openingScale({ width: 9999, height: 9999 }, small, 1)).toBe(8);
+    expect(openingScale({ width: 9999, height: 9999 }, small, 1)).toBe(6);
   });
 
   it("never opens under 2x, and draws each map pixel on whole device pixels", () => {
     expect(openingScale({ width: 300, height: 300 }, map, 1)).toBe(2);
-    // 5.25 device pixels for 2x is the nearest, 5; 21 for 8x is whole.
+    // 5.25 device pixels for 2x is the nearest, 5; 15.75 for 6x is what fits in it, 15.
     expect(openingScale({ width: 300, height: 300 }, map, 2.625)).toBe(5 / 2.625);
-    expect(openingScale({ width: 9999, height: 9999 }, map, 2.625)).toBe(21 / 2.625);
+    expect(openingScale({ width: 9999, height: 9999 }, map, 2.625)).toBe(15 / 2.625);
     for (const ratio of [1.25, 1.5, 1.75, 2, 2.625]) {
       deviceCount(openingScale({ width: 1100, height: 900 }, map, ratio), ratio);
     }
