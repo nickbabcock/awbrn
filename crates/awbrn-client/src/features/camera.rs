@@ -87,7 +87,7 @@ pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 
 /// The largest scale, in logical pixels per map pixel. The resting maximum is
 /// the largest whole number of device pixels per map pixel within it.
-const MAX_CAMERA_SCALE: f32 = 4.0;
+const MAX_CAMERA_SCALE: f32 = 6.0;
 const MIN_CAMERA_SCALE: f32 = 0.2;
 const TOUCH_WHEEL_PIXEL_ZOOM_RATE: f32 = 0.0015;
 const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
@@ -96,9 +96,8 @@ const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
 /// through whole device pixels per map pixel, skipping those closer than this
 /// to the last, so a press always reads as a zoom on a dense screen too.
 ///
-/// A tenth is about the least a zoom reads as one. Up to a pixel ratio of 2
-/// that is every whole step (the closest, 8 over 7, is 14%); at 3 the last
-/// step under the maximum, 11, gives way to it.
+/// A tenth is about the least a zoom reads as one. That is every whole step
+/// up to 11 device pixels, and every second or third one past it.
 const ZOOM_KEY_MIN_RATIO: f32 = 1.1;
 /// How long a zoom key, the whole map, Back and a settling gesture take.
 const ZOOM_EASE_SECS: f32 = 0.15;
@@ -326,7 +325,7 @@ impl ZoomLimits {
     fn new(game_map: &GameMap, viewport: &Viewport, ceiling: FitCeiling) -> Self {
         let ratio = pixel_ratio(viewport);
         // At least the whole step that reaches the touch floor: below a ratio
-        // of 0.5 no whole step up to 4x may, and a finger held under the floor
+        // of 0.5 no whole step up to the largest may, and a finger held under the floor
         // could never commit a tap.
         let floor_device = (touch_floor_scale() * ratio - REST_TOLERANCE).ceil();
         let max_device = (MAX_CAMERA_SCALE * ratio + REST_TOLERANCE)
@@ -6163,8 +6162,8 @@ mod tests {
 
     #[test]
     fn a_tap_below_the_floor_reaches_it_at_a_low_pixel_ratio() {
-        // At a ratio of 0.4375 no whole number of device pixels per map pixel
-        // up to 4x reaches 2.5x: the floor is the next one past it.
+        // At a ratio of 0.4375 one device pixel per map pixel is under 2.5x:
+        // the floor is the next one past it.
         let viewport = Viewport {
             size: Vec2::new(400.0, 300.0),
             scale_factor: 0.4375,
@@ -6976,34 +6975,34 @@ mod tests {
     fn zoom_keys_step_through_whole_device_pixels_per_map_pixel() {
         // A 40×40 map on a 100×75 canvas fits below one device pixel per map
         // pixel at every ratio here, so the fit leads the stops.
-        let cases: [(f32, &[f32]); 7] = [
-            (1.0, &[1.0, 2.0, 3.0, 4.0]),
-            (1.25, &[1.0, 2.0, 3.0, 4.0, 5.0]),
-            (1.5, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
-            // Every whole step, 7 included.
-            (2.0, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-            // The maximum, 12, is within 1.1x of 11: that gives way to it.
-            (
-                3.0,
-                &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0],
-            ),
-            (1.75, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
-            (2.25, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]),
+        // Steps closer than 1.1x give way: every whole one up to 11 device
+        // pixels, then every second or third, and last the maximum.
+        let all = [
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 13.0, 15.0,
         ];
-        for (ratio, devices) in cases {
+        let cases: [(f32, usize, &[f32]); 6] = [
+            (1.0, 5, &[6.0]),
+            (1.25, 6, &[7.0]),
+            (1.5, 8, &[9.0]),
+            (1.75, 9, &[10.0]),
+            (2.0, 10, &[12.0]),
+            (3.0, 13, &[18.0]),
+        ];
+        for (ratio, whole, last) in cases {
+            let devices = [&all[..whole], last].concat();
             let limits = limits_at(Vec2::new(100.0, 75.0), ratio, (40, 40), FitCeiling::Opening);
             let stops = limits.key_stops();
             assert!(limits.fit * ratio < 1.0, "{ratio}");
             assert_eq!(stops[0], limits.fit);
             let found: Vec<f32> = stops[1..].iter().map(|stop| stop * ratio).collect();
             assert_eq!(found.len(), devices.len(), "{ratio}: {found:?}");
-            for (found, device) in found.iter().zip(devices) {
+            for (found, device) in found.iter().zip(&devices) {
                 assert!(
                     (found - device).abs() < 1e-4,
                     "{ratio}: {found} != {device}"
                 );
             }
-            assert_eq!(*stops.last().unwrap(), MAX_CAMERA_SCALE);
+            assert_eq!(*stops.last().unwrap(), limits.max);
             for stop in &stops {
                 assert!(limits.is_at_rest(*stop), "{ratio}: {stop}");
             }
@@ -7038,9 +7037,9 @@ mod tests {
         assert_eq!(limits.step(2.0, i32::MAX), limits.max);
         assert_eq!(limits.step(2.0, i32::MIN), limits.fit);
 
-        // A fit of 7.6 device pixels at 3 rests at 7: 8 is far enough from
-        // that to stop at, and 11 gives way to the maximum.
-        let raw = 7.3 / 3.0;
+        // A fit of 13.3 device pixels at 3 rests at 13: 14 is too close to
+        // that to stop at, and 17 gives way to the maximum.
+        let raw = 13.3 / 3.0;
         let limits = limits_at(
             Vec2::new(160.0, 176.0) * raw,
             3.0,
@@ -7048,8 +7047,8 @@ mod tests {
             FitCeiling::Maximum,
         );
         let devices: Vec<f32> = limits.key_stops().iter().map(|stop| stop * 3.0).collect();
-        assert_eq!(devices.len(), 5, "{devices:?}");
-        for (found, device) in devices.iter().zip([7.0, 8.0, 9.0, 10.0, 12.0]) {
+        assert_eq!(devices.len(), 3, "{devices:?}");
+        for (found, device) in devices.iter().zip([13.0, 15.0, 18.0]) {
             assert!((found - device).abs() < 1e-4, "{devices:?}");
         }
 
@@ -7062,7 +7061,7 @@ mod tests {
             FitCeiling::Opening,
         );
         assert_eq!(limits.fit, 1.0);
-        assert_eq!(limits.key_stops(), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(limits.key_stops()[..3], [1.0, 2.0, 3.0]);
     }
 
     /// The whole map leaves the frame's line free on every side: a canvas
@@ -7209,8 +7208,8 @@ mod tests {
         let fit = |ratio, ceiling| limits_at(large, ratio, (10, 10), ceiling).fit;
         assert_eq!(fit(1.0, FitCeiling::Opening), 2.0);
         assert_eq!(fit(1.25, FitCeiling::Opening), 2.4);
-        assert_eq!(fit(1.25, FitCeiling::Maximum), 4.0);
-        assert_eq!(fit(1.1, FitCeiling::Maximum), 4.0 / 1.1);
+        assert_eq!(fit(1.25, FitCeiling::Maximum), 7.0 / 1.25);
+        assert_eq!(fit(1.1, FitCeiling::Maximum), 6.0 / 1.1);
     }
 
     #[test]
@@ -9243,8 +9242,8 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         assert!(app.world().resource::<CameraMotion>().gesture().is_some());
 
-        // At 1.1 device pixels a pixel the largest whole step is 4 device
-        // pixels, below 4x.
+        // At 1.1 device pixels a pixel the largest whole step is 6 device
+        // pixels, below 6x.
         let dense = Viewport::from_physical(440, 330, 1.1);
         app.insert_resource(dense);
         advance(&mut app, 1.0 / 60.0);

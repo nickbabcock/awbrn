@@ -327,26 +327,37 @@ export function useTableLayout(
 /**
  * Open each desktop board at the layout's scale, on what the engine opens it
  * on: the player's army in a match, else the middle of the table, and again as
- * the table grows or shrinks under a scale the viewer left alone (`opensView`). A phone keeps the engine's own opening and its touch floor.
+ * the table grows or shrinks under a scale the viewer left alone (`opensView`).
+ * A phone keeps the engine's own opening and its touch floor. True once this
+ * board stands at its opening view.
  */
-export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): void {
+export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): boolean {
   const hasView = useGameStore((state) => state.boardView !== null);
   const scale = layout.mode === "box" ? layout.scale : null;
+  const isFill = layout.mode === "fill";
 
   const opened = useRef<OpenedBoard | null>(null);
+  const [shown, setShown] = useState<unknown>(null);
   useEffect(() => {
     if (!hasView) {
       opened.current = null;
+      setShown(null);
       return;
     }
+    // A phone's board opens itself.
+    if (isFill) setShown(board);
     const view = useGameStore.getState().boardView;
-    const shown = view === null || view.wholeMap ? null : view.scale;
-    if (scale === null || !opensView(opened.current, board, scale, shown)) return;
+    const current = view === null || view.wholeMap ? null : view.scale;
+    if (scale === null || !opensView(opened.current, board, scale, current)) return;
     opened.current = { board, scale };
-    void runner.openView(scale).catch((error: unknown) => {
-      console.error("Error opening the board view:", error);
-    });
-  }, [board, hasView, runner, scale]);
+    void runner
+      .openView(scale)
+      .catch((error: unknown) => {
+        console.error("Error opening the board view:", error);
+      })
+      .finally(() => setShown(board));
+  }, [board, hasView, isFill, runner, scale]);
+  return hasView && shown === board;
 }
 
 const styles = {

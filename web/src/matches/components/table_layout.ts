@@ -91,7 +91,7 @@ export function frameLine(ratio: number): number {
 }
 
 /** The furthest a desktop board opens: the engine's own zoom limit. */
-const MAX_OPENING_SCALE = 4;
+const MAX_OPENING_SCALE = 6;
 /** The largest scale a board opens at with some of its height out of view. */
 const MAX_CROPPED_SCALE = 3;
 /**
@@ -107,7 +107,7 @@ function drawnSize(map: { width: number; height: number }, scale: number, line: 
 }
 
 /**
- * The scale a desktop board opens at: the largest, from 2x to 4x, that shows the map's width
+ * The scale a desktop board opens at: the largest, from 2x to 6x, that shows the map's width
  * and most of its height, on whole device pixels.
  */
 export function openingScale(
@@ -117,7 +117,7 @@ export function openingScale(
 ): number {
   const line = frameLine(pixelRatio);
   // The engine rests only on whole device pixels per map pixel: 2x at the
-  // nearest one, halves up, and 4x at the one at or below it.
+  // nearest one, halves up, and 6x at the one at or below it.
   const least = Math.max(Math.round(OPENING_SCALE * pixelRatio), 1);
   const most = Math.max(Math.floor(MAX_OPENING_SCALE * pixelRatio + 1e-6), 1);
   for (let step = most; step > least; step -= 1) {
