@@ -18,6 +18,7 @@ import type {
 } from "#/wasm/awbrn_wasm.js";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
+import { describeThrown } from "#/crash_report.ts";
 import { boardCommands } from "./board_commands.ts";
 import { EventPost, type BoardNews } from "./event_post.ts";
 import { resolveGameAssets } from "./resolve_game_assets";
@@ -406,6 +407,7 @@ export const createGame = async (
     events.asked(generation);
     if (!keepView) comparison?.hide();
   };
+  let panic: string | undefined;
   const app: BevyApp = new glue.BevyApp(
     drawn.mode === "pixi" ? null : drawn.bevy,
     display,
@@ -415,6 +417,9 @@ export const createGame = async (
       if (event.type === "BoardView") comparison?.show();
       events.post(event);
     },
+    (message) => {
+      panic = message;
+    },
   );
   const inputBridge = new WorkerInputBridge(inputConfig, app, ({ width, height }) =>
     backend?.resize(width, height),
@@ -423,7 +428,8 @@ export const createGame = async (
   const onCrash = (error: unknown) => {
     loop.stop();
     console.error("The game engine crashed:", error);
-    onEvents({ crashed: true });
+    const { message, stack } = describeThrown(error);
+    onEvents({ crashed: { message: panic ?? message, stack } });
   };
   const loop = new FrameLoop({
     engine: app,
@@ -437,7 +443,11 @@ export const createGame = async (
   const onUncaught = (error: unknown) => {
     if (error instanceof WebAssembly.RuntimeError) onCrash(error);
   };
-  globalThis.addEventListener("error", (event) => onUncaught(event.error));
+  globalThis.addEventListener("error", (event) => {
+    // The page would hear of it a second time, in Firefox before `crashed`.
+    if (event.error instanceof WebAssembly.RuntimeError) event.preventDefault();
+    onUncaught(event.error);
+  });
   globalThis.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) =>
     onUncaught(event.reason),
   );

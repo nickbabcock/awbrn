@@ -1,3 +1,4 @@
+import { describeThrown, reportCrash } from "#/crash_report.ts";
 import { createClientOnlyFn } from "@tanstack/react-start";
 import { proxy, transfer, wrap } from "comlink";
 import {
@@ -691,11 +692,15 @@ export class GameRunner {
     return () => this.failureListeners.delete(listener);
   };
 
-  private engineFailed(failure: EngineFailure): void {
+  private engineFailed(
+    failure: "crashed" | "unstarted",
+    reason: { message: string; stack?: string },
+  ): void {
     if (this.failure !== null) return;
     // Without WebGL2 the renderer fails first, in whichever way it does.
     this.failure = probeRendererCapabilities().webgl2 ? failure : "noWebgl2";
     for (const listener of this.failureListeners) listener();
+    if (this.failure !== "noWebgl2") reportCrash(`browser.engine_${failure}`, reason);
   }
 
   /** Send what the mailbox holds, in order, up to a board still being read. */
@@ -930,7 +935,7 @@ export class GameRunner {
           if (version === this.surfaceVersion) {
             // Nothing will answer what waits for this engine.
             for (const letter of this.mailbox.splice(0)) letter.drop(error);
-            this.engineFailed("unstarted");
+            this.engineFailed("unstarted", describeThrown(error));
           }
           throw error;
         });
@@ -949,7 +954,7 @@ export class GameRunner {
     if ("crashed" in news) {
       // What was asked of it goes unanswered, as the page says it crashed.
       this.rawWorker?.terminate();
-      this.engineFailed("crashed");
+      this.engineFailed("crashed", news.crashed);
       return;
     }
     if ("asked" in news) {
@@ -1373,8 +1378,8 @@ export class GameRunner {
     if (!this.worker) {
       this.rawWorker = spawnWorker();
       // A worker whose script did not load answers nothing.
-      this.rawWorker.addEventListener("error", () => {
-        if (!this.game) this.engineFailed("unstarted");
+      this.rawWorker.addEventListener("error", (event) => {
+        if (!this.game) this.engineFailed("unstarted", { message: event.message ?? "" });
       });
       this.worker = wrap<GameWorker>(this.rawWorker);
       // First, so the worker loads the build that renderer draws with before
