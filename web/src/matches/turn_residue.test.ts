@@ -3,6 +3,7 @@ import {
   describeTurnResidue,
   endTurnAnswer,
   isEndTurnAskSettled,
+  readDrawnTurn,
   readinessOfTurn,
 } from "./turn_residue";
 
@@ -46,6 +47,48 @@ describe("readinessOfTurn", () => {
     expect(readinessOfTurn(drawn(undefined), 7)).toBeUndefined();
     expect(readinessOfTurn(undefined, 7)).toBeUndefined();
     expect(readinessOfTurn(drawn(7), null)).toBeUndefined();
+  });
+});
+
+describe("readDrawnTurn", () => {
+  const read = (activeSlot: number, boardSlot: number | null, isBoardCaughtUp: boolean) => {
+    const turn = readDrawnTurn({ activeSlot, boardSlot, isBoardCaughtUp, viewerSlot: 0 });
+    return [turn.slot, turn.isPlayable];
+  };
+
+  it("passes the turn once, as the board draws it, and takes no order in between", () => {
+    expect([
+      read(0, 0, true), // yours
+      read(1, 0, false), // ended, not drawn
+      read(1, 1, true),
+      read(0, 1, false), // yours again, their moves still being drawn
+      read(0, 0, false),
+      read(0, 0, true),
+    ]).toEqual([
+      [0, true],
+      [0, false],
+      [1, false],
+      [1, false],
+      [0, false],
+      [0, true],
+    ]);
+  });
+
+  it("never shows an army the match has reached ahead of the board", () => {
+    expect([read(2, 0, false), read(2, 1, false), read(2, 2, true)]).toEqual([
+      [0, false],
+      [1, false],
+      [2, false],
+    ]);
+    // Round the table before the first pass is drawn: still no order.
+    expect(read(0, 0, false)).toEqual([0, false]);
+  });
+
+  it("follows the match with no board, and is never a watcher's", () => {
+    expect(read(1, null, false)).toEqual([1, false]);
+    expect(
+      readDrawnTurn({ activeSlot: null, boardSlot: null, isBoardCaughtUp: true, viewerSlot: null }),
+    ).toEqual({ slot: null, isViewers: false, isPlayable: false });
   });
 });
 

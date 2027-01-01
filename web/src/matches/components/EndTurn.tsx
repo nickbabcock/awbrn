@@ -154,6 +154,12 @@ const styles = {
     paddingBlock: "[0 5px]",
     // White to dark has no readable halfway: it changes at once.
     transitionProperty: "none",
+    // The spinner stands clear of the name, which keeps its place.
+    "& svg": {
+      position: "absolute",
+      insetInlineStart: "3",
+      insetBlockStart: "[calc(50% - 0.5em)]",
+    },
     transform: {
       _active: "translateY(4px)",
       _canHover: { _active: "translateY(4px)" },
@@ -192,6 +198,7 @@ const styles = {
     paddingInline: "0",
   }),
   keyName: css.raw({
+    display: "block",
     fontSize: { base: "[21px]", _flankWide: "[27px]", _flankSide: "17" },
     fontStretch: "118%",
     fontWeight: "900",
