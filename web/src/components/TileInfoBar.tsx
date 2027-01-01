@@ -296,7 +296,7 @@ const CORNERS = [
 
 /**
  * Keeps the readout in a corner of the table, off the tile it reads and the tiles beside it, the
- * selected unit, its targets, the forecasts and an open menu. Its home is the top left, where a
+ * selected unit, its targets, the forecast and an open menu. Its home is the top left, where a
  * whole map leaves a row for its tallest tiles.
  */
 function useClearCorner() {

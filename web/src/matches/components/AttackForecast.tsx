@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { PowerStars, powerName } from "#/matches/components/Armies.tsx";
 import { uiAtlasSpriteStyle, unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import {
@@ -10,7 +10,7 @@ import {
   replyWords,
   takeFigure,
 } from "#/matches/components/attack_forecast.ts";
-import { placeLabels } from "#/matches/components/target_labels.ts";
+import { placeLabel } from "#/matches/components/target_labels.ts";
 import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { useCoverReport } from "#/matches/components/useBoardCover.ts";
 import { useGameStore } from "#/engine/store.ts";
@@ -174,10 +174,7 @@ function Exchange({ forecast, isAimed = false }: { forecast: AttackForecast; isA
   );
 }
 
-/**
- * The forecasts on the board itself, following their tiles: a line at each target in reach, a
- * plate at the one aimed at. They take no press.
- */
+/** The forecast of the target aimed at, on the board beside it. It takes no press. */
 export function BoardForecast({
   entry,
   ownerOf,
@@ -187,9 +184,10 @@ export function BoardForecast({
 }) {
   const preview = useGameStore((state) => state.attackPreview);
   if (preview === null) return null;
+  const aimed = aimedAttack(preview);
   return (
     <>
-      <BoardLabels entry={entry} preview={preview} />
+      {aimed === null ? null : <BoardPlate aim={aimed} entry={entry} preview={preview} />}
       <VisuallyHidden>
         <ul aria-label="In reach">
           {preview.targets.map(({ forecast, target }) => (
@@ -206,31 +204,27 @@ export function BoardForecast({
 /** A tile narrower than this gives the plate four tiles, and no boxes. */
 const SMALL_TILE = 40;
 
-function BoardLabels({
+function BoardPlate({
+  aim,
   entry,
   preview,
 }: {
+  aim: AttackAim;
   entry: PlayerRosterEntry | null;
   preview: AttackPreview;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isSmall = useGameStore((state) => (state.boardView?.scale ?? 0) * TILE_PX < SMALL_TILE);
-  // A tile that never moves is told of only when it is aimed at.
-  const shown = useMemo(
-    () =>
-      preview.targets.filter(
-        (aim, index) => index === preview.aimed || aim.forecast.target.type === "unit",
-      ),
-    [preview],
-  );
-  const aimed = shown.indexOf(preview.targets[preview.aimed ?? -1]!);
   const inHand = useGameStore((state) => state.inspectedUnit?.position);
+  const { forecast, target } = aim;
+  const take = takeFigure(forecast);
 
-  // Written straight onto the labels in the frame the view changed in, as a
+  // Written straight onto the plate in the frame the view changed in, as a
   // menu's place is (`BoardAnchoredMenu`): a render would trail the board.
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root) return;
+    const plate = root?.firstElementChild as HTMLElement | null | undefined;
+    if (!root || !plate) return;
     const place = () => {
       const view = useGameStore.getState().boardView;
       if (view === null) return;
@@ -241,21 +235,16 @@ function BoardLabels({
         top: (y - view.view.y) * size,
         size,
       });
-      const labels = Array.from(root.children) as HTMLElement[];
-      const places = placeLabels(
-        shown.map(({ target }) => boxOf(target)),
-        labels.map((label) => ({ width: label.offsetWidth, height: label.offsetHeight })),
-        aimed === -1 ? undefined : aimed,
+      const at = placeLabel(
+        boxOf(target),
+        { width: plate.offsetWidth, height: plate.offsetHeight },
         { width: root.clientWidth, height: root.clientHeight },
         preview.units.map(boxOf),
         preview.route.map(boxOf),
         inHand && boxOf(inHand),
       );
-      for (const [index, label] of labels.entries()) {
-        const at = places[index];
-        label.style.visibility = at ? "visible" : "hidden";
-        if (at) label.style.transform = `translate(${at.left}px, ${at.top}px)`;
-      }
+      plate.style.visibility = at ? "visible" : "hidden";
+      if (at) plate.style.transform = `translate(${at.left}px, ${at.top}px)`;
     };
     place();
     const observer = new ResizeObserver(place);
@@ -267,55 +256,28 @@ function BoardLabels({
       observer.disconnect();
       unsubscribe();
     };
-  }, [aimed, inHand, isSmall, preview, shown]);
+  }, [inHand, isSmall, preview, target]);
 
   return (
-    <div aria-hidden="true" data-forecasts="" ref={ref} className={css(styles.labels)}>
-      {shown.map((aim, index) => {
-        const key = `${aim.target.x},${aim.target.y}`;
-        return index === aimed ? (
-          <Plate aim={aim} entry={entry} isSmall={isSmall} key={key} preview={preview} />
-        ) : (
-          <span key={key} className={css(styles.label, aimed !== -1 && styles.labelQuiet)}>
-            <Exchange forecast={aim.forecast} />
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-function Plate({
-  aim,
-  entry,
-  isSmall,
-  preview,
-}: {
-  aim: AttackAim;
-  entry: PlayerRosterEntry | null;
-  isSmall: boolean;
-  preview: AttackPreview;
-}) {
-  const { forecast } = aim;
-  const take = takeFigure(forecast);
-  return (
-    <span className={css(styles.label, styles.plate, isSmall && styles.plateSmall)}>
-      <span className={css(styles.plateHead)}>
-        <b className={css(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
-        {take === null ? null : (
-          <span className={css(styles.take)}>
-            {forecast.reply?.first ? "Take first" : "Take"}
-            <b className={css(styles.takeFigure)}>{take}</b>
-          </span>
-        )}
+    <div aria-hidden="true" data-forecasts="" ref={ref} className={css(styles.over)}>
+      <span className={css(styles.plate, isSmall && styles.plateSmall)}>
+        <span className={css(styles.plateHead)}>
+          <b className={css(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
+          {take === null ? null : (
+            <span className={css(styles.take)}>
+              {forecast.reply?.first ? "Take first" : "Take"}
+              <b className={css(styles.takeFigure)}>{take}</b>
+            </span>
+          )}
+        </span>
+        {isSmall ? null : <HealthBoxes forecast={forecast} />}
+        {forecastLines(forecast, preview.attacker, entry, reachOf(entry, aim)).map((line) => (
+          <b key={line} className={css(styles.words)}>
+            {line}
+          </b>
+        ))}
       </span>
-      {isSmall ? null : <HealthBoxes forecast={forecast} />}
-      {forecastLines(forecast, preview.attacker, entry, reachOf(entry, aim)).map((line) => (
-        <b key={line} className={css(styles.words)}>
-          {line}
-        </b>
-      ))}
-    </span>
+    </div>
   );
 }
 
@@ -535,7 +497,7 @@ const styles = {
     fontWeight: "750",
     lineHeight: "1.2",
   }),
-  labels: css.raw({
+  over: css.raw({
     display: "flex",
     flexDirection: "column",
     position: "absolute",
@@ -545,15 +507,18 @@ const styles = {
     pointerEvents: "none",
     userSelect: "none",
   }),
-  label: css.raw({
+  // Three tiles wide, on the ground beside the target.
+  plate: css.raw({
     position: "absolute",
     insetBlockStart: "0",
     insetInlineStart: "0",
     display: "flex",
-    alignItems: "baseline",
-    gap: "[9px]",
-    paddingBlock: "[3px]",
-    paddingInline: "1.5",
+    flexDirection: "column",
+    justifyContent: "space-between",
+    gap: "1.5",
+    minInlineSize: "calc(var(--tile) * 3 - 4px)",
+    paddingBlock: "[7px 8px]",
+    paddingInline: "[9px]",
     outlineColor: "mark",
     outlineStyle: "solid",
     outlineWidth: "2px",
@@ -561,21 +526,8 @@ const styles = {
     color: "text",
     fontSize: "12.5",
     fontWeight: "600",
-    lineHeight: "1.35",
-    whiteSpace: "nowrap",
-  }),
-  // Another target is aimed at. The ground stays whole, so the figures still read.
-  labelQuiet: css.raw({ outlineColor: "ink.600", color: "ink.600" }),
-  // Three tiles wide, on the ground beside the target.
-  plate: css.raw({
-    alignItems: "stretch",
-    flexDirection: "column",
-    justifyContent: "space-between",
-    gap: "1.5",
-    minInlineSize: "calc(var(--tile) * 3 - 4px)",
-    paddingBlock: "[7px 8px]",
-    paddingInline: "[9px]",
     lineHeight: "1",
+    whiteSpace: "nowrap",
   }),
   plateSmall: css.raw({
     minInlineSize: "calc(var(--tile) * 4 - 4px)",

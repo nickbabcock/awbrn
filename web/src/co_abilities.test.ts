@@ -25,6 +25,10 @@ describe("CO abilities", () => {
     }
   });
 
+  it("never says you, as an opponent reads it too", () => {
+    expect(JSON.stringify(coAbilities)).not.toMatch(/\byou(r|rs)?\b/i);
+  });
+
   it("gives a commander without a COP no power readout", () => {
     expect(coAbilities["von-bolt"]?.power).toBeNull();
   });

@@ -16,58 +16,50 @@ export interface LabelBox {
 /** The label's light edge, which stands outside its box. */
 const EDGE = 2;
 
-/**
- * What it costs to cover a pixel: of a label, whose figure is lost, or the unit in hand; of
- * another unit; and of the route.
- */
-const LABEL_COST = 100;
+/** What it costs to cover a pixel: of the unit in hand or its target, another unit, and the route. */
+const HELD_COST = 100;
 const UNIT_COST = 4;
 const ROUTE_COST = 1;
 
-/**
- * Where the forecasts stand on the board, the aimed target's first, each where it covers the
- * least. Null for a target off the board.
- */
-export function placeLabels(
-  targets: readonly BoardTileBox[],
-  sizes: readonly { width: number; height: number }[],
-  aimed: number | undefined,
+/** Where a target's forecast covers the least of the board, or null for a target off it. */
+export function placeLabel(
+  target: BoardTileBox,
+  { width, height }: { width: number; height: number },
   surface: { width: number; height: number },
   units: readonly BoardTileBox[],
   route: readonly BoardTileBox[] = [],
   inHand?: BoardTileBox,
-): (LabelBox | null)[] {
-  const asBox = ({ left, top, size }: BoardTileBox) => ({ left, top, width: size, height: size });
-  const kept = [...targets, ...units].map(asBox);
-  const drawn = route.map(asBox);
-  const held = inHand ? asBox(inHand) : null;
-  const placed: (LabelBox | null)[] = targets.map(() => null);
-  const order = targets.map((_, index) => index).sort((a, b) => +(b === aimed) - +(a === aimed));
-  for (const index of order) {
-    const { left, top, size } = targets[index]!;
-    const { width, height } = sizes[index]!;
-    if (left + size < 0 || top + size < 0 || left > surface.width || top > surface.height) continue;
-    const across = [left + (size - width) / 2, left + size + EDGE, left - width - EDGE];
-    const down = [top + (size - height) / 2, top - height - EDGE, top + size + EDGE];
-    let least = Infinity;
-    // Beside the tile first, then at its corners.
-    for (const [x, y] of SPOTS) {
-      const box = {
-        left: within(across[x]!, width, surface.width),
-        top: within(down[y]!, height, surface.height),
-        width,
-        height,
-      };
-      const covered = (others: readonly (LabelBox | null)[]) =>
-        others.reduce((sum, other) => sum + (other ? overlap(box, other) : 0), 0);
-      const cost =
-        LABEL_COST * covered([...placed.with(index, null), held]) +
-        UNIT_COST * covered(kept) +
-        ROUTE_COST * covered(drawn);
-      if (cost < least) {
-        placed[index] = box;
-        least = cost;
-      }
+): LabelBox | null {
+  const { left, top, size } = target;
+  if (left + size < 0 || top + size < 0 || left > surface.width || top > surface.height) {
+    return null;
+  }
+  const across = [left + (size - width) / 2, left + size + EDGE, left - width - EDGE];
+  const down = [top + (size - height) / 2, top - height - EDGE, top + size + EDGE];
+  let placed: LabelBox | null = null;
+  let least = Infinity;
+  // Beside the tile first, then at its corners.
+  for (const [x, y] of SPOTS) {
+    const box = {
+      left: within(across[x]!, width, surface.width),
+      top: within(down[y]!, height, surface.height),
+      width,
+      height,
+    };
+    const covered = (tiles: readonly BoardTileBox[]) =>
+      tiles.reduce(
+        (sum, tile) =>
+          sum +
+          overlap(box, { left: tile.left, top: tile.top, width: tile.size, height: tile.size }),
+        0,
+      );
+    const cost =
+      HELD_COST * covered(inHand ? [target, inHand] : [target]) +
+      UNIT_COST * covered(units) +
+      ROUTE_COST * covered(route);
+    if (cost < least) {
+      placed = box;
+      least = cost;
     }
   }
   return placed;

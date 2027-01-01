@@ -278,6 +278,7 @@ export function ArmySheet({
   const entry = view.army.entry;
   const code = entry.displayFactionCode;
   const team = teamName(entry);
+  const abilities = entry.coKey ? getCoAbilities(entry.coKey) : null;
   const figures = armyFigures(entry).filter(
     ({ label }) => hasMoney || (label !== "Funds" && label !== "Income"),
   );
@@ -334,6 +335,12 @@ export function ArmySheet({
             size={16}
           />
         </div>
+        {abilities === null ? null : (
+          <div className={css(sheetStyles.day)}>
+            <b className={css(sheetStyles.powerName)}>Every day</b>
+            <span className={css(sheetStyles.powerEffect)}>{abilities.dayToDay ?? "None"}</span>
+          </div>
+        )}
         {readPowerMeter(entry) === null ? null : (
           <div className={css(sheetStyles.powers)}>
             {(["cop", "scop"] as const).map((level) => (
@@ -464,6 +471,7 @@ const sheetStyles = {
     fontWeight: "900",
     lineHeight: "1",
   }),
+  day: css.raw({ display: "grid", gap: "1", paddingBlock: "[20px 0]", paddingInline: "4.5" }),
   powers: css.raw({ display: "flex", flexDirection: "column", gap: "0", paddingBlock: "2" }),
   power: css.raw({
     display: "grid",
