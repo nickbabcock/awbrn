@@ -45,6 +45,7 @@ export function ArmyFlank({
   power,
   say,
   side,
+  isTall = side === "near",
   stand,
   view,
   viewerTeam = null,
@@ -61,6 +62,8 @@ export function ArmyFlank({
   holdsSay?: boolean;
   /** Wears the full color at its head: the army on the move, unless said. */
   isLit?: boolean;
+  /** Its commander takes the height to spare: the near side, which lists the least, unless said. */
+  isTall?: boolean;
   /** Opens the army sheet (the CO, the powers, the faction picker), where there is one to open. */
   onOpen?: () => void;
   /** The viewer's hold on this army's power. */
@@ -97,7 +100,7 @@ export function ArmyFlank({
     >
       <div
         data-army={code}
-        className={css(styles.head, speaks && styles.headSpeaking, {
+        className={css(styles.head, (speaks || isTall) && styles.headGiving, {
           backgroundColor: isOn ? "army.accent" : "army.soft",
           color: isOn ? "army.on" : "army.text",
         })}
@@ -116,6 +119,7 @@ export function ArmyFlank({
           className={css(
             styles.stand,
             isCrowded && styles.standCrowded,
+            isTall && styles.standTall,
             speaks && styles.standSpeaking,
           )}
         >
@@ -498,7 +502,7 @@ const styles = {
       base: "206px",
       _flankWide: "260px",
       _flankShort: "132px",
-      _flankShorterNarrow: "120px",
+      _flankShorterTall: "120px",
       _flankShorterRoomy: "auto",
     },
     marginInline: { base: "[-14px]", _flankWide: "[-28px]", _flankShorterRoomy: "0" },
@@ -514,12 +518,24 @@ const styles = {
       base: "148px",
       _flankWide: "206px",
       _flankShort: "132px",
-      _flankShorterNarrow: "120px",
+      _flankShorterTall: "120px",
+      _flankShorterRoomy: "auto",
+    },
+  }),
+  // The height that the figures and the keys leave. It gives some back when a power is ready.
+  standTall: css.raw({
+    flexShrink: "[9999]",
+    minBlockSize: "64px",
+    blockSize: {
+      base: "[min(420px, 100cqh - 480px)]",
+      _flankWide: "[min(420px, 100cqh - 600px)]",
+      _flankShort: "[min(420px, 100cqh - 460px)]",
+      _flankShorterTall: "[calc(100cqh - 440px)]",
       _flankShorterRoomy: "auto",
     },
   }),
   // The picture gives way before the words do.
-  headSpeaking: css.raw({
+  headGiving: css.raw({
     flexShrink: "1",
     minBlockSize: { base: "0", _flankShorterRoomy: "176px" },
   }),
@@ -530,7 +546,7 @@ const styles = {
       base: "42cqh",
       _flankWide: "42cqh",
       _flankShort: "42cqh",
-      _flankShorterNarrow: "42cqh",
+      _flankShorterTall: "42cqh",
       _flankShorterRoomy: "auto",
     },
   }),

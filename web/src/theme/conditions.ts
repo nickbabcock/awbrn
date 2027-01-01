@@ -44,10 +44,11 @@ export const conditions = {
   flankWide: "@container flank (width >= 370px) and (height > 980px)",
   flankShort: "@container flank (740px < height <= 870px)",
   flankShorter: "@container flank (500px <= height <= 740px)",
-  /** `flankShorter` with the width for a picture beside the figures, and without. */
-  flankShorterRoomy: "@container flank (width >= 250px) and (500px <= height <= 740px)",
-  flankShorterNarrow: "@container flank (width < 250px) and (640px < height <= 740px)",
-  /** And with the height for neither. */
+  /** `flankShorter` with the height for a picture over the figures. */
+  flankShorterTall: "@container flank (640px < height <= 740px)",
+  /** Only the width for one, beside them. */
+  flankShorterRoomy: "@container flank (width >= 250px) and (500px <= height <= 640px)",
+  /** Neither. */
   flankShorterNarrowLow: "@container flank (width < 250px) and (500px <= height <= 640px)",
   /** Too narrow for two keys side by side. */
   flankNarrowKeys: "@container flank (width < 230px)",

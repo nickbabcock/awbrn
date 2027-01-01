@@ -389,6 +389,7 @@ export function ReplayScreen({
       onOpen={openArmySheet}
       say={sayFor(flanks.far)}
       isCrowded={flanks.others.length > 0}
+      isTall={flanks.others.length === 0}
       side="far"
       view={flanks.far}
       viewerTeam={viewerTeam}

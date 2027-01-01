@@ -168,12 +168,12 @@ export function ReachBlock({
   );
 }
 
-function TerrainArt({ tile }: { tile: HoveredTile }) {
+function TerrainArt({ tile, rise }: { tile: HoveredTile; rise?: number }) {
   return (
     <span
       aria-label={terrainLabel(tile)}
       role="img"
-      style={terrainTileStyle(tile.terrainSpriteIndex, 2)}
+      style={terrainTileStyle(tile.terrainSpriteIndex, 2, rise)}
       className={css(docked.art)}
     />
   );
@@ -361,23 +361,30 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   return (
     <section ref={ref} aria-label="Tile under the cursor" className={css(docked.window)}>
       <span className={css(docked.windowCell)}>
-        <b className={css(docked.windowName)}>{tile.terrainName}</b>
-        {tile.defenseStars === 0 && tile.captureRemaining === undefined ? null : (
-          <span className={css(docked.windowLine)}>
-            <DefenseStars count={tile.defenseStars} />
-            {tile.captureRemaining === undefined ? null : (
-              <span>{tile.captureRemaining} to capture</span>
-            )}
-          </span>
-        )}
+        {/* Half a tile of what stands on it: a whole city, the foot of a tower. */}
+        <TerrainArt rise={8} tile={tile} />
+        <span>
+          <b className={css(docked.windowName)}>{tile.terrainName}</b>
+          {tile.defenseStars === 0 && tile.captureRemaining === undefined ? null : (
+            <span className={css(docked.windowLine)}>
+              <DefenseStars count={tile.defenseStars} />
+              {tile.captureRemaining === undefined ? null : (
+                <span>{tile.captureRemaining} to capture</span>
+              )}
+            </span>
+          )}
+        </span>
       </span>
-      {stock === null || unit === undefined ? null : (
+      {unit === undefined ? null : (
         <span className={css(docked.windowCell, docked.windowUnit)}>
-          <span className={css(docked.windowLine)}>
-            <b className={css(docked.windowName)}>{unit.name}</b>
-            <Cargo units={unit.loadedUnits} />
+          <UnitArt factionCode={unit.factionCode} unit={unit.unit} />
+          <span>
+            <span className={css(docked.windowLine)}>
+              <b className={css(docked.windowName)}>{unit.name}</b>
+              <Cargo units={unit.loadedUnits} />
+            </span>
+            {stock}
           </span>
-          <span>{stock}</span>
         </span>
       )}
       {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
@@ -527,13 +534,12 @@ const docked = {
     animationDuration: "90ms",
     animationTimingFunction: "step",
   }),
-  // As tall as the row over a map at 3x, so there it covers none of the board.
+  // No taller than the row most maps leave over them, so there it covers none of the board.
   window: css.raw({
     position: "absolute",
     zIndex: "1",
     display: "flex",
     alignItems: "stretch",
-    minBlockSize: "46px",
     borderColor: "mark",
     borderStyle: "solid",
     borderWidth: "2px",
@@ -546,7 +552,13 @@ const docked = {
     pointerEvents: "none",
     userSelect: "none",
   }),
-  windowCell: css.raw({ display: "grid", alignContent: "center", paddingInline: "2.5" }),
+  windowCell: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    minBlockSize: "48px",
+    paddingInlineEnd: "2.5",
+  }),
   windowLine: css.raw({ display: "flex", alignItems: "center", gap: "2", blockSize: "18px" }),
   windowUnit: css.raw({
     borderInlineStartColor: "rule",
