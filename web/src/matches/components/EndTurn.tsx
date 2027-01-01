@@ -152,6 +152,8 @@ const styles = {
     inlineSize: "100%",
     minBlockSize: { base: "58px", _flankWide: "70px", _flankSide: "52px" },
     paddingBlock: "[0 5px]",
+    // White to dark has no readable halfway: it changes at once.
+    transitionProperty: "none",
     transform: {
       _active: "translateY(4px)",
       _canHover: { _active: "translateY(4px)" },
@@ -175,7 +177,6 @@ const styles = {
     boxShadow: { base: "none", _active: "none" },
   }),
   keyOff: css.raw({
-    paddingBlock: "0",
     borderColor: "transparent",
     backgroundColor: {
       base: "[rgb(0 0 0 / 0.27)]",

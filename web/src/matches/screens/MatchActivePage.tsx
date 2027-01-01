@@ -1301,11 +1301,16 @@ function ActiveMatchScreen({
   };
 
   const isOver = result !== null && !isReviewing;
-  // A finished match lights who won it, not whose turn it was.
-  const isLit = (view: ArmyView) =>
-    isOver ? winners.includes(view.army.entry.playerId) : view.army.isActive;
   // The army whose turn the board is drawing, which the match may have passed.
-  const drawnMover = armies.find((army) => army.isActive) ?? mover;
+  // The viewer's own turn is over at once, as their keys are.
+  const boardMover = armies.find((army) => army.isActive) ?? mover;
+  const isOwnTurnPassed = !isReviewing && !isViewerTurn && boardMover === viewerArmy;
+  const drawnMover = isOwnTurnPassed ? mover : boardMover;
+  // A finished match lights who won it, not whose turn it was.
+  const isLit = ({ army }: ArmyView) =>
+    isOver
+      ? winners.includes(army.entry.playerId)
+      : army.entry.playerId === drawnMover?.entry.playerId;
   const flanks = pickFlanks(
     views,
     (isOver ? winners.find((slot) => slot !== viewerSlotIndex) : undefined) ??
