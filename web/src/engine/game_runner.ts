@@ -38,6 +38,7 @@ import { lazyCompanion } from "./render/compare/lazy_companion";
 import type { CompareView } from "./render/compare/lazy_companion";
 import type { RendererMode } from "./render/renderer_mode";
 import { gameAssetPaths } from "./asset_manifest";
+import { boardAnimates, REDUCED_MOTION, useAnimationsChoice } from "./board_animations";
 import { useGameStore } from "./store";
 import type { GameWorker } from "./worker_types";
 import type { BoardNews } from "./event_post";
@@ -81,7 +82,7 @@ export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [1, 2, 4];
 /** The viewer's motion preference, when this page can read one. */
 function reducedMotionQuery(): MediaQueryList | undefined {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    ? window.matchMedia(REDUCED_MOTION)
     : undefined;
 }
 
@@ -268,7 +269,12 @@ export class GameRunner {
   private readonly motionQuery = reducedMotionQuery();
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
+    this.forwardStillBoard();
   };
+  private readonly forwardStillBoard = () => {
+    void this.game?.setStillBoard(this.isBoardStill());
+  };
+  private readonly forgetAnimationsChoice = useAnimationsChoice.subscribe(this.forwardStillBoard);
   private readonly pointerQuery: MediaQueryList | undefined;
   /**
    * A screen that becomes a finger's, such as a tablet folding its keyboard
@@ -856,6 +862,7 @@ export class GameRunner {
     this.endTurnRequestHandler = undefined;
     this.host.dispose();
     this.motionQuery?.removeEventListener?.("change", this.forwardMotionPreference);
+    this.forgetAnimationsChoice();
     this.pointerQuery?.removeEventListener?.("change", this.forwardCoarsePointer);
     this.game = undefined;
     // What was not sent is never sent, and what was asked never ends: the
@@ -905,6 +912,7 @@ export class GameRunner {
           // The engine eases the camera itself when it frames a selection, so
           // it holds the preference rather than each call that moves it.
           await game.setReducedMotion(this.motionQuery?.matches ?? false);
+          await game.setStillBoard(this.isBoardStill());
           // A finger is known before it touches, so a board opens at a size
           // it can work at and its first touch acts rather than zooming.
           await game.setCoarsePointer(this.pointerQuery?.matches ?? false);
@@ -1319,6 +1327,10 @@ export class GameRunner {
   async parityControl(): Promise<GameParity | null> {
     const tools = this.toolsOf(await this.requireGame());
     return (tools.parity ??= forgetOnFailure(tools, "parity", tools.game.parity()));
+  }
+
+  private isBoardStill(): boolean {
+    return !boardAnimates(this.motionQuery?.matches ?? false);
   }
 
   /** The tools asked of `game` so far; a game a renewed canvas makes asks again. */

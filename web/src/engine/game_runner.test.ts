@@ -1,3 +1,4 @@
+import { chooseAnimations, useAnimationsChoice } from "./board_animations.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
@@ -22,6 +23,7 @@ type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
 function bareGame(): GameInstance {
   return {
     setReducedMotion: vi.fn().mockResolvedValue(undefined),
+    setStillBoard: vi.fn().mockResolvedValue(undefined),
     setCoarsePointer: vi.fn().mockResolvedValue(undefined),
   } as unknown as GameInstance;
 }
@@ -1279,6 +1281,36 @@ describe("GameRunner camera", () => {
       runner.dispose();
       expect(query.listeners.size).toBe(0);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds the board still as the device asks, until the viewer chooses", async () => {
+    const query = stubMotionPreference(true);
+    try {
+      const { runner, internals, createGame, surface, transport } = surfaceFixture();
+      const game = bareGame();
+      createGame.mockResolvedValue(game);
+      internals.startSurface(surface, transport);
+      await internals.createGamePromise;
+      const still = vi.mocked(game.setStillBoard);
+
+      expect(still).toHaveBeenLastCalledWith(true);
+      query.change(false);
+      expect(still).toHaveBeenLastCalledWith(false);
+      chooseAnimations(false);
+      expect(still).toHaveBeenLastCalledWith(true);
+      // Only the choice counts from now on.
+      chooseAnimations(true);
+      query.change(true);
+      expect(still).toHaveBeenLastCalledWith(false);
+
+      const calls = still.mock.calls.length;
+      runner.dispose();
+      chooseAnimations(false);
+      expect(still).toHaveBeenCalledTimes(calls);
+    } finally {
+      useAnimationsChoice.setState({ choice: null });
       vi.unstubAllGlobals();
     }
   });

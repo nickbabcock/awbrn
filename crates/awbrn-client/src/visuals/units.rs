@@ -1,8 +1,9 @@
 use crate::core::VisualFootprint;
 use crate::core::coords::TILE_SIZE;
-use crate::features::ReducedMotion;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
-use crate::visuals::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
+use crate::visuals::animation::{
+    Animation, StillBoard, UnitPathAnimation, restore_unit_visual_state,
+};
 use crate::visuals::{SpentUnitAtlasResource, UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::{CarriedBy, Faction, Unit, UnitActive};
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
@@ -61,14 +62,12 @@ impl StatusCorner {
     ///
     /// Every corner reads the same second, so the board steps in unison
     /// rather than shimmering.
-    fn frame(&self, second: u64, reduced_motion: bool) -> Option<UnitOverlay> {
+    fn frame(&self, second: u64, still: bool) -> Option<UnitOverlay> {
         match self.marks.as_slice() {
             [] => None,
-            // A lone warning flashes against blank. Under reduced motion it
-            // holds steady instead, since a blinking mark is the motion.
-            [UnitOverlay::LowFuel | UnitOverlay::LowAmmo] if !reduced_motion && second % 2 == 1 => {
-                None
-            }
+            // A lone warning flashes against blank, but holds steady
+            // on a still board.
+            [UnitOverlay::LowFuel | UnitOverlay::LowAmmo] if !still && second % 2 == 1 => None,
             marks => marks.get((second % marks.len() as u64) as usize).copied(),
         }
     }
@@ -245,11 +244,11 @@ pub(crate) fn sync_projected_unit_render_state(
 
 /// Step every status corner on the board's one-second clock.
 ///
-/// A frame is a cut, never a fade or a scale: under reduced motion the swap
-/// stays, because a cut is not motion.
+/// The swap between several marks stays on a still board: it is the only way
+/// to see them all.
 fn cycle_status_corners(
     time: Res<Time>,
-    reduced_motion: Res<ReducedMotion>,
+    still_board: Res<StillBoard>,
     ui_atlas: UiAtlas,
     mut last_clock: Local<Option<(u64, bool)>>,
     mut corners: Query<(
@@ -259,12 +258,12 @@ fn cycle_status_corners(
         &mut Visibility,
     )>,
 ) {
-    let clock = (time.elapsed().as_secs(), reduced_motion.0);
+    let clock = (time.elapsed().as_secs(), still_board.0);
     let previous = last_clock.replace(clock);
 
     for (corner, mut sprite, transform, mut visibility) in &mut corners {
         let shown = corner.frame(clock.0, clock.1);
-        let unchanged = previous.map(|(second, reduced)| corner.frame(second, reduced));
+        let unchanged = previous.map(|(second, still)| corner.frame(second, still));
         if !corner.is_changed() && unchanged == Some(shown) {
             continue;
         }
@@ -488,7 +487,7 @@ mod tests {
         });
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
-        app.init_resource::<ReducedMotion>();
+        app.init_resource::<StillBoard>();
         app.insert_resource(Time::<()>::default());
         app.add_observer(handle_unit_spawn).add_systems(
             Update,
@@ -1170,7 +1169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_warning_flashes_and_holds_steady_under_reduced_motion() {
+    fn a_lone_warning_flashes_and_holds_steady_on_a_still_board() {
         let mut app = unit_render_test_app();
         let unit = spawn_marked_unit(&mut app, awbrn_types::Unit::Infantry, Fuel(10));
 
@@ -1186,12 +1185,12 @@ mod tests {
         update_at_second(&mut app, 2);
         assert_eq!(shown_mark(&app, unit), Some("LowFuel.png"));
 
-        app.insert_resource(ReducedMotion(true));
+        app.insert_resource(StillBoard(true));
         update_at_second(&mut app, 3);
         assert_eq!(
             shown_mark(&app, unit),
             Some("LowFuel.png"),
-            "reduced motion holds a lone warning steady"
+            "a still board holds a lone warning steady"
         );
     }
 
@@ -1210,12 +1209,10 @@ mod tests {
         }
     }
 
-    /// Reduced motion keeps the one-second swap between several marks, since
-    /// a cut from one frame to the next is not motion.
     #[test]
-    fn reduced_motion_keeps_the_swap_between_marks() {
+    fn a_still_board_keeps_the_swap_between_marks() {
         let mut app = unit_render_test_app();
-        app.insert_resource(ReducedMotion(true));
+        app.insert_resource(StillBoard(true));
         let unit = spawn_marked_unit(
             &mut app,
             awbrn_types::Unit::Mech,

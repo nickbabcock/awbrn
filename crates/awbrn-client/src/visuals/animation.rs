@@ -1,4 +1,3 @@
-use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::visuals::units::DrawnSpent;
 use awbrn_bevy::world::{Faction, Unit};
@@ -6,6 +5,13 @@ use awbrn_content::get_unit_animation_frames;
 use awbrn_types::GraphicalMovement;
 use bevy::prelude::*;
 use std::time::Duration;
+
+/// Whether the board holds still while nothing happens on it: no loop plays, of
+/// units, buildings, weather or blinking marks. What happens on the board, a
+/// unit's walk or a battle, still plays, unless
+/// [`ReducedMotion`](crate::features::ReducedMotion) cuts it short.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StillBoard(pub bool);
 
 #[derive(Component)]
 pub(crate) struct Animation {
@@ -19,6 +25,8 @@ pub(crate) struct Animation {
 pub(crate) struct TerrainAnimation {
     pub(crate) start_index: u16,
     pub(crate) frame_count: u8,
+    /// The frame held on a still board.
+    pub(crate) still_frame: u8,
     pub(crate) current_frame: u8,
     pub(crate) frame_timer: Timer,
     pub(crate) frame_durations: Option<awbrn_content::TerrainAnimationFrames>,
@@ -178,16 +186,16 @@ pub(crate) fn restore_unit_visual_state(
     }
 }
 
-/// Step every unit's loop. With less motion a unit holds the first frame
-/// of its loop: an idle loop is motion that says nothing.
+/// Step every unit's loop. On a still board a unit holds the first frame of
+/// its loop, unless it is walking.
 pub(crate) fn animate_units(
     time: Res<Time>,
-    reduced_motion: Option<Res<ReducedMotion>>,
-    mut query: Query<(&mut Animation, &mut Sprite)>,
+    still_board: Option<Res<StillBoard>>,
+    mut query: Query<(&mut Animation, &mut Sprite, Option<&UnitPathAnimation>)>,
 ) {
-    let still = reduced_motion.is_some_and(|reduced| reduced.0);
-    for (mut animation, mut sprite) in query.iter_mut() {
-        if still {
+    let still = still_board.is_some_and(|still| still.0);
+    for (mut animation, mut sprite, path) in query.iter_mut() {
+        if still && path.is_none_or(|path| path.cut) {
             let first = animation.start_index as usize;
             if animation.current_frame != 0 {
                 animation.current_frame = 0;
@@ -234,18 +242,19 @@ pub(crate) fn animate_units(
     }
 }
 
-/// Step every animated tile: a factory's smoke, a silo's glint. With less
-/// motion a tile holds its first frame, as a unit does: the board is still
-/// unless something on it happens.
+/// Step every animated tile: a factory's smoke, a city's windows. On a still
+/// board a building holds a frame with its lights on.
 pub(crate) fn animate_terrain(
     time: Res<Time>,
-    reduced_motion: Option<Res<ReducedMotion>>,
+    still_board: Option<Res<StillBoard>>,
     mut query: Query<(&mut TerrainAnimation, &mut Sprite)>,
 ) {
-    let still = reduced_motion.is_some_and(|reduced| reduced.0);
+    let still = still_board.is_some_and(|still| still.0);
     for (mut animation, mut sprite) in query.iter_mut() {
         if still {
-            let first = animation.start_index as usize;
+            let held = usize::from(animation.start_index) + usize::from(animation.still_frame);
+            // The loop itself goes back to its start, so every building's
+            // lights keep time with the others' once it plays again.
             if animation.current_frame != 0 {
                 animation.current_frame = 0;
                 let lasts = animation
@@ -256,9 +265,9 @@ pub(crate) fn animate_terrain(
                     Timer::new(Duration::from_millis(u64::from(lasts)), TimerMode::Once);
             }
             if let Some(atlas) = &mut sprite.texture_atlas
-                && atlas.index != first
+                && atlas.index != held
             {
-                atlas.index = first;
+                atlas.index = held;
             }
             continue;
         }
@@ -287,7 +296,7 @@ pub struct AnimationPlugin;
 
 impl Plugin for AnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<StillBoard>().add_systems(
             Update,
             (
                 // A tile painted this frame animates from this frame.
@@ -395,10 +404,10 @@ mod tests {
     }
 
     #[test]
-    fn with_less_motion_a_unit_holds_the_first_frame_of_its_loop() {
+    fn on_a_still_board_a_unit_holds_the_first_frame_of_its_loop_unless_it_walks() {
         let mut app = App::new();
         app.init_resource::<Time>()
-            .insert_resource(ReducedMotion(false))
+            .insert_resource(StillBoard(false))
             .add_systems(Update, animate_units);
         let animation = Animation {
             start_index: 10,
@@ -418,7 +427,7 @@ mod tests {
         advance(&mut app, 150);
         assert_eq!(shown_frame(&app, unit), 11, "the loop plays");
 
-        app.insert_resource(ReducedMotion(true));
+        app.insert_resource(StillBoard(true));
         advance(&mut app, 16);
         assert_eq!(shown_frame(&app, unit), 10, "back to the first frame");
         for _ in 0..5 {
@@ -426,21 +435,35 @@ mod tests {
             assert_eq!(shown_frame(&app, unit), 10, "and held there");
         }
 
-        app.insert_resource(ReducedMotion(false));
+        let path = (0..3).map(|x| awbrn_map::Pos::new(x, 0)).collect();
+        let mut walk = UnitPathAnimation::new(path).unwrap();
+        app.world_mut().entity_mut(unit).insert(walk.clone());
+        advance(&mut app, 100);
+        assert_eq!(shown_frame(&app, unit), 11, "its legs move as it walks");
+        walk.cut = true;
+        app.world_mut().entity_mut(unit).insert(walk);
+        advance(&mut app, 16);
+        assert_eq!(shown_frame(&app, unit), 10, "but not when the walk is cut");
+        app.world_mut()
+            .entity_mut(unit)
+            .remove::<UnitPathAnimation>();
+
+        app.insert_resource(StillBoard(false));
         advance(&mut app, 16);
         advance(&mut app, 100);
         assert_eq!(shown_frame(&app, unit), 11, "the loop plays again");
     }
 
     #[test]
-    fn with_less_motion_a_tile_holds_its_first_frame() {
+    fn on_a_still_board_a_tile_holds_its_still_frame() {
         let mut app = App::new();
         app.init_resource::<Time>()
-            .insert_resource(ReducedMotion(false))
+            .insert_resource(StillBoard(false))
             .add_systems(Update, animate_terrain);
         let animation = TerrainAnimation {
             start_index: 20,
             frame_count: 3,
+            still_frame: 2,
             current_frame: 0,
             frame_timer: Timer::new(Duration::from_millis(300), TimerMode::Once),
             frame_durations: None,
@@ -457,15 +480,15 @@ mod tests {
         advance(&mut app, 350);
         assert_eq!(shown_frame(&app, tile), 21, "the smoke plays");
 
-        app.insert_resource(ReducedMotion(true));
+        app.insert_resource(StillBoard(true));
         advance(&mut app, 16);
-        assert_eq!(shown_frame(&app, tile), 20, "back to the first frame");
+        assert_eq!(shown_frame(&app, tile), 22, "the frame it holds");
         for _ in 0..5 {
             advance(&mut app, 350);
-            assert_eq!(shown_frame(&app, tile), 20, "and held there");
+            assert_eq!(shown_frame(&app, tile), 22, "and held there");
         }
 
-        app.insert_resource(ReducedMotion(false));
+        app.insert_resource(StillBoard(false));
         advance(&mut app, 16);
         advance(&mut app, 300);
         assert_eq!(shown_frame(&app, tile), 21, "the smoke plays again");

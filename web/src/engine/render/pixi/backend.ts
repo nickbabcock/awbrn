@@ -53,6 +53,13 @@ const TILES = DrawFlags.TILE_X | DrawFlags.TILE_Y;
  */
 const SHOW_AFTER_CHANGE = 1000;
 
+/**
+ * The same on a still board, where nothing loops: long enough for a unit's
+ * walk or the camera's move, and short enough that the swap of a unit's
+ * status marks, once a second, leaves the GPU idle in between.
+ */
+const SHOW_AFTER_CHANGE_STILL = 100;
+
 /** A node as Pixi draws it. */
 interface NodeEntry {
   readonly id: number;
@@ -192,6 +199,7 @@ export class PixiBackend implements DrawBackend {
   #dirty = true;
   /** When the scene was last drawn, on the clock `render` is given. */
   #drawnAt = -Infinity;
+  #showAfterChange = SHOW_AFTER_CHANGE;
   #textureRevision = 0;
   #warnedOcclusion = false;
   readonly #canvas: OffscreenCanvas;
@@ -432,6 +440,11 @@ export class PixiBackend implements DrawBackend {
     }
   }
 
+  /** Whether the board holds still while nothing happens on it. */
+  setStill(still: boolean): void {
+    this.#showAfterChange = still ? SHOW_AFTER_CHANGE_STILL : SHOW_AFTER_CHANGE;
+  }
+
   /** The canvas's new size in device pixels. */
   resize(width: number, height: number): void {
     if (width === this.renderer.width && height === this.renderer.height) return;
@@ -444,7 +457,7 @@ export class PixiBackend implements DrawBackend {
   /**
    * Shows what was applied, on a frame starting at `now` (ms), and runs
    * Pixi's scheduled tasks. A frame with nothing new is not drawn again: the
-   * last scene is shown again within `SHOW_AFTER_CHANGE` of a change, and
+   * last scene is shown again within `#showAfterChange` of a change, and
    * after that the canvas keeps showing it.
    */
   render(now: number): void {
@@ -453,7 +466,7 @@ export class PixiBackend implements DrawBackend {
       this.#dirty = false;
       this.#drawnAt = now;
       this.#presenter.present(this.#root);
-    } else if (now - this.#drawnAt < SHOW_AFTER_CHANGE) {
+    } else if (now - this.#drawnAt < this.#showAfterChange) {
       this.#presenter.show();
     }
   }

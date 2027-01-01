@@ -1,5 +1,7 @@
 import { Switch as Ark } from "@ark-ui/react/switch";
+import type { ReactNode } from "react";
 import { fieldLabel } from "#/ui/Field.tsx";
+import { menuRow, menuRowIcon } from "#/ui/menuRow.ts";
 import { css } from "#styled/css";
 
 /** Turns one thing on or off at once. */
@@ -31,6 +33,36 @@ export function Switch({
         aria-label={isLabelHidden ? label : undefined}
         role="switch"
       />
+    </Ark.Root>
+  );
+}
+
+/** A row of a menu that turns one thing on or off, and leaves the menu open. */
+export function MenuSwitch({
+  icon,
+  label,
+  onChange,
+  value,
+}: {
+  icon: ReactNode;
+  label: string;
+  onChange: (value: boolean) => void;
+  value: boolean;
+}) {
+  return (
+    <Ark.Root
+      checked={value}
+      className={css(menuRow, { position: "relative" })}
+      onCheckedChange={({ checked }) => onChange(checked)}
+    >
+      <span aria-hidden="true" className={css(menuRowIcon)}>
+        {icon}
+      </span>
+      <Ark.Label>{label}</Ark.Label>
+      <Ark.Control className={css(styles.track)}>
+        <Ark.Thumb className={css(styles.thumb)} />
+      </Ark.Control>
+      <Ark.HiddenInput role="switch" />
     </Ark.Root>
   );
 }

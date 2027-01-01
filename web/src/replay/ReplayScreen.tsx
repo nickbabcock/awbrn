@@ -20,6 +20,7 @@ import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
+import { AnimationsSwitch } from "#/matches/components/AnimationsSwitch.tsx";
 import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
 import { lastStanding, pickFlanks } from "#/matches/components/flanks.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
@@ -372,21 +373,12 @@ export function ReplayScreen({
               onExit={exitFullscreen}
             />
           ) : null}
-          {isPhone || downloadHref ? (
-            <InkIconKey
-              icon={IconMore}
-              label="Replay menu"
-              onPress={() => setIsMenuOpen(true)}
-              css={matchKeyStyles.bare}
-            />
-          ) : (
-            <InkIconKey
-              icon={IconKeyboard}
-              label="Keys"
-              onPress={openKeysHelp}
-              css={matchKeyStyles.bare}
-            />
-          )}
+          <InkIconKey
+            icon={IconMore}
+            label="Replay menu"
+            onPress={() => setIsMenuOpen(true)}
+            css={matchKeyStyles.bare}
+          />
         </div>
       }
       isLit={flanks.far ? isLit(flanks.far) : undefined}
@@ -565,6 +557,7 @@ export function ReplayScreen({
             }}
           />
         ) : null}
+        <AnimationsSwitch />
       </ModalSheet>
       <ArmySheet
         hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}

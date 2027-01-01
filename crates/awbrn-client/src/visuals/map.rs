@@ -174,6 +174,7 @@ fn insert_terrain_visual(
         entity_commands.insert(TerrainAnimation {
             start_index: sprite_index.index(),
             frame_count: sprite_index.animation_frames(),
+            still_frame: awbrn_content::terrain_still_frame(terrain),
             current_frame: 0,
             frame_timer: Timer::new(
                 Duration::from_millis(initial_duration as u64),

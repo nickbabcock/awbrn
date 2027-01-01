@@ -44,6 +44,7 @@ use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
 use awbrn_client::textures::{KeyedTextures, TextureSource};
+use awbrn_client::visuals::animation::StillBoard;
 use awbrn_client::visuals::board_frame::BoardFrame;
 use awbrn_client::visuals::effects::{BoardEffect, HeldHealth};
 use awbrn_client::visuals::fog_overlay::{FOG_TINT, FogOverlayTile};
@@ -1335,6 +1336,7 @@ fn a_live_board_writes_one_number_on_a_tile_at_a_time() {
 #[test]
 fn replay_snow() {
     let mut app = replay_app(MISSILE_BOMB);
+    app.insert_resource(StillBoard(true));
     app.world_mut()
         .resource_mut::<CurrentWeather>()
         .set(awbrn_types::Weather::Snow);

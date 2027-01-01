@@ -17,7 +17,8 @@ use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
 use crate::core::frame::AnimateSet;
 use crate::core::{AppState, DrawLayer};
-use crate::features::{CurrentWeather, ReducedMotion};
+use crate::features::CurrentWeather;
+use crate::visuals::animation::StillBoard;
 
 /// How long a weather takes to come in or go.
 const FADE_SECS: f32 = 1.5;
@@ -142,17 +143,17 @@ impl WeatherLayer {
 }
 
 /// Bring the current weather's layers in and take any other's out, and move
-/// them all on. With less motion nothing falls: the ground shows the weather.
+/// them all on. On a still board nothing falls: the ground shows the weather.
 fn fall(
     mut commands: Commands,
     time: Res<Time>,
     weather: Res<CurrentWeather>,
-    reduced_motion: Res<ReducedMotion>,
+    still_board: Res<StillBoard>,
     game_map: Res<GameMap>,
     mut images: ResMut<Assets<Image>>,
     mut layers: Query<(Entity, &WeatherLayer, &mut Sprite)>,
 ) {
-    let still = reduced_motion.0;
+    let still = still_board.0;
     let kind = Falling::of(weather.weather()).filter(|_| !still);
     let millis = time.elapsed().as_millis();
     let mut is_present = false;
@@ -265,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn weather_fades_in_and_out_and_is_left_out_with_less_motion() {
+    fn weather_fades_in_and_out_and_is_left_out_on_a_still_board() {
         let mut app = App::new();
         let mut game_map = GameMap::default();
         game_map.set(AwbrnMap::new(
@@ -275,7 +276,7 @@ mod tests {
         app.insert_resource(game_map)
             .init_resource::<Time>()
             .init_resource::<CurrentWeather>()
-            .init_resource::<ReducedMotion>()
+            .init_resource::<StillBoard>()
             .init_resource::<Assets<Image>>()
             .add_systems(Update, fall);
         let set = |app: &mut App, weather| {
@@ -312,7 +313,7 @@ mod tests {
         assert_eq!(after(&mut app, FADE_SECS / 2.0), [(Snow, 45), (Rain, 45)]);
         assert_eq!(after(&mut app, FADE_SECS), [(Rain, 90)]);
 
-        app.insert_resource(ReducedMotion(true));
+        app.insert_resource(StillBoard(true));
         assert_eq!(after(&mut app, 0.0), []);
     }
 }

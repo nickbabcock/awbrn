@@ -15,6 +15,7 @@ use awbrn_client::{
     core::view::PointerInput,
     editor_document,
     features::{BoardCover, CameraCommand, ReducedMotion, input::PointerIsCoarse},
+    visuals::animation::StillBoard,
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -698,6 +699,13 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.app.world_mut().insert_resource(ReducedMotion(reduced));
+    }
+
+    /// Hold the board still while nothing happens on it, or let its units,
+    /// buildings and weather move again.
+    #[wasm_bindgen]
+    pub fn set_still_board(&mut self, still: bool) {
+        self.app.world_mut().insert_resource(StillBoard(still));
     }
 
     /// Say the page's primary pointer is coarse, a finger, before it is
