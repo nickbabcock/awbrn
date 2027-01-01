@@ -216,6 +216,7 @@ export function MatchOverDialog({
               key={isStill ? "still" : "moving"}
               motion={{
                 area,
+                endsWhole: true,
                 lastsMs: TAKING_MS,
                 side,
                 stops: isStill
