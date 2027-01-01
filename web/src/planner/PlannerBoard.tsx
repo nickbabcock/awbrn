@@ -30,6 +30,7 @@ import { EndTurnKey } from "#/matches/components/EndTurn.tsx";
 import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
 import { pickFlanks } from "#/matches/components/flanks.ts";
 import { IdleUnits } from "#/matches/components/IdleUnits.tsx";
+import { AnimationsSwitch } from "#/matches/components/AnimationsSwitch.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
   DockRow,
@@ -445,9 +446,9 @@ export function PlannerBoard({
             />
           ) : null}
           <InkIconKey
-            icon={isPhone ? IconMore : IconKeyboard}
-            label={isPhone ? "Planner menu" : "Keys"}
-            onPress={isPhone ? () => setIsMenuOpen(true) : openKeysHelp}
+            icon={IconMore}
+            label="Planner menu"
+            onPress={() => setIsMenuOpen(true)}
             css={matchKeyStyles.bare}
           />
         </div>
@@ -654,26 +655,37 @@ export function PlannerBoard({
       />
       {buildSheet.value ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen) : null}
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
-        <div className={css(styles.menuTools)}>{tools}</div>
-        <MenuRow
-          icon={<IconRedo size={16} />}
-          isDisabled={!canRedo}
-          label="Redo"
-          onClick={fromMenu(() => edit({ type: "redo" }))}
-        />
-        <MenuRow
-          icon={<IconUndo size={16} />}
-          isDisabled={!canUndo && !canRedo}
-          label="Undo everything"
-          onClick={fromMenu(() => edit({ type: "reset" }))}
-        />
-        {isFullscreenEnabled ? (
+        {isPhone ? (
+          <>
+            <div className={css(styles.menuTools)}>{tools}</div>
+            <MenuRow
+              icon={<IconRedo size={16} />}
+              isDisabled={!canRedo}
+              label="Redo"
+              onClick={fromMenu(() => edit({ type: "redo" }))}
+            />
+            <MenuRow
+              icon={<IconUndo size={16} />}
+              isDisabled={!canUndo && !canRedo}
+              label="Undo everything"
+              onClick={fromMenu(() => edit({ type: "reset" }))}
+            />
+            {isFullscreenEnabled ? (
+              <MenuRow
+                icon={<IconFullScreen size={16} />}
+                label={isFullscreen ? "Exit full screen" : "Full screen"}
+                onClick={fromMenu(isFullscreen ? exitFullscreen : enterFullscreen)}
+              />
+            ) : null}
+          </>
+        ) : (
           <MenuRow
-            icon={<IconFullScreen size={16} />}
-            label={isFullscreen ? "Exit full screen" : "Full screen"}
-            onClick={fromMenu(isFullscreen ? exitFullscreen : enterFullscreen)}
+            icon={<IconKeyboard size={16} />}
+            label="Keys"
+            onClick={fromMenu(openKeysHelp)}
           />
-        ) : null}
+        )}
+        <AnimationsSwitch />
       </ModalSheet>
       <ArmySheet
         hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}

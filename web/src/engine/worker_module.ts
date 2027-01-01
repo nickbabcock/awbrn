@@ -139,6 +139,7 @@ export interface GameInstance {
   openView: (scale: number) => Promise<void>;
   centerOn: (tile: Tile) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
+  setStillBoard: (still: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;
   openEditor: (map: AwbrnMapDocument, generation: number) => Promise<void>;
@@ -505,6 +506,10 @@ export const createGame = async (
     },
     setReducedMotion: async (reduced: boolean) => {
       app.set_reduced_motion(reduced);
+    },
+    setStillBoard: async (still: boolean) => {
+      app.set_still_board(still);
+      backend?.setStill(still);
     },
     setCoarsePointer: async (coarse: boolean) => {
       app.set_coarse_pointer(coarse);
