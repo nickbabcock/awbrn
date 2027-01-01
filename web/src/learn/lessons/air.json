@@ -223,7 +223,11 @@
           "turn": "red"
         }
       },
-      "at": [[8, 3]]
+      "at": [[8, 3]],
+      "ask": {
+        "who": "eagle",
+        "text": "Fly both B-Copters over the mountains and Fire at the marked Artillery!"
+      }
     },
     {
       "id": "lift",
@@ -237,12 +241,20 @@
         },
         "min": 2
       },
-      "at": [[8, 2]]
+      "at": [[8, 2]],
+      "ask": {
+        "who": "eagle",
+        "text": "Load an Infantry onto the T-Copter, fly over the mountains, and Unload. Then fetch another!"
+      }
     },
     {
       "id": "lab",
       "text": "Capture Olaf's Lab",
-      "at": [[12, 3]]
+      "at": [[12, 3]],
+      "ask": {
+        "who": "eagle",
+        "text": "Get a foot soldier to Olaf's marked Lab and choose Capture!"
+      }
     }
   ],
   "moments": [

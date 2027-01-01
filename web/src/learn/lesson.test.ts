@@ -73,7 +73,13 @@ const LESSON = {
       text: "",
       when: { seen: { type: "unit-removed", of: "blue", kind: "tank" } },
     },
-    { id: "hold", text: "", by: 3, when: { day: 3, units: { army: "red" }, min: 2 } },
+    {
+      id: "hold",
+      text: "",
+      ask: line("hold it"),
+      by: 3,
+      when: { day: 3, units: { army: "red" }, min: 2 },
+    },
     { id: "hq", text: "" },
   ],
   moments: [
@@ -163,12 +169,12 @@ describe("a lesson's reports", () => {
     expect(texts(routed).at(-1)).toBe("routed");
   });
 
-  it("lets yesterday's words go on a new day, but for our last, which stand until the next", () => {
+  it("asks for the open goal again on a new day that brings no words", () => {
     const evening = hear(LESSON, killed, report(1, "1", [turn]));
     expect(standingWords(evening).near).toEqual([line("met")]);
     const quiet = hear(LESSON, evening, morning(2, [turn]));
     expect(standingWords(quiet).near).toEqual([]);
-    expect(standingVoices(quiet)).toEqual([line("met")]);
+    expect(standingVoices(LESSON, quiet)).toEqual([line("hold it")]);
   });
 
   it("marks the first order, then where a unit was lost until the turn ends", () => {
@@ -181,7 +187,9 @@ describe("a lesson's reports", () => {
     expect(marksOf(still, opened, idle)).toEqual([{ tile: [1, 1] }]);
     expect(marksOf(still, opened, { ...idle, unit: inHand })).toEqual([]);
 
-    const lost = hear(LESSON, killed, report(1, "0", [removed({ type: "friendly", unit: 2 })]));
+    const without = { units: [START[0]!, START[2]!] };
+    const loss = [removed({ type: "friendly", unit: 2 })];
+    const lost = hear(LESSON, killed, report(1, "0", loss, without));
     const mark = { tile: [2, 1], isLoss: true };
     expect(marksOf(LESSON, lost, idle)).toEqual([mark]);
     expect(marksOf(LESSON, hear(LESSON, lost, report(1, "1", [turn])), idle)).toEqual([]);
@@ -256,7 +264,7 @@ it.each(LESSONS.map((lesson) => [lesson.id, lesson] as const))(
     expect(ids).toEqual(expect.arrayContaining(named));
     expect(new Set(ids).size).toBe(ids.length);
 
-    const spoken = moments.flatMap(({ say }) => say.flat());
+    const spoken = [...goals.map(({ ask }) => ask), ...moments.flatMap(({ say }) => say.flat())];
     const known = coRoster.map(({ key }) => key);
     expect(spoken.filter(({ text, who }) => !text || !known.includes(who))).toEqual([]);
     expect(spoken.filter(({ text }) => text.length > 95)).toEqual([]);

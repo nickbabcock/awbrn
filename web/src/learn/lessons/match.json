@@ -78,7 +78,11 @@
   "goals": [
     {
       "id": "win",
-      "text": "Take his headquarters or destroy his army"
+      "text": "Take his headquarters or destroy his army",
+      "ask": {
+        "who": "nell",
+        "text": "Capture Olaf's headquarters or destroy his army. More cities mean more units!"
+      }
     }
   ],
   "moments": [
@@ -232,10 +236,6 @@
           {
             "who": "nell",
             "text": "Not on the roads, Olaf."
-          },
-          {
-            "who": "olaf",
-            "text": "Do not TELL them that!"
           }
         ]
       ]
@@ -316,6 +316,18 @@
           {
             "who": "nell",
             "text": "You lost a unit. I've lost plenty, and I'm the teacher! You can build another at your Base."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "Another one gone. Guard the cities you own, and build before you attack again."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "He has the upper hand today. Stay near your Base, heal in the cities, and make him come to you."
           }
         ]
       ]

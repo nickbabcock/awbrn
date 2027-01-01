@@ -64,13 +64,14 @@ export function standingWords({ log }: Standing) {
 
 /**
  * What stands to be read, in the order it was said. Where the enemy alone spoke last, what our
- * side said before stays: it may still be to do. So does its last word on a morning with no news.
+ * side said before stays: it may still be to do. On a morning with no news, the
+ * open goal is asked for again.
  */
-export function standingVoices(standing: Standing): readonly Line[] {
+export function standingVoices({ goals }: LessonFile, standing: Standing): readonly Line[] {
   const last = standing.log.at(-1) ?? [];
   if (last.length === 0) {
-    const ours = standing.log.findLast((lines) => !lines.every(isEnemys));
-    return ours?.filter((line) => !isEnemys(line)) ?? [];
+    const ask = goals[standing.met]?.ask;
+    return ask ? [ask] : [];
   }
   const { far, near } = standingWords(standing);
   return far.length < last.length ? last : [...near, ...far];

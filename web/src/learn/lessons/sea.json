@@ -201,7 +201,11 @@
         },
         "min": 2
       },
-      "at": [[10, 2]]
+      "at": [[10, 2]],
+      "ask": {
+        "who": "drake",
+        "text": "Load two soldiers onto the Black Boat, sail to the marked beach, and Unload both."
+      }
     },
     {
       "id": "armor",
@@ -215,12 +219,20 @@
         },
         "min": 1
       },
-      "at": [[10, 2]]
+      "at": [[10, 2]],
+      "ask": {
+        "who": "drake",
+        "text": "Move the Tank onto the Lander at a beach or Port, sail across, and Unload it."
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "at": [[13, 6]]
+      "at": [[13, 6]],
+      "ask": {
+        "who": "drake",
+        "text": "Get a foot soldier to Olaf's marked headquarters and choose Capture."
+      }
     }
   ],
   "moments": [
@@ -252,7 +264,7 @@
         [
           {
             "who": "drake",
-            "text": "The Black Boat holds two soldiers, so it's full! Sail to the far beach and Unload both."
+            "text": "That's two soldiers, so the Black Boat's full! Sail to the far beach, Unload, and pick a tile."
           }
         ]
       ]
@@ -506,6 +518,12 @@
           {
             "who": "drake",
             "text": "That unit's gone, I'm afraid. Our Base can build another, and a boat can bring it over."
+          }
+        ],
+        [
+          {
+            "who": "drake",
+            "text": "We're taking on water! Build at our Base, keep the boats together, and try again."
           }
         ]
       ]

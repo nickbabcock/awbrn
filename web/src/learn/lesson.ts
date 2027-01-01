@@ -88,6 +88,8 @@ export interface Goal {
   text: string;
   /** Without it, only winning the match meets it. */
   when?: Condition;
+  /** What to do for it, said again on a morning with no news. */
+  ask: Line;
   /** What it is about on the board, each marked until a unit of the player's stands there. */
   at?: readonly At[];
   /** The last day it is worth meeting on. The next goal then takes its place. */
@@ -278,13 +280,16 @@ export function marksOf(
     // From there on the board shows the way itself.
     return menu || same(found.location.position, tile) ? [] : [{ tile }];
   }
-  if (fell) return [{ tile: fell, isLoss: true }];
   const isHeld = (tile: At) =>
     board?.units.some(
       ({ location, owner }) =>
         isPlayers(owner) && location.type === "board" && same(location.position, tile),
     );
-  return (lesson.goals[met]?.at ?? []).filter((tile) => !isHeld(tile)).map((tile) => ({ tile }));
+  const goal = lesson.goals[met]?.at ?? [];
+  return [
+    ...(fell ? [{ tile: fell, isLoss: true }] : []),
+    ...goal.filter((tile) => !(fell && same(tile, fell))).map((tile) => ({ tile })),
+  ].filter(({ tile }) => !isHeld(tile));
 }
 
 const same = (a: At, b: At) => a[0] === b[0] && a[1] === b[1];

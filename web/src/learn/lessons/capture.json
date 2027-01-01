@@ -202,12 +202,20 @@
             }
           }
         ]
+      },
+      "ask": {
+        "who": "sami",
+        "text": "Own three cities. Then select our empty Base and build a unit."
       }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "at": [[10, 0]]
+      "at": [[10, 0]],
+      "ask": {
+        "who": "sami",
+        "text": "Send a foot soldier to Olaf's marked headquarters, with Tanks in front, and choose Capture."
+      }
     }
   ],
   "moments": [

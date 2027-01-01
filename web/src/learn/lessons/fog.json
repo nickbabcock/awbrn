@@ -154,6 +154,10 @@
           "by": "red",
           "byKind": "artillery"
         }
+      },
+      "ask": {
+        "who": "sonja",
+        "text": "Climb the mountain with an Infantry to find an enemy. Then Fire the Artillery from where it is."
       }
     },
     {
@@ -167,12 +171,20 @@
         },
         "times": 3
       },
-      "at": [[4, 3]]
+      "at": [[4, 3]],
+      "ask": {
+        "who": "sonja",
+        "text": "Look with a foot soldier, then shoot with the Artillery. Let them come to us."
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "at": [[12, 1]]
+      "at": [[12, 1]],
+      "ask": {
+        "who": "sonja",
+        "text": "Send the Recon ahead to look, then capture Olaf's marked headquarters on foot."
+      }
     }
   ],
   "moments": [

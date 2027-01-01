@@ -220,6 +220,10 @@
           "type": "combat-engaged",
           "by": "red"
         }
+      },
+      "ask": {
+        "who": "nell",
+        "text": "Attack the Infantry by the bridge. Stop a Tank beside it and choose Fire."
       }
     },
     {
@@ -238,7 +242,11 @@
         [2, 3],
         [4, 3],
         [4, 5]
-      ]
+      ],
+      "ask": {
+        "who": "nell",
+        "text": "Capture two of the marked cities. Choose Capture with the same soldier each day."
+      }
     },
     {
       "id": "bridges",
@@ -267,6 +275,10 @@
             "min": 1
           }
         ]
+      },
+      "ask": {
+        "who": "nell",
+        "text": "On day 6, we need a unit on both bridges. Until then, fight from the cities and heal."
       }
     }
   ],
@@ -374,6 +386,20 @@
       ]
     },
     {
+      "id": "today",
+      "when": {
+        "day": 6
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Day 6 is here! Put one unit on each marked bridge, and we win!"
+          }
+        ]
+      ]
+    },
+    {
       "id": "hurt",
       "when": {
         "seen": {
@@ -439,7 +465,7 @@
         [
           {
             "who": "nell",
-            "text": "Two cities are ours, and hurt units heal there! Now put a unit on each marked bridge."
+            "text": "Two cities are ours! Fight from there, and hurt units heal. On day 6, we need both bridges!"
           }
         ]
       ]
@@ -496,6 +522,23 @@
       ]
     },
     {
+      "id": "short",
+      "when": {
+        "units": {
+          "army": "red"
+        },
+        "max": 1
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "We're one unit short for two bridges! Destroy every unit Olaf has left, and we still win."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell",
       "when": {
         "seen": {
@@ -515,6 +558,12 @@
           {
             "who": "nell",
             "text": "That unit is gone, but we can still win! Keep the others close together."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "Another unit gone. Pull the others back to a city and heal. There's no rush!"
           }
         ]
       ]
@@ -553,7 +602,7 @@
         [
           {
             "who": "nell",
-            "text": "Never mind the village. Let's take the river! Put one unit on each bridge."
+            "text": "Never mind the village. Be on both marked bridges on day 6, and we win!"
           }
         ]
       ]

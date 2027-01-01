@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 import { useReplayRunner } from "#/engine/runtime_context.tsx";
-import { MatchNotice } from "#/matches/components/MatchFrame.tsx";
+import { MatchNotice, useMatchMode } from "#/matches/components/MatchFrame.tsx";
 import { GoKey } from "#/matches/components/MatchKeys.tsx";
 import { LocalBoard, useAsk } from "#/matches/components/LocalBoard.tsx";
 import { BackKey } from "#/ui/BackKey.tsx";
@@ -43,10 +43,13 @@ export function LessonScreen({
   const isTurn = standing.board?.turn.active_player === String(PLAYER);
   const isLost = standing.end === "lost";
 
+  const isSide = useMatchMode() === "side";
+  const goal = <GoalLine goals={goals} standing={standing} />;
   const dialog = (
     <Dialog
-      // In the enemy's turn, and on a morning with no news, what was said is old.
-      isPast={standing.end === null && (!isTurn || standing.log.at(-1)?.length === 0)}
+      // What was asked cannot be done in the enemy's turn.
+      isPast={!isTurn && standing.end === null}
+      lesson={lesson}
       standing={standing}
     />
   );
@@ -61,7 +64,9 @@ export function LessonScreen({
       isOver={standing.end !== null}
       hasNext={false}
       lost="The lesson starts again."
-      near={<GoalLine goals={goals} standing={standing} />}
+      // A phone on its side has no room for it under the power key.
+      near={isSide ? <></> : goal}
+      far={isSide ? <div data-army="os">{goal}</div> : undefined}
       onOrder={play.order}
       overlay={
         isWon ? (

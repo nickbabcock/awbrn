@@ -238,7 +238,11 @@
           }
         ]
       },
-      "by": 1
+      "by": 1,
+      "ask": {
+        "who": "grit",
+        "text": "Fire the Artillery at that Tank from afar. If it's still standin', send in the Mech."
+      }
     },
     {
       "id": "pass",
@@ -254,6 +258,10 @@
           "in": [0, 3, 4, 7]
         },
         "max": 0
+      },
+      "ask": {
+        "who": "grit",
+        "text": "Keep a soldier on each marked space until day 4, and let the Artillery do the work."
       }
     },
     {
@@ -269,12 +277,20 @@
           [9, 2]
         ],
         "atLeast": 1
+      },
+      "ask": {
+        "who": "grit",
+        "text": "Fire at a marked seam till it breaks. Artillery can hit it from two or three spaces off."
       }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "at": [[12, 4]]
+      "at": [[12, 4]],
+      "ask": {
+        "who": "grit",
+        "text": "Get a foot soldier to Olaf's marked headquarters and choose Capture. Tanks go first."
+      }
     }
   ],
   "moments": [

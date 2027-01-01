@@ -252,6 +252,10 @@
           "kind": ["tank", "mech"]
         },
         "times": 2
+      },
+      "ask": {
+        "who": "jess",
+        "text": "Move the APC beside the stranded units and choose Supply."
       }
     },
     {
@@ -265,7 +269,15 @@
           "hp": 71
         },
         "min": 2
-      }
+      },
+      "ask": {
+        "who": "jess",
+        "text": "We need two Tanks at 8 HP. Leave them on our marked cities overnight, or Join two."
+      },
+      "at": [
+        [2, 3],
+        [1, 6]
+      ]
     },
     {
       "id": "depot",
@@ -279,6 +291,10 @@
           [11, 2],
           [11, 6]
         ]
+      },
+      "ask": {
+        "who": "jess",
+        "text": "Capture both marked cities. To ride the APC, a soldier moves onto it and chooses Load."
       }
     }
   ],
@@ -298,28 +314,6 @@
       ]
     },
     {
-      "id": "full",
-      "when": {
-        "seen": {
-          "type": "unit-changed",
-          "reason": "unit-supply",
-          "of": "red"
-        }
-      },
-      "say": [
-        [
-          {
-            "who": "jess",
-            "text": "Every unit beside it is full, just how I like it! An APC doesn't restore HP, though."
-          },
-          {
-            "who": "andy",
-            "text": "So it's a lunch truck for Tanks!"
-          }
-        ]
-      ]
-    },
-    {
       "id": "mend",
       "when": {
         "goal": "fuel"
@@ -327,12 +321,12 @@
       "say": [
         [
           {
-            "who": "jess",
-            "text": "I won't send out dented Tanks! A night on our city gives one 2 HP back."
+            "who": "andy",
+            "text": "So the APC is a lunch truck for Tanks!"
           },
           {
             "who": "jess",
-            "text": "Or drive one onto another and choose Join. They become one strong Tank."
+            "text": "Yes, and it can't fix dents. For HP, leave a Tank on our marked city overnight. Or Join two!"
           }
         ]
       ]
@@ -386,7 +380,38 @@
         [
           {
             "who": "jess",
-            "text": "Two Tanks are fit. I checked every bolt! Capture Olaf's cities. The APC can carry a soldier."
+            "text": "Two Tanks are fit. I checked every bolt! Capture Olaf's cities. Soldiers can Load onto the APC."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "tank"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We lost a unit. Hurt units do less damage, so nobody goes out before repairs. My rules!"
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "That unit is gone. Check the others before you go on: fuel, ammo and HP."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "We keep losing units! Bring the hurt ones home to our cities, and go out together."
           }
         ]
       ]
@@ -515,31 +540,6 @@
           {
             "who": "jess",
             "text": "We have no soldiers left to capture with. Destroy every unit Olaf has. That wins too."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "fell",
-      "when": {
-        "seen": {
-          "type": "unit-removed",
-          "of": "red",
-          "kind": ["infantry", "mech", "tank"],
-          "reason": ["combat", "combat-counter"]
-        }
-      },
-      "say": [
-        [
-          {
-            "who": "jess",
-            "text": "We lost a unit. Hurt units do less damage, so nobody goes out before repairs. My rules!"
-          }
-        ],
-        [
-          {
-            "who": "jess",
-            "text": "That unit is gone. Check the others before you go on: fuel, ammo and HP."
           }
         ]
       ]
