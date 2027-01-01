@@ -114,7 +114,7 @@ export function LocalBoard({
   dockEnd?: ReactNode;
   /** Why there is no board. */
   failure?: ReactNode;
-  /** What stands under the far army on a desktop. */
+  /** What stands under the far army, off an upright phone. */
   far?: ReactNode;
   /** What stands under the board off an upright phone, `FOOT_TALL` high on a desktop. */
   foot?: ReactNode;
@@ -363,12 +363,8 @@ export function LocalBoard({
       viewerTeam={viewerTeam}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : (
-        <>
-          <TileWindow />
-          {far}
-        </>
-      )}
+      {isPhone ? null : <TileWindow />}
+      {far}
     </ArmySide>
   );
 
