@@ -397,7 +397,7 @@ fn optional_faction_code<'de, D>(deserializer: D) -> Result<Option<PlayerFaction
 where
     D: serde::Deserializer<'de>,
 {
-    let code = Option::<String>::deserialize(deserializer)?;
+    let code = optional_text(deserializer)?;
     code.map(|code| {
         PlayerFaction::from_country_code(&code)
             .ok_or_else(|| serde::de::Error::custom(format!("unknown country code: {code}")))
@@ -405,8 +405,7 @@ where
     .transpose()
 }
 
-/// A building owner. A neutral building that is being captured records an
-/// empty string.
+/// A building owner. A neutral building can record an empty string.
 fn optional_player_id<'de, D>(deserializer: D) -> Result<Option<AwbwGamePlayerId>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -481,5 +480,31 @@ mod tests {
         assert!(planner.units.is_empty());
         assert_eq!(planner.buildings.len(), 1);
         assert_eq!((planner.buildings[0].x, planner.buildings[0].y), (0, 1));
+    }
+
+    #[test]
+    fn a_neutral_building_can_record_an_empty_owner() {
+        let planner = MovePlanner::from_slice(
+            br#"{
+                "unitsState": [],
+                "buildingsState": {"35": {"14": {
+                    "buildings_id": 7,
+                    "terrain_id": 35,
+                    "buildings_x": 35,
+                    "buildings_y": 14,
+                    "buildings_capture": 4,
+                    "buildings_players_id": "",
+                    "countries_code": "",
+                    "buildings_team": ""
+                }}}
+            }"#,
+        )
+        .unwrap();
+        let building = &planner.buildings[0];
+        assert_eq!(building.capture, 4);
+        assert_eq!(building.players_id, None);
+        assert_eq!(building.faction, None);
+        assert_eq!(building.team, None);
+        assert!(planner.players().is_empty());
     }
 }
