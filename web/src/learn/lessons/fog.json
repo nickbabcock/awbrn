@@ -433,6 +433,24 @@
       ]
     },
     {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We have no soldiers left to capture with. Destroying every enemy unit also wins."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell2",
       "when": {
         "seen": {
@@ -491,18 +509,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "sonja",
-            "text": "That order is undone. You still remember what you saw, though. I'd call that research."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

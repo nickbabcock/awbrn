@@ -4,9 +4,10 @@ import type { LessonReport, ObservedEvent, ObservedUnit, UnitKind } from "#/wasm
 import {
   hear,
   holds,
-  markOf,
+  marksOf,
   OPENING,
-  takeBack,
+  progressOf,
+  startAgain,
   watch,
   type Doing,
   type LessonFile,
@@ -146,7 +147,7 @@ describe("a lesson's reports", () => {
     const loss = report(2, "1", [removed({ type: "friendly", unit: 2 })], { outcome: "lost" });
     const lost = hear(LESSON, killed, loss);
     expect([lost.end, texts(lost).at(-1)]).toEqual(["lost", "lost+ha"]);
-    const back = takeBack(LESSON, killed, lost, "back-day");
+    const back = startAgain(LESSON, killed, lost);
     expect([back.end, back.met]).toEqual([null, 1]);
     expect(texts(hear(LESSON, back, loss)).at(-1)).toBe("lost again");
   });
@@ -172,20 +173,38 @@ describe("a lesson's reports", () => {
   it("marks the first order, then where a unit was lost until the turn ends", () => {
     const idle: Doing = { menu: null, refused: null, unit: null };
     const inHand = { unit: "tank", position: { x: 1, y: 1 } } as const;
-    expect(markOf(LESSON, opened, idle)).toEqual({ tile: [1, 1] });
-    expect(markOf(LESSON, opened, { ...idle, unit: inHand })).toEqual({ tile: [3, 1] });
+    expect(marksOf(LESSON, opened, idle)).toEqual([{ tile: [1, 1] }]);
+    expect(marksOf(LESSON, opened, { ...idle, unit: inHand })).toEqual([{ tile: [3, 1] }]);
     // One to fire from where it stands is marked until it is in hand.
     const still = { ...LESSON, marks: [{ unit: 1, tile: [1, 1] }] } as LessonFile;
-    expect(markOf(still, opened, idle)).toEqual({ tile: [1, 1] });
-    expect(markOf(still, opened, { ...idle, unit: inHand })).toBeNull();
+    expect(marksOf(still, opened, idle)).toEqual([{ tile: [1, 1] }]);
+    expect(marksOf(still, opened, { ...idle, unit: inHand })).toEqual([]);
 
     const lost = hear(LESSON, killed, report(1, "0", [removed({ type: "friendly", unit: 2 })]));
     const mark = { tile: [2, 1], isLoss: true };
-    expect(markOf(LESSON, lost, idle)).toEqual(mark);
-    const back = takeBack(LESSON, killed, lost, "back");
-    expect(markOf(LESSON, back, idle)).toEqual(mark);
-    expect(markOf(LESSON, hear(LESSON, back, report(1, "1", [turn])), idle)).toBeNull();
-    expect(markOf(LESSON, takeBack(LESSON, killed, lost, "back-day"), idle)).toBeNull();
+    expect(marksOf(LESSON, lost, idle)).toEqual([mark]);
+    expect(marksOf(LESSON, hear(LESSON, lost, report(1, "1", [turn])), idle)).toEqual([]);
+    expect(marksOf(LESSON, startAgain(LESSON, killed, lost), idle)).toEqual([]);
+  });
+
+  it("marks what the goal is about until the player stands there, and counts all its parts", () => {
+    const at = [
+      [1, 1],
+      [4, 1],
+    ] as const;
+    const when = {
+      all: [
+        { own: [[0, 0]] as const, atLeast: 1 },
+        { units: { army: "red" }, min: 2 },
+        { units: { army: "blue" }, max: 0 },
+      ],
+    } as const;
+    const goal = { id: "two", text: "", at, when, hints: [] };
+    const two = { ...LESSON, marks: [], goals: [goal] };
+    expect(marksOf(two, opened, { menu: null, refused: null, unit: null })).toEqual([
+      { tile: [4, 1] },
+    ]);
+    expect(progressOf(goal, opened)).toEqual({ done: 2, of: 3 });
   });
 
   it("tells a unit the boat will not take from one that is only too far away", () => {
@@ -230,7 +249,7 @@ it.each(LESSONS.map((lesson) => [lesson.id, lesson] as const))(
       "win",
       "exit",
       "lost-match",
-      "back",
+      "again",
       ...goals.flatMap(({ by, id }) => (by ? [`late-${id}`] : [])),
     ];
     expect(ids).toEqual(expect.arrayContaining(named));

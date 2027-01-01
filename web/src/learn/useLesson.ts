@@ -17,7 +17,6 @@ export function useLesson(runner: GameRunner, lesson: LessonFile) {
     ...play,
     order: useCallback(async (command: PlayerCommand) => opened.current?.order(command), []),
     giveHint: () => opened.current?.giveHint(),
-    takeBack: () => opened.current?.takeBack(),
     tryAgain: () => opened.current?.tryAgain(),
   };
 }

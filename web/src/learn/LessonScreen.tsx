@@ -8,7 +8,6 @@ import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { css } from "#styled/css";
-import { HStack } from "#styled/jsx";
 import {
   armyOf,
   ENEMY,
@@ -19,7 +18,7 @@ import {
   standingWords,
   useGuideAnnouncer,
 } from "./Guide.tsx";
-import { lastTile, markOf, PLAYER, type LessonFile, type Standing } from "./lesson.ts";
+import { lastTile, marksOf, PLAYER, type LessonFile, type Standing } from "./lesson.ts";
 import { BoardWave, TileMark } from "./TileMark.tsx";
 import { useBeat } from "./useBeat.ts";
 import { useLesson } from "./useLesson.ts";
@@ -43,7 +42,7 @@ export function LessonScreen({
   const play = useLesson(runner, lesson);
   const { doing, standing } = play;
   const words = standingWords(standing);
-  const mark = play.isGiving ? null : markOf(lesson, standing, doing);
+  const marks = play.isGiving ? [] : marksOf(lesson, standing, doing);
   useGuideAnnouncer(lesson, standing);
 
   const isWon = standing.end === "won";
@@ -56,29 +55,18 @@ export function LessonScreen({
   const { goals, setup, speaker } = lesson;
   const isTurn = standing.board?.turn.active_player === String(PLAYER);
   const isLost = standing.end === "lost";
-  const canTakeBack = (isTurn || isLost) && play.entries.length > 0;
   const outline = css.raw(quietKey.outline, styles.key);
   const hasHints = !isLost && (goals[standing.met]?.hints.length ?? 0) > 0;
-  const keys = isWon ? null : (
-    <HStack gap="1.5">
-      {hasHints ? (
-        <Button
-          isDisabled={!isTurn}
-          label="Hint"
-          onClick={play.giveHint}
-          variant="secondary"
-          css={outline}
-        />
-      ) : null}
+  const keys =
+    isWon || !hasHints ? null : (
       <Button
-        isDisabled={!canTakeBack}
-        label="Take back"
-        onClick={play.takeBack}
+        isDisabled={!isTurn}
+        label="Hint"
+        onClick={play.giveHint}
         variant="secondary"
         css={outline}
       />
-    </HStack>
-  );
+    );
 
   return (
     <LocalBoard
@@ -97,9 +85,9 @@ export function LessonScreen({
       overlay={
         isWon ? (
           <BoardWave from={lastTile(standing)} size={[setup.map.width, setup.map.height]} />
-        ) : mark ? (
-          <TileMark {...mark} />
-        ) : null
+        ) : (
+          marks.map((mark) => <TileMark key={mark.tile.join()} {...mark} />)
+        )
       }
       runner={runner}
       scoreline={<Band lesson={lesson} standing={standing} />}
@@ -122,11 +110,10 @@ export function LessonScreen({
 function Band({ lesson, standing }: { lesson: LessonFile; standing: Standing }) {
   const { log } = standing;
   // Yesterday's last words stand until there are others.
-  const { far, near } = standingWords({
-    ...standing,
-    log: log.slice(0, log.findLastIndex((lines) => lines.length > 0) + 1),
-  });
-  const lines = [...near, ...far];
+  const spoken = log.slice(0, log.findLastIndex((lines) => lines.length > 0) + 1);
+  const { far, near } = standingWords({ ...standing, log: spoken });
+  // In the order they were said: the enemy's alone answer what stands on our side.
+  const lines = far.length === spoken.at(-1)?.length ? [...near, ...far] : (spoken.at(-1) ?? []);
   const who = lines[0]?.who ?? lesson.speaker;
   return (
     <div data-army="os" className={css({ backgroundColor: "ink.900" })}>

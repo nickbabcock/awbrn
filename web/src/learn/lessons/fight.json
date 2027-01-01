@@ -275,7 +275,11 @@
     },
     {
       "id": "bridges",
-      "text": "Hold both bridges on day 6 or later",
+      "text": "Have a unit on each bridge on day 6 or later",
+      "at": [
+        [7, 4],
+        [7, 7]
+      ],
       "when": {
         "all": [
           {
@@ -338,6 +342,23 @@
       ]
     },
     {
+      "id": "forecast",
+      "when": {
+        "doing": {
+          "moved": true,
+          "foe": [1, 1]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "See the numbers? First, the damage we'd do, out of 100. Take is the damage we'd get back."
+          }
+        ]
+      ]
+    },
+    {
       "id": "counter",
       "when": {
         "seen": {
@@ -395,21 +416,7 @@
         [
           {
             "who": "olaf",
-            "text": "So, NELL has a new student! My whole army is coming for that village!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "forecast",
-      "when": {
-        "day": 2
-      },
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "Before you Fire, look at the forecast. It shows how much each side will lose."
+            "text": "So, NELL has a new student! HALF my army is coming! The rest cannot find their boots!"
           }
         ]
       ]
@@ -427,7 +434,7 @@
         [
           {
             "who": "nell",
-            "text": "Oh dear, that unit is hurt! The number is its HP. With less HP, it does less damage."
+            "text": "Oh dear, that unit is hurt! The number is its HP, out of 10. With less HP, it does less damage."
           }
         ]
       ]
@@ -480,7 +487,7 @@
         [
           {
             "who": "nell",
-            "text": "Two cities are ours, and hurt units heal there! Now hold both bridges on day 6 or later."
+            "text": "Two cities are ours, and hurt units heal there! Now put a unit on each marked bridge."
           }
         ]
       ]
@@ -555,7 +562,7 @@
         [
           {
             "who": "nell",
-            "text": "That unit is gone. If you'd like another try, press Take back. I won't tell a soul!"
+            "text": "That unit is gone, but we can still win! Keep the others close together."
           }
         ]
       ]
@@ -611,18 +618,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "That order is undone. It's our little secret."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

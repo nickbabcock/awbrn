@@ -180,7 +180,7 @@
   "goals": [
     {
       "id": "town",
-      "text": "Own three cities and build a unit",
+      "text": "Own 3 cities and build 1 unit",
       "when": {
         "all": [
           {
@@ -226,6 +226,7 @@
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
+      "at": [[10, 0]],
       "hints": [
         {
           "say": [
@@ -257,7 +258,7 @@
         [
           {
             "who": "sami",
-            "text": "Cities pay us every day! Move the marked Infantry onto the city ahead and choose Capture."
+            "text": "Cities pay us! Select the marked Infantry, go to the marked city, and choose Capture."
           },
           {
             "who": "nell",
@@ -334,7 +335,7 @@
         [
           {
             "who": "sami",
-            "text": "Our Base builds units! Select it while it's empty, and pick one we can afford."
+            "text": "Our Base builds units! Select it while it's empty. An Infantry is cheap, and it can capture."
           }
         ]
       ]
@@ -356,7 +357,7 @@
         [
           {
             "who": "sami",
-            "text": "City captured! It pays us 1,000 every morning. Let's own three!"
+            "text": "City captured! It pays 1,000 a day, and so do our Base and headquarters. Let's own three!"
           }
         ]
       ]
@@ -388,7 +389,7 @@
         [
           {
             "who": "sami",
-            "text": "Three cities! Now capture Olaf's headquarters, and we win at once."
+            "text": "Three cities! The marked building is Olaf's headquarters. Capture it, and we win at once."
           }
         ]
       ]
@@ -464,7 +465,7 @@
         [
           {
             "who": "sami",
-            "text": "Still a Tank! Send an Infantry or a Mech. Andy asks me this every time."
+            "text": "A Tank can't capture. But if it stands on Olaf's Base, he can't build there. Clever, no?"
           }
         ]
       ]
@@ -522,18 +523,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "sami",
-            "text": "That order is undone. Carry on, soldier!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

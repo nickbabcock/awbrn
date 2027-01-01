@@ -253,7 +253,7 @@
           "say": [
             {
               "who": "andy",
-              "text": "Press Hyper Repair! Every hurt unit gets up to 2 HP back, and every unit hits harder."
+              "text": "Press the power button! Every hurt unit gets up to 2 HP back, and every unit hits harder."
             }
           ]
         },
@@ -270,6 +270,10 @@
     {
       "id": "tower",
       "text": "Capture a Com Tower to hit harder",
+      "at": [
+        [9, 2],
+        [8, 7]
+      ],
       "when": {
         "own": [
           [9, 2],
@@ -331,7 +335,7 @@
         [
           {
             "who": "andy",
-            "text": "Everybody's banged up! Press Hyper Repair, and every unit gets up to 2 HP back!"
+            "text": "Everybody's banged up! Press the power button! Hyper Repair gives every unit up to 2 HP back!"
           }
         ]
       ]
@@ -389,7 +393,7 @@
         [
           {
             "who": "andy",
-            "text": "Let's capture a Com Tower! With one, all our units attack 10 percent harder."
+            "text": "Let's capture a marked Com Tower! With one, all our units attack 10 percent harder."
           }
         ]
       ]
@@ -409,6 +413,31 @@
       ]
     },
     {
+      "id": "save",
+      "when": {
+        "all": [
+          {
+            "goal": "power"
+          },
+          {
+            "day": 2
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "3 stars pay for Hyper Repair. All 6 pay for Hyper Upgrade, and that's up to 5 HP back!"
+          },
+          {
+            "who": "max",
+            "text": "I never save up! If your units are hurt, use the small one!"
+          }
+        ]
+      ]
+    },
+    {
       "id": "olaf",
       "when": {
         "day": 3
@@ -417,7 +446,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have a power meter too! When mine is ready, it will SNOW!"
+            "text": "My Tanks are coming! And when MY power meter is full, it will SNOW!"
           }
         ]
       ]
@@ -585,18 +614,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "andy",
-            "text": "Whoa, that order's undone! The meter went back, too!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

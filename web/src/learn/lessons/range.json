@@ -253,7 +253,11 @@
     },
     {
       "id": "pass",
-      "text": "Keep the pass clear on day 4 or later",
+      "text": "Keep Olaf out of the gap until day 4",
+      "at": [
+        [4, 4],
+        [4, 5]
+      ],
       "when": {
         "day": 4,
         "units": {
@@ -285,6 +289,10 @@
     {
       "id": "seam",
       "text": "Break a pipe seam",
+      "at": [
+        [9, 2],
+        [9, 5]
+      ],
       "when": {
         "broken": [
           [9, 5],
@@ -378,7 +386,7 @@
         [
           {
             "who": "grit",
-            "text": "A big MD Tank's comin'. Block that gap with two soldiers, and let our Artillery hit it."
+            "text": "A big MD Tank's comin'. Put a soldier on each marked space, and let our Artillery hit it."
           }
         ]
       ]
@@ -389,7 +397,7 @@
         [
           {
             "who": "grit",
-            "text": "A big MD Tank's comin'. Block that gap with two soldiers. Our Artillery shoots over 'em."
+            "text": "A big MD Tank's comin'. Put a soldier on each marked space. Our Artillery shoots over 'em."
           }
         ]
       ]
@@ -427,7 +435,7 @@
         [
           {
             "who": "grit",
-            "text": "That pipe blocks everything, but its two seams can break. Fire at one like it's a unit."
+            "text": "Half his army's stuck behind that pipe. Its marked seams can break, so fire at one!"
           }
         ]
       ]
@@ -445,7 +453,7 @@
         [
           {
             "who": "grit",
-            "text": "A seam's as tough as a Neo Tank on a road, and that's one heavy tank. Keep firin'!"
+            "text": "A seam's as tough as a Neo Tank on a road, and that's a giant tank. Give it a few more hits!"
           }
         ]
       ]
@@ -594,6 +602,24 @@
       ]
     },
     {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "No soldiers left to capture with. Then destroy every unit Olaf's got. That wins too."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell",
       "when": {
         "seen": {
@@ -607,7 +633,7 @@
         [
           {
             "who": "grit",
-            "text": "We lost a unit. Fill that gap before somethin' drives through it."
+            "text": "We lost a unit. It happens, partner. Keep the others close to the Artillery."
           }
         ],
         [
@@ -647,18 +673,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "grit",
-            "text": "That order never happened. Scratch your chin, and try again."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

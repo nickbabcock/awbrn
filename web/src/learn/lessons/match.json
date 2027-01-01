@@ -143,7 +143,7 @@
         [
           {
             "who": "max",
-            "text": "Not a Tank? Fine. Foot soldiers capture cities, and cities pay for Tanks!"
+            "text": "Not a Tank? Fine! Just remember, Infantry and Mechs capture the cities that PAY for Tanks!"
           }
         ]
       ]
@@ -206,7 +206,7 @@
         [
           {
             "who": "sami",
-            "text": "You own four of these eight cities! That's 4,000 a day. Chocolate for everyone!"
+            "text": "You own four of these eight cities! Each pays 1,000 a day. Chocolate for everyone!"
           },
           {
             "who": "olaf",
@@ -242,6 +242,24 @@
       ]
     },
     {
+      "id": "mega",
+      "when": {
+        "units": {
+          "army": "blue",
+          "kind": "mega-tank"
+        },
+        "min": 1
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "That's a MEGA TANK! Even I'm scared! Hit it with Artillery, then everybody at once!"
+          }
+        ]
+      ]
+    },
+    {
       "id": "half",
       "when": {
         "all": [
@@ -260,7 +278,7 @@
         [
           {
             "who": "grit",
-            "text": "Olaf's almost out of units, partner. I'd like to be home for supper."
+            "text": "Olaf's runnin' low on units, partner. I'd like to be home for supper."
           }
         ]
       ]
@@ -279,7 +297,7 @@
         [
           {
             "who": "olaf",
-            "text": "A soldier is capturing my headquarters! Grit, wake UP!"
+            "text": "A soldier is capturing my headquarters! Guards, wake UP!"
           }
         ]
       ]
@@ -298,7 +316,7 @@
         [
           {
             "who": "nell",
-            "text": "You lost a unit, and that happens in every match. Keep building at your Base."
+            "text": "You lost a unit, and that happens in every match. You can build another at your Base."
           }
         ]
       ]
@@ -329,18 +347,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "That order is undone. Olaf didn't notice, he's polishing his boots."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {
@@ -356,7 +363,7 @@
         [
           {
             "who": "nell",
-            "text": "You did it without any hints! You're ready for real people now."
+            "text": "You beat a whole army on your own! You're ready for real people now."
           }
         ]
       ]

@@ -6,7 +6,7 @@ import {
   hear,
   hint,
   OPENING,
-  takeBack,
+  startAgain,
   watch,
   type Doing,
   type LessonFile,
@@ -27,15 +27,14 @@ export type LessonRunner = Pick<
 export interface Play {
   standing: Standing;
   doing: Doing;
-  /** How it stood before each order that can be taken back. */
-  entries: readonly Entry[];
   /** An order is given, and the board has not come to rest on it. */
   isGiving: boolean;
   boardCount: number;
   failure: string | null;
 }
 
-export interface Entry {
+/** How the lesson stood before the first order of a day. */
+interface Morning {
   day: number;
   position: number;
   standing: Standing;
@@ -44,7 +43,6 @@ export interface Entry {
 export const NEW_PLAY: Play = {
   standing: OPENING,
   doing: { menu: null, refused: null, unit: null },
-  entries: [],
   isGiving: false,
   boardCount: 0,
   failure: null,
@@ -65,13 +63,7 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
   // The only report heard next, once the board goes back to it.
   let awaited: number | null = null;
   let scripted = 0;
-  // Lets the order held behind the one being given go, if it still may.
-  let release: ((mayGo: boolean) => void) | null = null;
-  const settle = (mayGo: boolean) => {
-    set({ isGiving: false });
-    release?.(mayGo);
-    release = null;
-  };
+  let mornings: readonly Morning[] = [];
 
   const playEnemy = (day: number) => {
     const script = day === 1 ? lesson.firstDay : undefined;
@@ -83,8 +75,7 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
     awaited = null;
     report = next;
     const standing = hear(lesson, play.standing, next);
-    set({ standing });
-    settle(standing.end === null && next.isPlayerTurn);
+    set({ isGiving: false, standing });
     if (standing.end === null && !next.isPlayerTurn && !next.isPlaying) {
       playEnemy(next.observation.turn.day).catch(fail);
     }
@@ -131,53 +122,36 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
     if (outcome.kind === "opened") set({ boardCount: play.boardCount + 1 });
   });
 
-  const goBack = (at: number, cue: "back" | "back-day") => {
-    const entry = play.entries[at];
-    if (!entry) return;
-    awaited = entry.position;
-    set({
-      entries: play.entries.slice(0, at),
-      standing: takeBack(lesson, entry.standing, play.standing, cue),
-    });
-    settle(false);
-    runner.returnLesson(entry.position).accepted.catch(fail);
-  };
-
   return {
-    /** An order given before the last one's report waits for it, so each can be taken back alone. */
     order: async (command: PlayerCommand) => {
-      if (release) return runner.rejectPendingCommand();
-      const mayGo = play.isGiving
-        ? await new Promise<boolean>((resolve) => (release = resolve))
-        : awaited === null;
-      if (!mayGo || !report?.isPlayerTurn || play.standing.end !== null) {
+      if (awaited !== null || !report?.isPlayerTurn || play.standing.end !== null) {
         return runner.rejectPendingCommand();
       }
-      const { entries, standing } = play;
       const { observation, position } = report;
-      if (command.type === "endTurn") scripted = 0;
-      set({
-        entries: [...entries, { day: observation.turn.day, position, standing }],
-        isGiving: true,
-      });
+      const { day } = observation.turn;
+      if (mornings.at(-1)?.day !== day) {
+        mornings = [...mornings, { day, position, standing: play.standing }];
+      }
+      set({ isGiving: true });
       try {
         await runner.lessonOrder(command);
       } catch (cause) {
-        set({ entries });
-        settle(true);
+        set({ isGiving: false });
         throw cause;
       }
     },
     giveHint: () => set({ standing: hint(lesson, play.standing) }),
-    takeBack: () => goBack(play.entries.length - 1, "back"),
     /** To the morning of the day the open goal began. */
     tryAgain: () => {
-      const { entries, standing } = play;
-      const began = entries.find((entry) => entry.standing.met === standing.met) ?? entries.at(-1);
-      goBack(
-        entries.findIndex(({ day }) => day === began?.day),
-        "back-day",
-      );
+      const { standing } = play;
+      const at = mornings.findLastIndex(({ day }) => day <= standing.began);
+      const morning = mornings[at];
+      if (!morning) return;
+      mornings = mornings.slice(0, at);
+      awaited = morning.position;
+      scripted = 0;
+      set({ isGiving: false, standing: startAgain(lesson, morning.standing, standing) });
+      runner.returnLesson(morning.position).accepted.catch(fail);
     },
     close: () => {
       isOpen = false;

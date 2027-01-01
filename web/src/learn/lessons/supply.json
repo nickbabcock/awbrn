@@ -308,6 +308,10 @@
     {
       "id": "depot",
       "text": "Capture both of Olaf's cities",
+      "at": [
+        [11, 2],
+        [11, 6]
+      ],
       "when": {
         "own": [
           [11, 2],
@@ -345,7 +349,7 @@
         [
           {
             "who": "jess",
-            "text": "These units ran out of fuel and ammo. Move the marked APC beside them and choose Supply."
+            "text": "Four of our units ran out of fuel or ammo. Move the marked APC beside them and choose Supply."
           }
         ]
       ]
@@ -439,7 +443,7 @@
         [
           {
             "who": "jess",
-            "text": "Two Tanks are fit to fight! Now capture both of Olaf's cities."
+            "text": "Two Tanks are fit to fight! Now capture both of Olaf's cities. The APC can carry a soldier."
           }
         ]
       ]
@@ -555,6 +559,24 @@
       ]
     },
     {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We have no soldiers left to capture with. Destroy every unit Olaf has. That wins too."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell",
       "when": {
         "seen": {
@@ -619,18 +641,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "jess",
-            "text": "That order is undone, and so is the fuel it used. I wish real engines did that."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

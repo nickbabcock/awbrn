@@ -270,6 +270,7 @@
     {
       "id": "lab",
       "text": "Capture Olaf's Lab",
+      "at": [[12, 3]],
       "hints": [
         {
           "say": [
@@ -333,7 +334,7 @@
         [
           {
             "who": "jess",
-            "text": "Our Fighter's low on fuel, and at zero it crashes. Rest it on our Airport tonight!"
+            "text": "Our Fighter's low on fuel, and at zero it crashes. Rest it on the Airport beside it!"
           }
         ]
       ]
@@ -347,7 +348,7 @@
         [
           {
             "who": "eagle",
-            "text": "A T-Copter carries one Infantry or Mech, and it can unload on a mountain."
+            "text": "A T-Copter carries one Infantry or Mech at a time, and it can unload on a mountain."
           }
         ]
       ]
@@ -361,7 +362,7 @@
         [
           {
             "who": "jess",
-            "text": "Now watch Olaf's Anti-Air. It tears up anything that flies."
+            "text": "Careful, that's an Anti-Air in the east! It can destroy a healthy B-Copter in one attack."
           }
         ]
       ]
@@ -409,7 +410,7 @@
         [
           {
             "who": "eagle",
-            "text": "Two soldiers are across! Capture Olaf's Lab, at the end of the north road, and we win!"
+            "text": "Two soldiers are across! Capture the marked building, Olaf's Lab, and we win!"
           },
           {
             "who": "jess",
@@ -548,6 +549,24 @@
       ]
     },
     {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "No soldiers left to take that Lab? Then destroy EVERY enemy! That wins too!"
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell",
       "when": {
         "seen": {
@@ -561,7 +580,7 @@
         [
           {
             "who": "eagle",
-            "text": "WHO left that unit alone? Ah, it was me! Keep the B-Copters close to the others."
+            "text": "WHO left that unit alone? Ah, it was me! Keep a foot soldier safe for that Lab."
           }
         ],
         [
@@ -612,18 +631,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "eagle",
-            "text": "That order is undone! Once more, with STYLE!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

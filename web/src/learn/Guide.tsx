@@ -4,7 +4,7 @@ import { CoFace } from "#/components/CoFace.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
 import { useAnnounce } from "#/ui/announce.ts";
 import { css } from "#styled/css";
-import { tallyOf, type Goal, type LessonFile, type Line, type Standing } from "./lesson.ts";
+import { progressOf, type Goal, type LessonFile, type Line, type Standing } from "./lesson.ts";
 import { useBeat } from "./useBeat.ts";
 
 /** The one commander of the lessons who is not on the player's side. */
@@ -102,7 +102,7 @@ export function GoalLine({
   const isWon = end === "won";
   const isMet =
     met > shown && happened.some(({ id, type }) => type === "goal" && id === goals[shown]?.id);
-  // One too late, or taken back, gives its place at once.
+  // One too late, or started again, gives its place at once.
   if (met !== shown && !isMet && !isWon) setShown(met);
   useBeat(isMet && !isWon, FILLED_MS, () => setShown(met));
   const goal = goals[isWon ? goals.length - 1 : shown];
@@ -111,16 +111,10 @@ export function GoalLine({
   // The last goal was not met, and its place is kept so the board stays where it is.
   const isRout = standing.said["win-rout"] !== undefined;
   // A match won another way leaves what was counted short.
-  const tally = isWon
-    ? null
-    : [goal.when, ...(goal.when?.all ?? [])]
-        .map((when) => when && tallyOf(when, standing))
-        .find((counted) => counted && counted.of > 1);
+  const tally = isWon ? null : progressOf(goal, standing);
   return (
     <p className={css(styles.goal, isRow && styles.goalRow, isRout && styles.goalHidden)}>
-      <span className={css(styles.goalWord)}>
-        Goal{tally ? ` ${Math.min(tally.done, tally.of)}/${tally.of}` : ""}
-      </span>
+      <span className={css(styles.goalWord)}>Goal{tally ? ` ${tally.done}/${tally.of}` : ""}</span>
       <b className={css(styles.goalText, isRow && styles.goalTextRow)}>
         {goal.text}
         {isFilled ? (
