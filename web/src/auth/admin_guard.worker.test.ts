@@ -26,7 +26,7 @@ interface SignedIn {
  * A user with a role, signed in, as the session cookie a browser would send.
  *
  * Written directly rather than signed up, because none of this is about
- * passwords; auth.server.test.ts signs up for real.
+ * passwords; auth.server.worker.test.ts signs up for real.
  */
 async function signedIn(role: string): Promise<SignedIn> {
   const auth = await getAuth().$context;

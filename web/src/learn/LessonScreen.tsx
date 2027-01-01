@@ -107,6 +107,7 @@ export function LessonScreen({
       stands={{
         near: <Speaker spoken={spokenBy(speaker, standing)} who={speaker} />,
         far: <Speaker spoken={spokenBy(ENEMY, standing)} who={ENEMY} />,
+        isGuest: speaker !== setup.armies[PLAYER]?.co,
       }}
       title={lesson.title}
       words={{

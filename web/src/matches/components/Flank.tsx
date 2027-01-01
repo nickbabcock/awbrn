@@ -61,8 +61,8 @@ export function ArmyFlank({
   holdsSay?: boolean;
   /** Wears the full color at its head: the army on the move, unless said. */
   isLit?: boolean;
-  /** Opens the army sheet (the CO, the powers, the faction picker). */
-  onOpen: () => void;
+  /** Opens the army sheet (the CO, the powers, the faction picker), where there is one to open. */
+  onOpen?: () => void;
   /** The viewer's hold on this army's power. */
   power?: ArmedPowerState;
   /** What heads the side: "Your turn". */
@@ -107,6 +107,7 @@ export function ArmyFlank({
             window with no room for the picture. */}
         <button
           aria-hidden="true"
+          disabled={!onOpen}
           onClick={onOpen}
           // A press leaves the focus where it was, not on a key nobody can hear.
           onMouseDown={(event) => event.preventDefault()}
@@ -147,13 +148,14 @@ export function ArmyFlank({
             aria-haspopup="dialog"
             aria-label={[
               `${army.name}${view.isViewer ? " (you)" : ""}`,
-              coName(entry),
+              onOpen && coName(entry),
               teamName(entry),
               isOn && !say ? "on the move" : null,
             ]
               .filter(Boolean)
               .join(", ")
-              .concat(": open army details")}
+              .concat(onOpen ? ": open army details" : "")}
+            disabled={!onOpen}
             onClick={onOpen}
             type="button"
             className={css(styles.who)}
@@ -210,7 +212,7 @@ export function ArmySide({
   view,
   ...flank
 }: Omit<Parameters<typeof ArmyFlank>[0], "onOpen" | "view"> & {
-  onOpen: (playerId: number) => void;
+  onOpen?: (playerId: number) => void;
   view: ArmyView | null;
 }) {
   if (view === null) {
@@ -232,7 +234,9 @@ export function ArmySide({
       </div>
     );
   }
-  return <ArmyFlank {...flank} onOpen={() => onOpen(view.army.entry.playerId)} view={view} />;
+  return (
+    <ArmyFlank {...flank} onOpen={onOpen && (() => onOpen(view.army.entry.playerId))} view={view} />
+  );
 }
 
 /** The near side's head: the way back and the day. */
@@ -503,7 +507,7 @@ const styles = {
     overflow: "hidden",
     borderStyle: "none",
     backgroundColor: "transparent",
-    cursor: "pointer",
+    cursor: { base: "pointer", _disabled: "default" },
   }),
   standCrowded: css.raw({
     blockSize: {
@@ -586,7 +590,7 @@ const styles = {
     fontSize: { base: "15", _flankWide: "[19px]" },
     fontWeight: "600",
     textAlign: "start",
-    cursor: "pointer",
+    cursor: { base: "pointer", _disabled: "default" },
     outlineColor: { _focusVisible: "currentColor" },
     outlineOffset: "2px",
     outlineStyle: { base: "none", _focusVisible: "solid" },

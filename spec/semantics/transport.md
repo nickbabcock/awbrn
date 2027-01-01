@@ -47,10 +47,12 @@ Neither command consumes a random token.
 - Cargo is represented only by a cargo unit's `location`
   (`{ "type": "cargo", "transport": id, "slot": n }`); a transport carries no
   second list (`model/state.md`). Occupied slots are dense from `0` through
-  `capacity-1`, and AWBW transports are always on the board (no nesting).
+  `capacity-1`. A transport may itself be cargo, and its own cargo stays aboard
+  it.
 - A unit is *loadable* into transport `t` for player `p` when `t` is owned by
   `p`, is on the board, is a transport kind whose `cargo` set includes the cargo
-  unit's kind, and has at least one free slot.
+  unit's kind, and has at least one free slot. Whether the unit carries cargo
+  of its own does not matter: a loaded APC can board a Lander.
 
 ## `move-load`
 
@@ -235,6 +237,10 @@ Corroborated implementation:
   (`isReady: false`) and neither spends the transport. Its
   `throwIfUnitCantBeUnloadedToTile` requires the destination terrain to admit the
   cargo's movement type.
+- In archived AWBW games, loaded T-Copters board Cruisers and loaded APCs board
+  Landers. Game 990998 launches a T-Copter from a Cruiser with its infantry
+  still aboard, then unloads the infantry. No archived game loses the outer
+  transport while it is nested, so removing every unit aboard is an inference.
 - AWBW Replay Player's `UnloadUnitAction` moves the cargo out of the transport to
   an adjacent position and removes it from the transport's cargo list, with an
   optional preceding transport move.

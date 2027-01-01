@@ -141,8 +141,11 @@ export function LocalBoard({
   scoreline?: ReactNode;
   /** The player's own army. Without one, each army is the player's in its turn. */
   seat?: number;
-  /** Who stands at the head of each side, in place of its commander. */
-  stands?: { near: ReactNode; far: ReactNode };
+  /**
+   * Who stands at the head of each side. A guest is not the near army's commander, whose details
+   * would be a stranger's.
+   */
+  stands?: { near: ReactNode; far: ReactNode; isGuest: boolean };
   title: string;
   /** What each of them says, under their picture. */
   words?: { near: ReactNode; far: ReactNode };
@@ -193,6 +196,7 @@ export function LocalBoard({
     setSheetArmyId(playerId);
     setIsArmySheetOpen(true);
   };
+  const openNear = stands?.isGuest ? undefined : openArmySheet;
 
   // The board takes the keys once it is drawn.
   useEffect(() => {
@@ -315,7 +319,7 @@ export function LocalBoard({
       }
       gain={aim?.charge?.attacker}
       head={<DayHead back={back} day={roster?.day ?? null} />}
-      onOpen={openArmySheet}
+      onOpen={openNear}
       power={power}
       side="near"
       stand={stands?.near}
@@ -459,7 +463,7 @@ export function LocalBoard({
                   <DockPowerKey
                     entry={active}
                     onArm={power.strongest ? () => power.arm(power.strongest!) : undefined}
-                    onOpen={() => openArmySheet(active.playerId)}
+                    onOpen={openNear && (() => openNear(active.playerId))}
                   />
                 )
               }

@@ -14,8 +14,9 @@ follow the removal.
 
 Deleting a loaded transport also removes its cargo, because cargo has no board
 position to fall back to. Each carried unit gets its own `unit-removed` with
-reason `carrier-lost`, in slot order, after the transport's own removal. This
-matches the loss of a transport in combat.
+reason `carrier-lost`, in slot order, after the transport's own removal. A
+carried transport's own cargo follows it, before the next slot. This matches
+the loss of a transport in combat.
 
 Deletion is not a unit strike and generates no power charge. Removal event
 projection uses the recipient's before/after visibility; a hidden enemy unit

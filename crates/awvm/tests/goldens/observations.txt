@@ -243,6 +243,7 @@ a3e8364c34a96b44  obs=2 ev=0  concealment/reveal-already-exposed-rejected.json
 daf97ae6453d44a0  obs=2 ev=2  concealment/sub-dives.json
 98a74d44f546ce2e  obs=2 ev=2  concealment/sub-surfaces.json
 2d6335839ea2693f  obs=4 ev=3  delete/delete-loaded-transport.json
+144d9cdc479fd996  obs=4 ev=5  delete/delete-nested-transport.json
 b9a2371030a2bba9  obs=4 ev=4  delete/delete-unit-capture-reset.json
 f1e1528196482e32  obs=8 ev=0  delete/delete-unit-validation.json
 efca2f3f685023de  obs=6 ev=27  elimination/hq-capture-cascade-transfers.json
@@ -322,6 +323,7 @@ fe8888ed44904267  obs=2 ev=0  tag/tag-disabled-rejected.json
 e835a69416ae3546  obs=4 ev=2  transport/cruiser-launches-at-sea.json
 9f8c3efb8362e9b8  obs=4 ev=3  transport/load-hidden-blocker.json
 fab93d1ccf522485  obs=2 ev=2  transport/load-infantry-into-apc.json
+3d77bf30056f1904  obs=3 ev=3  transport/load-loaded-apc-into-lander.json
 5e189e341d57a74c  obs=10 ev=0  transport/load-validation.json
 6633cc09136aedbe  obs=2 ev=1  transport/unload-after-transport-spent.json
 632a26103244b5e1  obs=2 ev=1  transport/unload-compacts-lander-cargo.json

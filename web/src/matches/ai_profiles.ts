@@ -60,8 +60,9 @@ export function aiProfileDisplay(id: string | null | undefined): AiProfileDispla
  * It stands where a person's name stands, so it reads like one rather than
  * like a setting.
  */
-export function aiSeatName(id: AiProfileId): string {
-  return `${aiProfileDisplay(id)?.label ?? "CPU"} CPU`;
+export function aiSeatName(id: string): string {
+  const label = aiProfileDisplay(id)?.label;
+  return label ? `${label} CPU` : "CPU";
 }
 
 /** The default opponent a host is offered. */

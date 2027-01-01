@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import map61748 from "../../../assets/maps/61748.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
-import { aiProfiles, importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.js";
+import { aiProfiles, importAwbwMapDocument, WasmMatch } from "#/wasm/awbrn_server.js";
 import type { StoredActionEvent } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
-
-initSync({ module: serverWasmModule });
+import "../../test/server_wasm.ts";
 
 /** The seed `MatchSeed::from_u64(1)` is, as the native test keys its match. */
 const SEED_ONE = "0000000000000001".repeat(2);

@@ -8,10 +8,7 @@ import { awbrnMapDocumentSchema, type AwbrnMapDocument } from "#/maps/map_docume
 import type { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import { defaultMatchClock, type MatchSetup } from "#/matches/schemas.ts";
-import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
-
-initSync({ module: serverWasmModule });
+import { WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
 
 const WIDTH = 16;
 const HEIGHT = 5;

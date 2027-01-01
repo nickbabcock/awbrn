@@ -638,16 +638,14 @@ fn build_options(
 
 /// Whether deleting `unit`, and its cargo with it, leaves its army none.
 fn is_last_unit(state: &awvm::semantic::State, unit: awvm::semantic::UnitId) -> bool {
-    use awvm::semantic::Location;
-
     let Some(owner) = state.units.get(unit).map(|unit| unit.owner) else {
         return false;
     };
-    !state.units.iter().any(|other| {
-        other.owner == owner
-            && other.id != unit
-            && !matches!(other.location, Location::Cargo { transport, .. } if transport == unit)
-    })
+    let aboard = state.units.aboard(unit);
+    !state
+        .units
+        .iter()
+        .any(|other| other.owner == owner && other.id != unit && !aboard.contains(&other.id))
 }
 
 /// Put a name and a sprite on what the numbers are about.

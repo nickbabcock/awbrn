@@ -2,8 +2,8 @@
   "id": "match",
   "region": "Olaf's headquarters",
   "title": "Olaf's last stand",
-  "speaker": "nell",
-  "brief": "A real match, and a fair one: same units, same money, same land.",
+  "speaker": "andy",
+  "brief": "A real match! Same units, same money, same land. What could go wrong?",
   "setup": {
     "map": {
       "map_format": 1,

@@ -1375,18 +1375,7 @@ fn remove_unit(state: &mut State, id: UnitId) -> Result<(), RecordedAdapterError
     {
         state.board.tile_mut(position).capture_points = Some(CAPTURE_REQUIRED_POINTS);
     }
-    let cargo = state
-        .units
-        .iter()
-        .filter_map(|unit| {
-            matches!(
-                unit.location,
-                Location::Cargo { transport, .. } if transport == id
-            )
-            .then_some(unit.id)
-        })
-        .collect::<Vec<_>>();
-    for cargo in cargo {
+    for cargo in state.units.aboard(id) {
         if let Some(index) = state.units.index_of(cargo) {
             state.units.remove(index);
         }
