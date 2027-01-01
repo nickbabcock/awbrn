@@ -197,7 +197,7 @@ pub(crate) fn animate_units(
     for (mut animation, mut sprite, path) in query.iter_mut() {
         if still && path.is_none_or(|path| path.cut) {
             let first = animation.start_index as usize;
-            if animation.current_frame != 0 {
+            if animation.current_frame != 0 || !animation.frame_timer.elapsed().is_zero() {
                 animation.current_frame = 0;
                 let lasts = u64::from(animation.frame_durations[0]);
                 animation.frame_timer = Timer::new(Duration::from_millis(lasts), TimerMode::Once);
@@ -255,7 +255,7 @@ pub(crate) fn animate_terrain(
             let held = usize::from(animation.start_index) + usize::from(animation.still_frame);
             // The loop itself goes back to its start, so every building's
             // lights keep time with the others' once it plays again.
-            if animation.current_frame != 0 {
+            if animation.current_frame != 0 || !animation.frame_timer.elapsed().is_zero() {
                 animation.current_frame = 0;
                 let lasts = animation
                     .frame_durations
@@ -455,42 +455,42 @@ mod tests {
     }
 
     #[test]
-    fn on_a_still_board_a_tile_holds_its_still_frame() {
-        let mut app = App::new();
-        app.init_resource::<Time>()
-            .insert_resource(StillBoard(false))
-            .add_systems(Update, animate_terrain);
-        let animation = TerrainAnimation {
-            start_index: 20,
-            frame_count: 3,
-            still_frame: 2,
-            current_frame: 0,
-            frame_timer: Timer::new(Duration::from_millis(300), TimerMode::Once),
-            frame_durations: None,
-        };
-        let sprite = Sprite {
-            texture_atlas: Some(TextureAtlas {
-                layout: Handle::default(),
-                index: 20,
-            }),
-            ..default()
-        };
-        let tile = app.world_mut().spawn((animation, sprite)).id();
+    fn on_a_still_board_a_tile_holds_its_still_frame_and_its_loop_starts_over() {
+        // Stilled within its first frame, and after it.
+        for played in [150, 350] {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .insert_resource(StillBoard(false))
+                .add_systems(Update, animate_terrain);
+            let animation = TerrainAnimation {
+                start_index: 20,
+                frame_count: 3,
+                still_frame: 2,
+                current_frame: 0,
+                frame_timer: Timer::new(Duration::from_millis(300), TimerMode::Once),
+                frame_durations: None,
+            };
+            let sprite = Sprite {
+                texture_atlas: Some(TextureAtlas {
+                    layout: Handle::default(),
+                    index: 20,
+                }),
+                ..default()
+            };
+            let tile = app.world_mut().spawn((animation, sprite)).id();
+            advance(&mut app, played);
 
-        advance(&mut app, 350);
-        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays");
+            app.insert_resource(StillBoard(true));
+            for _ in 0..5 {
+                advance(&mut app, 350);
+                assert_eq!(shown_frame(&app, tile), 22, "the frame it holds");
+            }
 
-        app.insert_resource(StillBoard(true));
-        advance(&mut app, 16);
-        assert_eq!(shown_frame(&app, tile), 22, "the frame it holds");
-        for _ in 0..5 {
-            advance(&mut app, 350);
-            assert_eq!(shown_frame(&app, tile), 22, "and held there");
+            app.insert_resource(StillBoard(false));
+            advance(&mut app, 299);
+            assert_ne!(shown_frame(&app, tile), 21, "a whole first frame again");
+            advance(&mut app, 1);
+            assert_eq!(shown_frame(&app, tile), 21, "the smoke plays again");
         }
-
-        app.insert_resource(StillBoard(false));
-        advance(&mut app, 16);
-        advance(&mut app, 300);
-        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays again");
     }
 }

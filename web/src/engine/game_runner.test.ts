@@ -1315,6 +1315,21 @@ describe("GameRunner camera", () => {
     }
   });
 
+  it("keeps a choice made while the engine starts", async () => {
+    try {
+      const { internals, createGame, surface, transport } = surfaceFixture();
+      const game = bareGame();
+      vi.mocked(game.setCoarsePointer).mockImplementation(async () => chooseAnimations(false));
+      createGame.mockResolvedValue(game);
+      internals.startSurface(surface, transport);
+      await internals.createGamePromise;
+
+      expect(game.setStillBoard).toHaveBeenLastCalledWith(true);
+    } finally {
+      useAnimationsChoice.setState({ choice: null });
+    }
+  });
+
   it("tells the engine a finger is the pointer before it touches", async () => {
     const query = stubMediaQuery("(pointer: coarse)", true);
     try {

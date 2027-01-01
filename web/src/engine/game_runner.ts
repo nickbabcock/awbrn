@@ -274,7 +274,8 @@ export class GameRunner {
   private readonly forwardStillBoard = () => {
     void this.game?.setStillBoard(this.isBoardStill());
   };
-  private readonly forgetAnimationsChoice = useAnimationsChoice.subscribe(this.forwardStillBoard);
+  /** Set with the game: a server render makes runners that are never disposed. */
+  private forgetAnimationsChoice: (() => void) | undefined;
   private readonly pointerQuery: MediaQueryList | undefined;
   /**
    * A screen that becomes a finger's, such as a tablet folding its keyboard
@@ -862,7 +863,7 @@ export class GameRunner {
     this.endTurnRequestHandler = undefined;
     this.host.dispose();
     this.motionQuery?.removeEventListener?.("change", this.forwardMotionPreference);
-    this.forgetAnimationsChoice();
+    this.forgetAnimationsChoice?.();
     this.pointerQuery?.removeEventListener?.("change", this.forwardCoarsePointer);
     this.game = undefined;
     // What was not sent is never sent, and what was asked never ends: the
@@ -912,12 +913,13 @@ export class GameRunner {
           // The engine eases the camera itself when it frames a selection, so
           // it holds the preference rather than each call that moves it.
           await game.setReducedMotion(this.motionQuery?.matches ?? false);
-          await game.setStillBoard(this.isBoardStill());
           // A finger is known before it touches, so a board opens at a size
           // it can work at and its first touch acts rather than zooming.
           await game.setCoarsePointer(this.pointerQuery?.matches ?? false);
           if (version === this.surfaceVersion) {
             this.game = game;
+            this.forgetAnimationsChoice ??= useAnimationsChoice.subscribe(this.forwardStillBoard);
+            this.forwardStillBoard();
             this.deliverMail();
           }
           return game;

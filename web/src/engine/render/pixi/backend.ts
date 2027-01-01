@@ -46,10 +46,7 @@ const TILES = DrawFlags.TILE_X | DrawFlags.TILE_Y;
  * last scene again is one full-screen pass, not a redraw.
  *
  * Units and buildings animate in place, a frame every few hundred ms, so
- * with any on the board this window never closes and a frame is shown on
- * every animation frame, as Bevy shows one. It closes only on a board with
- * neither, such as a blank editor's; a paused or hidden game shows nothing
- * either way.
+ * while they do this window never closes.
  */
 const SHOW_AFTER_CHANGE = 1000;
 
