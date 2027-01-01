@@ -11,7 +11,7 @@ relation is `model/unit-capabilities.md` and
 ## Scope
 
 `move-supply` moves a supply-capable unit and then refills the fuel and ammo of
-every eligible adjacent unit to that unit's maxima. In the AWBW profile only the
+every unit in its supply set to that unit's maxima. In the AWBW profile only the
 **APC** carries a manually triggerable adjacent supply capability, and its
 `targets: "owned-units"` relation restricts recipients to the APC's owner.
 
@@ -50,7 +50,9 @@ acting unit `u = unit`:
 - After movement `u` rests at `d = destination(path)`. The *supply set* is the
   set of living on-board units, other than `u`, whose board position is
   orthogonally adjacent to `d` (Manhattan distance one) and whose owner satisfies
-  the capability's `targets` relation. `owned-units` requires `owner(v) =
+  the capability's `targets` relation, together with the cargo loaded directly in
+  those units whose owner satisfies it too. `u`'s own cargo is not in the set, nor
+  is cargo inside cargo. `owned-units` requires `owner(v) =
   owner(u)`; `friendly-units` allows any owner on `u`'s team
   (`semantics/movement.md`). The AWBW profile uses `owned-units`; the broader
   value is reserved for custom rulesets.
@@ -138,6 +140,14 @@ Corroborated implementation:
 - AWBW Replay Player's `SupplyUnitAction` sets each supplied unit's ammo and fuel
   to that unit's maxima and applies to a list of supplied unit IDs, with an
   optional preceding move; it changes no HP and charges nothing.
+
+Recorded games:
+
+- Replay 1391406: an APC's Supply refills the Mech in the T-Copter beside it.
+- In 2,190 replays, land cargo starts its owner's turn with full fuel in 25 of 25
+  cases where its transport is beside that owner's APC, and in 51 of 2,351 where
+  none is. Cargo in the APC itself was never full (0 of 35). No replay shows cargo
+  inside cargo beside an APC.
 
 Documentation-only:
 
