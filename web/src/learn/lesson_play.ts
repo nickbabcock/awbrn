@@ -4,7 +4,6 @@ import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import type { LessonReport } from "#/wasm/awbrn_wasm.js";
 import {
   hear,
-  hint,
   OPENING,
   startAgain,
   watch,
@@ -140,7 +139,6 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
         throw cause;
       }
     },
-    giveHint: () => set({ standing: hint(lesson, play.standing) }),
     /** To the morning of the day the open goal began. */
     tryAgain: () => {
       const { standing } = play;

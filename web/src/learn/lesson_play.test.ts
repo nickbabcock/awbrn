@@ -7,7 +7,7 @@ import type { LessonFile } from "./lesson.ts";
 import { NEW_PLAY, openLesson, type LessonRunner } from "./lesson_play.ts";
 
 const LESSON = {
-  goals: [{ id: "hq", text: "", hints: [] }],
+  goals: [{ id: "hq", text: "" }],
   marks: [],
   moments: [],
 } as unknown as LessonFile;

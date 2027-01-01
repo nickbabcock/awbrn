@@ -3,7 +3,7 @@
   "region": "Range",
   "title": "The long guns",
   "speaker": "grit",
-  "brief": "Howdy, partner. Artillery hits from so far off that nothin' can shoot back.",
+  "brief": "Howdy, partner. I work for Olaf, but today I'm teachin' you to beat him.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -238,18 +238,7 @@
           }
         ]
       },
-      "by": 1,
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "Fire the Artillery at the marked Tank. Then walk the Mech up beside it and fire again."
-            }
-          ],
-          "mark": [6, 5]
-        }
-      ]
+      "by": 1
     },
     {
       "id": "pass",
@@ -265,26 +254,7 @@
           "in": [0, 3, 4, 7]
         },
         "max": 0
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "The road runs through a gap two spaces wide. Put a soldier on each space to block it."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "Put one Infantry on the marked tile and another right above it. Keep the Artillery behind."
-            }
-          ],
-          "mark": [4, 5]
-        }
-      ]
+      }
     },
     {
       "id": "seam",
@@ -299,49 +269,12 @@
           [9, 2]
         ],
         "atLeast": 1
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "The seams are the two odd pieces in that pipe. Fire at one like you'd fire at a unit."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "Stop your Artillery two or three spaces from the marked seam, and fire tomorrow."
-            }
-          ],
-          "mark": [9, 5]
-        }
-      ]
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "Olaf's Artillery can't shoot at a unit right beside it. Send a Tank up close."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "grit",
-              "text": "The marked buildin' is Olaf's headquarters. Get a foot soldier on it and choose Capture."
-            }
-          ],
-          "mark": [12, 4]
-        }
-      ]
+      "at": [[12, 4]]
     }
   ],
   "moments": [

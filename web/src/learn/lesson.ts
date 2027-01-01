@@ -92,8 +92,6 @@ export interface Goal {
   at?: readonly At[];
   /** The last day it is worth meeting on. The next goal then takes its place. */
   by?: number;
-  /** An idea first, then the units and tiles, with one of them marked. */
-  hints: readonly { say: readonly Line[]; mark?: At }[];
 }
 
 /**
@@ -134,15 +132,11 @@ export interface Standing {
   met: number;
   /** The day the open goal began. */
   began: number;
-  /** How many hints the open goal has given. */
-  hinted: number;
   happened: readonly Happening[];
   /** How often each moment spoke, and how much had happened by then. */
   said: Readonly<Record<string, { times: number; at: number }>>;
   /** What was said, oldest first. */
   log: readonly (readonly Line[])[];
-  /** Where a hint points. */
-  mark: At | null;
   /** Where the player last lost a unit, until they next end their turn. */
   fell: At | null;
   end: "won" | "lost" | null;
@@ -152,11 +146,9 @@ export const OPENING: Standing = {
   board: null,
   met: 0,
   began: 1,
-  hinted: 0,
   happened: [],
   said: {},
   log: [],
-  mark: null,
   fell: null,
   end: null,
 };
@@ -205,8 +197,6 @@ const passed = (was: Standing, id: string, type: "goal" | "goal-late"): Standing
   ...was,
   met: was.met + 1,
   began: was.board?.turn.day ?? was.began,
-  hinted: 0,
-  mark: null,
   happened: [...was.happened, { type, id }],
 });
 
@@ -214,7 +204,7 @@ const isBlueLoss = ({ of, reason, type }: Happening) =>
   type === "unit-removed" && of === "blue" && /^(combat|fuel)/.test(String(reason));
 
 function end(lesson: LessonFile, was: Standing, how: "won" | "lost", ...cues: string[]): Standing {
-  return call(lesson, { ...was, end: how, mark: null }, cues);
+  return call(lesson, { ...was, end: how }, cues);
 }
 
 export const momentOf = (lesson: LessonFile, id: string) =>
@@ -267,28 +257,19 @@ export function watch(lesson: LessonFile, was: Standing, doing: Doing): Standing
   return was.end === null && isTurn ? speak(lesson, was, doing) : was;
 }
 
-/** The open goal's next hint: the idea, then where. */
-export function hint(lesson: LessonFile, was: Standing): Standing {
-  const hints = lesson.goals[was.met]?.hints ?? [];
-  const given = hints[Math.min(was.hinted, hints.length - 1)];
-  if (!given) return was;
-  return say({ ...was, hinted: was.hinted + 1, mark: given.mark ?? null }, given.say);
-}
-
 /** Back in `to`, after a loss. What was said by name stays said. */
 export function startAgain(lesson: LessonFile, to: Standing, from: Standing): Standing {
   const byName = Object.entries(from.said).filter(([id]) => !momentOf(lesson, id)?.when);
   const said = { ...to.said, ...Object.fromEntries(byName) };
-  return call(lesson, { ...to, said, fell: null, mark: null }, ["again"]);
+  return call(lesson, { ...to, said, fell: null }, ["again"]);
 }
 
-/** The tiles the lesson points at: a hint's, the first order's next, where a unit was lost, or the goal's. */
+/** The tiles the lesson points at: the first order's next, where a unit was lost, or the goal's. */
 export function marksOf(
   lesson: LessonFile,
-  { board, fell, mark, met }: Standing,
+  { board, fell, met }: Standing,
   { menu, unit: inHand }: Doing,
 ): readonly { tile: At; isLoss?: boolean }[] {
-  if (mark) return [{ tile: mark }];
   for (const { unit, tile } of met === 0 && board ? lesson.marks : []) {
     const found = board!.units.find(({ ref }) => ref.type === "friendly" && ref.unit === unit);
     if (found?.action !== "ready" || found.location.type !== "board") continue;

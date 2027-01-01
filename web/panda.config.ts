@@ -70,6 +70,7 @@ export default defineConfig({
       // tile, and ground is taken in a flash.
       stepIn: { from: { transform: "translateX(calc(-105% * var(--to-board)))" } },
       lean: { "50%": { transform: "translateX(calc(16px * var(--to-board)))" } },
+      speak: { from: { backgroundColor: "var(--said-by)" } },
       fill: { from: { clipPath: "inset(0 100% 0 0)" }, to: { clipPath: "inset(0)" } },
       take: {
         "0%": { opacity: "0" },

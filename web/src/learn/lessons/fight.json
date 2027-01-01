@@ -3,7 +3,7 @@
   "region": "Fight",
   "title": "The river crossing",
   "speaker": "nell",
-  "brief": "Olaf's army is on its way across the river. Let's meet it at the village!",
+  "brief": "Welcome to the war games! Every nation sent its best teacher, and Olaf offered to play the enemy.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -220,26 +220,7 @@
           "type": "combat-engaged",
           "by": "red"
         }
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Select the marked Tank. Drive it along the road until it's right beside Olaf's Infantry."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Stop your Tank on the marked tile, choose Fire, and pick the Infantry."
-            }
-          ],
-          "mark": [5, 4]
-        }
-      ]
+      }
     },
     {
       "id": "village",
@@ -253,24 +234,10 @@
         ],
         "atLeast": 2
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Only Infantry and Mechs can capture. Put each one on a city and choose Capture."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Capture the marked city with one Infantry, and the city just east with another."
-            }
-          ],
-          "mark": [2, 3]
-        }
+      "at": [
+        [2, 3],
+        [4, 3],
+        [4, 5]
       ]
     },
     {
@@ -300,26 +267,7 @@
             "min": 1
           }
         ]
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Put one unit on each of the two bridges. On day 6 or later, that wins!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Put one unit on the marked bridge and another on the bridge north of it."
-            }
-          ],
-          "mark": [7, 7]
-        }
-      ]
+      }
     }
   ],
   "moments": [
@@ -417,6 +365,10 @@
           {
             "who": "olaf",
             "text": "So, NELL has a new student! HALF my army is coming! The rest cannot find their boots!"
+          },
+          {
+            "who": "nell",
+            "text": "He says that every time! If you started a capture, choose Capture again today."
           }
         ]
       ]

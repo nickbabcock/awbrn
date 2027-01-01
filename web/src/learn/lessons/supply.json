@@ -252,26 +252,7 @@
           "kind": ["tank", "mech"]
         },
         "times": 2
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "An APC refills every unit right beside it. Find a tile that touches as many as possible."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "Move the APC to the marked tile and choose Supply. It touches four units from there."
-            }
-          ],
-          "mark": [3, 4]
-        }
-      ]
+      }
     },
     {
       "id": "tank",
@@ -284,26 +265,7 @@
           "hp": 71
         },
         "min": 2
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "Pick a hurt Tank, move it onto another hurt Tank, and choose Join. Their HP adds up."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "Leave a hurt Tank on the marked city until it's fit. We have another city in the south."
-            }
-          ],
-          "mark": [2, 3]
-        }
-      ]
+      }
     },
     {
       "id": "depot",
@@ -317,26 +279,7 @@
           [11, 2],
           [11, 6]
         ]
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "Send the healthy Tanks first, with foot soldiers behind. The APC can carry one soldier."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "Capture the marked city and the one straight south of it with foot soldiers."
-            }
-          ],
-          "mark": [11, 2]
-        }
-      ]
+      }
     }
   ],
   "moments": [
@@ -349,7 +292,7 @@
         [
           {
             "who": "jess",
-            "text": "Four of our units ran out of fuel or ammo. Move the marked APC beside them and choose Supply."
+            "text": "Four units out of fuel or ammo? Not on my watch! Move the marked APC to them and choose Supply."
           }
         ]
       ]
@@ -367,7 +310,7 @@
         [
           {
             "who": "jess",
-            "text": "Every unit beside the APC is full again! It doesn't restore HP, though."
+            "text": "Every unit beside it is full, just how I like it! An APC doesn't restore HP, though."
           },
           {
             "who": "andy",
@@ -385,11 +328,11 @@
         [
           {
             "who": "jess",
-            "text": "Our Tanks are hurt. Leave one on our city overnight, and it gets 2 HP back."
+            "text": "I won't send out dented Tanks! A night on our city gives one 2 HP back."
           },
           {
             "who": "jess",
-            "text": "Or drive one hurt Tank onto another and choose Join. They become one stronger Tank."
+            "text": "Or drive one onto another and choose Join. They become one strong Tank."
           }
         ]
       ]
@@ -407,7 +350,7 @@
         [
           {
             "who": "jess",
-            "text": "Two hurt units are now one stronger unit, with their HP added up."
+            "text": "Two battered units in, one strong unit out! Their HP adds up."
           }
         ]
       ]
@@ -429,7 +372,7 @@
           },
           {
             "who": "jess",
-            "text": "It used our money, Andy. For a Tank, each HP costs 700."
+            "text": "It also sent us the bill, Andy. For a Tank, each HP costs 700."
           }
         ]
       ]
@@ -443,7 +386,7 @@
         [
           {
             "who": "jess",
-            "text": "Two Tanks are fit to fight! Now capture both of Olaf's cities. The APC can carry a soldier."
+            "text": "Two Tanks are fit. I checked every bolt! Capture Olaf's cities. The APC can carry a soldier."
           }
         ]
       ]
@@ -468,7 +411,7 @@
         [
           {
             "who": "jess",
-            "text": "Olaf's Artillery is out of fuel, but it can still fire! It can't hit a Tank right beside it."
+            "text": "Olaf's Artillery has no fuel. Disgraceful! It can still fire, but not at a Tank beside it."
           }
         ]
       ]
@@ -534,7 +477,7 @@
         [
           {
             "who": "olaf",
-            "text": "Your Tanks could hardly move on day 1, and STILL I lost!"
+            "text": "You had no fuel, I had a SANDWICH, and STILL I lost!"
           }
         ]
       ]
@@ -553,7 +496,7 @@
         [
           {
             "who": "jess",
-            "text": "We lost the APC. A unit that starts the day on our city still gets refilled."
+            "text": "We lost the APC, and I'd just polished it! Our cities also refill units that start a day there."
           }
         ]
       ]
@@ -590,7 +533,7 @@
         [
           {
             "who": "jess",
-            "text": "We lost a unit. Hurt units do less damage, so repair yours before you send them in."
+            "text": "We lost a unit. Hurt units do less damage, so nobody goes out before repairs. My rules!"
           }
         ],
         [

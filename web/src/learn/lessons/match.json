@@ -78,8 +78,7 @@
   "goals": [
     {
       "id": "win",
-      "text": "Take his headquarters or destroy his army",
-      "hints": []
+      "text": "Take his headquarters or destroy his army"
     }
   ],
   "moments": [
@@ -96,7 +95,7 @@
           },
           {
             "who": "olaf",
-            "text": "Now you face the GREAT Olaf! I did not sleep at all!"
+            "text": "They asked me to PRETEND to be the enemy. I have been practicing my evil laugh!"
           }
         ]
       ]
@@ -316,7 +315,7 @@
         [
           {
             "who": "nell",
-            "text": "You lost a unit, and that happens in every match. You can build another at your Base."
+            "text": "You lost a unit. I've lost plenty, and I'm the teacher! You can build another at your Base."
           }
         ]
       ]

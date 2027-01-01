@@ -247,29 +247,11 @@
           "kind": "power-activated",
           "turn": "red"
         }
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Press the power button! Every hurt unit gets up to 2 HP back, and every unit hits harder."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Use Hyper Repair now, or keep fighting until Hyper Upgrade is ready. It fixes up to 5 HP."
-            }
-          ]
-        }
-      ]
+      }
     },
     {
       "id": "tower",
-      "text": "Capture a Com Tower to hit harder",
+      "text": "Capture a Com Tower",
       "at": [
         [9, 2],
         [8, 7]
@@ -280,49 +262,12 @@
           [8, 7]
         ],
         "atLeast": 1
-      },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "There's a Com Tower in the north and one in the south. Capture one, just like a city!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Move a foot soldier onto the marked Com Tower and choose Capture each day until it's ours."
-            }
-          ],
-          "mark": [8, 7]
-        }
-      ]
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "max",
-              "text": "Fighting fills the meter again. Use your next power on the day you attack!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "max",
-              "text": "The marked building is Olaf's headquarters! Clear it with Tanks, then send a foot soldier."
-            }
-          ],
-          "mark": [12, 1]
-        }
-      ]
+      "at": [[12, 1]]
     }
   ],
   "moments": [
@@ -464,7 +409,7 @@
         [
           {
             "who": "andy",
-            "text": "We've got a Com Tower! All our units attack 10 percent harder now!"
+            "text": "We've got a Com Tower! Listen to it hum! All our units attack 10 percent harder now!"
           }
         ]
       ]

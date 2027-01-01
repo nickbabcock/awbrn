@@ -62,9 +62,19 @@ export function standingWords({ log }: Standing) {
   };
 }
 
-/** How many times `who` has spoken. */
-export const spokenBy = (who: string, { log }: Standing) =>
-  log.filter((lines) => lines.some((line) => line.who === who)).length;
+/**
+ * What stands to be read, in the order it was said. Where the enemy alone spoke last, what our
+ * side said before stays: it may still be to do. So does its last word on a morning with no news.
+ */
+export function standingVoices(standing: Standing): readonly Line[] {
+  const last = standing.log.at(-1) ?? [];
+  if (last.length === 0) {
+    const ours = standing.log.findLast((lines) => !lines.every(isEnemys));
+    return ours?.filter((line) => !isEnemys(line)) ?? [];
+  }
+  const { far, near } = standingWords(standing);
+  return far.length < last.length ? last : [...near, ...far];
+}
 
 function useAnnounceLines(lines: readonly Line[]) {
   const announce = useAnnounce();

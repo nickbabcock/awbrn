@@ -201,25 +201,7 @@
         },
         "min": 2
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "Load both soldiers first, then sail. The boat can drop them both off the same day."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "Load the Infantry and the Mech, sail to the marked beach, and choose Unload twice."
-            }
-          ],
-          "mark": [10, 2]
-        }
-      ]
+      "at": [[10, 2]]
     },
     {
       "id": "armor",
@@ -233,48 +215,12 @@
         },
         "min": 1
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "Only a Lander carries a Tank. If we lose one, our Base builds Tanks and our Port builds boats."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "Bring the Lander to the marked beach and load the Tank. Then sail across and Unload."
-            }
-          ],
-          "mark": [5, 5]
-        }
-      ]
+      "at": [[10, 2]]
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "Only foot soldiers capture. Our Base builds more of them, and a boat can bring them over."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "drake",
-              "text": "The marked building is Olaf's headquarters. Land on the beach to its southwest."
-            }
-          ],
-          "mark": [13, 6]
-        }
-      ]
+      "at": [[13, 6]]
     }
   ],
   "moments": [
@@ -324,7 +270,7 @@
         [
           {
             "who": "drake",
-            "text": "Dry feet, well done! A soldier who lands is finished for today."
+            "text": "Dry feet, well done! Landing ends that soldier's day. Anybody still aboard? Unload them too!"
           }
         ]
       ]
@@ -431,7 +377,7 @@
         [
           {
             "who": "drake",
-            "text": "The Tank's ashore! Olaf's headquarters is in the east, just south of the Com Tower."
+            "text": "The Tank's ashore, and nobody got seasick! Now capture Olaf's marked headquarters in the east."
           }
         ]
       ]
@@ -609,7 +555,7 @@
         [
           {
             "who": "drake",
-            "text": "We're back on an earlier morning. Time for my second first breakfast!"
+            "text": "We're back on an earlier morning. Even the tide came back for another look!"
           }
         ]
       ]

@@ -223,25 +223,7 @@
           "turn": "red"
         }
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "eagle",
-              "text": "B-Copters fly over mountains, and Artillery can't shoot at them. Send both!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "eagle",
-              "text": "Stop a B-Copter beside the marked Artillery and choose Fire. Then send the other one!"
-            }
-          ],
-          "mark": [8, 3]
-        }
-      ]
+      "at": [[8, 3]]
     },
     {
       "id": "lift",
@@ -255,41 +237,12 @@
         },
         "min": 2
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "eagle",
-              "text": "Load an Infantry onto the T-Copter, fly to the marked tile, and choose Unload."
-            }
-          ],
-          "mark": [8, 2]
-        }
-      ]
+      "at": [[8, 2]]
     },
     {
       "id": "lab",
       "text": "Capture Olaf's Lab",
-      "at": [[12, 3]],
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "On a map with no headquarters, an army that loses its last Lab is out."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "jess",
-              "text": "The marked building is Olaf's only Lab. A healthy foot soldier captures it in two days."
-            }
-          ],
-          "mark": [12, 3]
-        }
-      ]
+      "at": [[12, 3]]
     }
   ],
   "moments": [
@@ -334,7 +287,7 @@
         [
           {
             "who": "jess",
-            "text": "Our Fighter's low on fuel, and at zero it crashes. Rest it on the Airport beside it!"
+            "text": "Our Fighter's low on fuel! Pilots never check. At zero it crashes, so rest it on the Airport!"
           }
         ]
       ]
@@ -348,7 +301,7 @@
         [
           {
             "who": "eagle",
-            "text": "A T-Copter carries one Infantry or Mech at a time, and it can unload on a mountain."
+            "text": "My T-Copter carries one Infantry or Mech at a time. It can even unload on a mountain. Style!"
           }
         ]
       ]
@@ -362,7 +315,7 @@
         [
           {
             "who": "jess",
-            "text": "Careful, that's an Anti-Air in the east! It can destroy a healthy B-Copter in one attack."
+            "text": "An Anti-Air in the east! I respect that one. It can destroy a healthy B-Copter in one attack."
           }
         ]
       ]
@@ -376,7 +329,7 @@
         [
           {
             "who": "eagle",
-            "text": "Olaf has a Bomber! Our Fighter can shoot it down, but B-Copters can't."
+            "text": "Olaf has a Bomber! At last, a duel! Our Fighter can shoot it down, but B-Copters can't."
           }
         ]
       ]
@@ -492,7 +445,7 @@
         [
           {
             "who": "eagle",
-            "text": "We lost an aircraft! Rest the hurt ones at our Airport, or build another there."
+            "text": "We lost an aircraft! I shall name a cloud after it. Rest or replace them at our Airport."
           }
         ]
       ]
@@ -510,7 +463,7 @@
         [
           {
             "who": "jess",
-            "text": "That aircraft ran out of fuel and crashed. Next time, land on our Airport sooner."
+            "text": "That aircraft ran out of fuel and crashed. Watch the gauge, and land on our Airport sooner!"
           }
         ]
       ]
