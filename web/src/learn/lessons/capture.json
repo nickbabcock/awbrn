@@ -1,9 +1,9 @@
 {
   "id": "capture",
-  "region": "Capture",
+  "region": "Money",
   "title": "Mill town",
   "speaker": "sami",
-  "brief": "These cities don't belong to anybody yet. Let's change that!",
+  "brief": "Nell taught you to capture. I'll show you what it pays for!",
   "setup": {
     "map": {
       "map_format": 1,
@@ -171,18 +171,21 @@
       }
     }
   ],
-  "marks": [
-    {
-      "unit": 6,
-      "tile": [5, 4]
-    }
-  ],
+  "marks": [],
   "goals": [
     {
       "id": "town",
-      "text": "Own 3 cities and build 1 unit",
+      "text": "Build 2 units and own 3 cities",
       "when": {
         "all": [
+          {
+            "seen": {
+              "type": "player-changed",
+              "turn": "red",
+              "reason": "unit-production"
+            },
+            "times": 2
+          },
           {
             "own": [
               [5, 4],
@@ -193,20 +196,14 @@
               [11, 6]
             ],
             "atLeast": 3
-          },
-          {
-            "seen": {
-              "type": "player-changed",
-              "turn": "red",
-              "reason": "unit-production"
-            }
           }
         ]
       },
       "ask": {
         "who": "sami",
-        "text": "Own three cities. Then select our empty Base and build a unit."
-      }
+        "text": "Build at our Base whenever it's empty, and send soldiers to capture three cities."
+      },
+      "at": [[3, 7]]
     },
     {
       "id": "hq",
@@ -228,7 +225,7 @@
         [
           {
             "who": "sami",
-            "text": "Cities pay us! Select the marked Infantry, go to the marked city, and choose Capture."
+            "text": "We have 2,000, so let's go shopping! Select our marked Base and build an Infantry for 1,000."
           },
           {
             "who": "nell",
@@ -269,7 +266,7 @@
         [
           {
             "who": "sami",
-            "text": "Capture started! Choose it again tomorrow. If the soldier leaves, the count starts over."
+            "text": "Remember, if that soldier leaves, the count starts over. Guard them with a Tank!"
           }
         ]
       ]
@@ -305,7 +302,32 @@
         [
           {
             "who": "sami",
-            "text": "Our Base builds units! Select it while it's empty. I'd pick an Infantry: cheap and brave!"
+            "text": "Is our Base empty? Then select it and build somebody. Money can't fight!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "room",
+      "when": {
+        "all": [
+          {
+            "day": 2
+          },
+          {
+            "units": {
+              "army": "red",
+              "in": [3, 7, 3, 7]
+            },
+            "min": 1
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Our Base and headquarters paid us 2,000! Move our new unit off the Base, and build again."
           }
         ]
       ]
@@ -327,7 +349,7 @@
         [
           {
             "who": "sami",
-            "text": "City captured! It pays 1,000 a day, and so do our Base and headquarters. Let's own three!"
+            "text": "City captured! That's 1,000 more every day. A Tank costs 7,000, so let's own three cities!"
           }
         ]
       ]
@@ -345,7 +367,13 @@
         [
           {
             "who": "sami",
-            "text": "Reinforcements! It can act tomorrow. Move it off the Base then, so we can build again."
+            "text": "Reinforcements! It can act tomorrow. Now capture cities: each one pays us 1,000 every day!"
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "Another new face! I learn everyone's name. Keep the Base busy, and save up for a Tank."
           }
         ]
       ]
