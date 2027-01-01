@@ -312,6 +312,8 @@ b126dd2b2592acd3  obs=2 ev=2  repair/repair-full-hp-resupply-only.json
 f7e64ddcbee4466b  obs=2 ev=0  repair/repair-non-black-boat-rejected.json
 3a226c0e214a97f5  obs=2 ev=2  repair/repair-unaffordable-resupply-only.json
 821e722edbbe4cbe  obs=4 ev=4  supply/apc-does-not-supply-teammate.json
+f97fb347dc721162  obs=2 ev=3  supply/apc-supplies-cargo-beside-it.json
+34690371a3cbd658  obs=2 ev=3  supply/apc-supplies-only-cargo-in-reach.json
 6b9cec817e06dca8  obs=2 ev=2  supply/apc-supplies-tank.json
 a4d50d793f496bc4  obs=2 ev=3  supply/apc-supplies-two-units.json
 c0f8931697e34592  obs=2 ev=1  supply/supply-no-change-emits-no-resource.json
@@ -337,6 +339,7 @@ ae3b8527dd64f008  obs=2 ev=0  transport/unload-nonadjacent-rejected.json
 41e627c9457412b1  obs=4 ev=12  turn/end-turn-income-ready.json
 a0d00c0b7e4dfc39  obs=3 ev=4  turn/opening-income-funds-bases.json
 aea3a5c19914b416  obs=4 ev=14  turn/round-boundary-day-advance.json
+a3f4241fe91e6f26  obs=4 ev=19  turn-hooks/apc-auto-supply-cargo.json
 b3035f60372289b3  obs=4 ev=20  turn-hooks/apc-auto-supply.json
 6e6e3a24ea8090e5  obs=4 ev=18  turn-hooks/fuel-upkeep-and-crash.json
 658ecac6cd7850a6  obs=4 ev=17  turn-hooks/property-repair-keeps-fraction.json
