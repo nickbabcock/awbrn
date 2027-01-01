@@ -294,7 +294,7 @@
       },
       "ask": {
         "who": "jess",
-        "text": "Capture both marked cities. To ride the APC, a soldier moves onto it and chooses Load."
+        "text": "Capture both marked cities. Move a soldier onto the APC to Load, and it can carry them there."
       }
     }
   ],
@@ -326,7 +326,7 @@
           },
           {
             "who": "jess",
-            "text": "Yes, and it can't fix dents. For HP, leave a Tank on our marked city overnight. Or Join two!"
+            "text": "It can't fix dents. Park a Tank on our marked city overnight, or drive two together to Join."
           }
         ]
       ]
@@ -380,7 +380,7 @@
         [
           {
             "who": "jess",
-            "text": "Two Tanks are fit. I checked every bolt! Capture Olaf's cities. Soldiers can Load onto the APC."
+            "text": "Two Tanks are fit. I checked every bolt! Now Olaf's cities. A soldier can Load onto the APC."
           }
         ]
       ]

@@ -88,7 +88,7 @@ export interface Goal {
   text: string;
   /** Without it, only winning the match meets it. */
   when?: Condition;
-  /** What to do for it, said again on a morning with no news. */
+  /** What to do for it, said again on a morning with no other word of it. */
   ask: Line;
   /** What it is about on the board, each marked until a unit of the player's stands there. */
   at?: readonly At[];
@@ -155,6 +155,8 @@ export const OPENING: Standing = {
   end: null,
 };
 
+/** The one commander of the lessons who is not on the player's side. */
+export const ENEMY = "olaf";
 /** The player's seat in every lesson. */
 export const PLAYER = 0;
 export const isPlayers = (id: unknown) => id === String(PLAYER);
@@ -192,7 +194,13 @@ export function hear(lesson: LessonFile, was: Standing, report: LessonReport): S
   if (was.board !== null && !isPlayers(was.board.turn.active_player)) {
     next = { ...next, log: [...next.log, []] };
   }
-  return late ? call(lesson, next, [`late-${late}`]) : speak(lesson, next);
+  const isMorning = next.log.length > was.log.length;
+  next = late ? call(lesson, next, [`late-${late}`]) : speak(lesson, next);
+  // A morning with nothing new from the player's side asks for the open goal again.
+  const ask = lesson.goals[next.met]?.ask;
+  return isMorning && ask && !next.log.at(-1)?.some(({ who }) => who !== ENEMY)
+    ? say(next, [...(next.log.at(-1) ?? []), ask])
+    : next;
 }
 
 const passed = (was: Standing, id: string, type: "goal" | "goal-late"): Standing => ({

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { coRoster } from "#/co_roster.ts";
 import type { LessonReport, ObservedEvent, ObservedUnit, UnitKind } from "#/wasm/awbrn_wasm.js";
 import {
+  ENEMY,
   hear,
   holds,
   marksOf,
@@ -12,7 +13,7 @@ import {
   type Doing,
   type LessonFile,
 } from "./lesson.ts";
-import { ENEMY, standingVoices, standingWords } from "./Guide.tsx";
+import { standingVoices, standingWords } from "./Guide.tsx";
 import { LESSONS } from "./lessons.ts";
 
 const red = (unit: number, kind: UnitKind, x: number, y: number, more = {}) =>
@@ -173,8 +174,7 @@ describe("a lesson's reports", () => {
     const evening = hear(LESSON, killed, report(1, "1", [turn]));
     expect(standingWords(evening).near).toEqual([line("met")]);
     const quiet = hear(LESSON, evening, morning(2, [turn]));
-    expect(standingWords(quiet).near).toEqual([]);
-    expect(standingVoices(LESSON, quiet)).toEqual([line("hold it")]);
+    expect(standingVoices(quiet)).toEqual([line("hold it")]);
   });
 
   it("marks the first order, then where a unit was lost until the turn ends", () => {
@@ -208,7 +208,7 @@ describe("a lesson's reports", () => {
         { units: { army: "blue" }, max: 0 },
       ],
     } as const;
-    const goal = { id: "two", text: "", at, when };
+    const goal = { id: "two", text: "", ask: line("ask"), at, when };
     const two = { ...LESSON, marks: [], goals: [goal] };
     expect(marksOf(two, opened, { menu: null, refused: null, unit: null })).toEqual([
       { tile: [4, 1] },

@@ -1,8 +1,8 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { css } from "#styled/css";
-import { armyOf, ENEMY, nameOf, standingVoices } from "./Guide.tsx";
-import type { LessonFile, Line, Standing } from "./lesson.ts";
+import { armyOf, nameOf, standingVoices } from "./Guide.tsx";
+import { ENEMY, type Line, type Standing } from "./lesson.ts";
 
 /** Each speaker with all they say in one go, and its first line. */
 function voices(lines: readonly Line[]) {
@@ -22,143 +22,152 @@ const ORDERS =
 /**
  * What the commanders say, each beside their picture: in a row under a desktop's board, one over
  * the other on a phone. It stands until something else is said, and keeps one height whatever is
- * said, so the board never moves. A press on its left half goes back over what was said, and on its
- * right half forward again.
+ * said, so the board never moves. Its arrows go back over what
+ * was said, and forward again.
  */
 export function Dialog({
+  inHand,
   isPast,
-  lesson,
   standing,
 }: {
+  /** The unit in hand. To pick one up, as to hear something new, brings the box back to now. */
+  inHand: string | undefined;
   /** What was said is over, and steps back. */
   isPast: boolean;
-  lesson: LessonFile;
   standing: Standing;
 }) {
   const { log } = standing;
-  const [{ at, back }, setBack] = useState({ at: 0, back: 0 });
-  const standingLines = standingVoices(lesson, standing);
-  // Something new brings the box back to now.
-  const stepsBack = at === log.length ? back : 0;
+  const [stepsBack, setStepsBack] = useState(0);
+  useEffect(() => setStepsBack(0), [log, inHand]);
+  const standingLines = standingVoices(standing);
   const earlier = log.filter(
-    (lines) => lines.length > 0 && !lines.every((line) => standingLines.includes(line)),
+    (lines, index) =>
+      !lines.every((line) => standingLines.includes(line)) &&
+      // A goal asked for each morning is one line to go back to.
+      log.findLastIndex((later) => later[0] === lines[0]) === index,
   );
   const shown = stepsBack > 0 ? (earlier.at(-stepsBack) ?? []) : standingLines;
   const said = voices(shown);
   const size = (["one", "two", "more"] as const)[Math.min(said.length, 3) - 1];
   return (
     <div className={css(styles.box)}>
-      {[
-        { label: "Show what was said before", step: 1, isOffered: stepsBack < earlier.length },
-        { label: "Show what was said next", step: -1, isOffered: stepsBack > 0 },
-      ].map(({ isOffered, label, step }) =>
-        isOffered ? (
+      <div className={css(styles.voices)}>
+        {said.map(({ first, text }, index) => {
+          const { who } = first;
+          // The enemy answers from the other side.
+          const isFar = who === ENEMY && index === said.length - 1;
+          return (
+            <div
+              // Each new thing comes in anew; what stood before it stays put.
+              key={`${log.findLastIndex((lines) => lines.includes(first))} ${first.text}`}
+              data-army={armyOf(who)}
+              className={css(
+                styles.voice,
+                isFar && styles.far,
+                isPast && stepsBack === 0 && styles.past,
+              )}
+              style={
+                {
+                  "--said": text.length,
+                  "--to-board": isFar ? -1 : 1,
+                  animationDelay: index > 0 ? "400ms" : undefined,
+                } as CSSProperties
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={css(styles.picture, said.length > 1 && styles.small)}
+              >
+                <span className={css(styles.enter, said.length > 1 && styles.raised)}>
+                  <CoArt coKey={who} facing={isFar ? "left" : "right"} x="50%" y={8} />
+                </span>
+              </span>
+              <p className={css(styles.words, size && styles[size])}>
+                <b className={css(styles.name)}>
+                  {nameOf(who)}
+                  {stepsBack > 0 && index === 0 ? ", earlier" : null}
+                </b>
+                <span>
+                  {text.split(ORDERS).map((part, place) =>
+                    place % 2 === 1 ? (
+                      <em key={place} className={css(styles.order)}>
+                        {part}
+                      </em>
+                    ) : (
+                      part
+                    ),
+                  )}
+                </span>
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      <div className={css(styles.rail)}>
+        {[
+          { arrow: "◂", label: "Show what was said before", to: stepsBack + 1 },
+          { arrow: "▸", label: "Show what was said next", to: stepsBack - 1 },
+        ].map(({ arrow, label, to }) => (
           <button
             key={label}
             aria-label={label}
-            onClick={() => setBack({ at: log.length, back: stepsBack + step })}
+            disabled={to < 0 || to > earlier.length}
+            onClick={() => setStepsBack(to)}
             onMouseDown={(event) => event.preventDefault()}
             type="button"
-            className={css(styles.turn, step > 0 ? styles.back : styles.forward)}
+            className={css(styles.turn)}
           >
-            {step > 0 ? "◂" : "▸"}
+            {arrow}
           </button>
-        ) : null,
-      )}
-      {said.map(({ first, text }, index) => {
-        const { who } = first;
-        // The enemy answers from the other side.
-        const isFar = who === ENEMY;
-        return (
-          <div
-            // Each new thing comes in anew; what stood before it stays put.
-            key={`${log.findLastIndex((lines) => lines.includes(first))} ${first.text}`}
-            data-army={armyOf(who)}
-            className={css(
-              styles.voice,
-              isFar && styles.far,
-              isPast && stepsBack === 0 && styles.past,
-            )}
-            style={
-              {
-                "--said": text.length,
-                "--to-board": isFar ? -1 : 1,
-                animationDelay: index > 0 ? "400ms" : undefined,
-              } as CSSProperties
-            }
-          >
-            <span
-              aria-hidden="true"
-              className={css(styles.picture, said.length > 1 && styles.small)}
-            >
-              <span className={css(styles.enter, said.length > 1 && styles.raised)}>
-                <CoArt coKey={who} facing={isFar ? "left" : "right"} x="50%" y={8} />
-              </span>
-            </span>
-            <p className={css(styles.words, size && styles[size])}>
-              <b className={css(styles.name)}>{nameOf(who)}</b>
-              <span>
-                {text.split(ORDERS).map((part, place) =>
-                  place % 2 === 1 ? (
-                    <em key={place} className={css(styles.order)}>
-                      {part}
-                    </em>
-                  ) : (
-                    part
-                  ),
-                )}
-              </span>
-            </p>
-          </div>
-        );
-      })}
+        ))}
+      </div>
     </div>
   );
 }
 
 const styles = {
   box: css.raw({
-    position: "relative",
     display: "flex",
-    flexDirection: { base: "row", _upright: "column" },
     blockSize: { base: "120px", _upright: "172px", _sideways: "72px" },
     overflow: "hidden",
-    containerType: "inline-size",
     borderColor: "text",
     borderStyle: "solid",
     borderWidth: "3px",
     backgroundColor: "ink.900",
     color: "text",
   }),
-  // Each half of the box is a key, its arrow in the corner.
-  turn: css.raw({
-    position: "absolute",
-    insetBlock: "0",
-    zIndex: "1",
+  voices: css.raw({
     display: "flex",
-    alignItems: "flex-end",
-    inlineSize: "50%",
-    padding: "1.5",
+    flexDirection: { base: "row", _upright: "column" },
+    flexGrow: "1",
+    minInlineSize: "0",
+    containerType: "inline-size",
+  }),
+  rail: css.raw({
+    display: "flex",
+    flexDirection: "column",
+    flexShrink: "0",
+    inlineSize: { base: "40px", _upright: "36px", _sideways: "36px" },
+  }),
+  turn: css.raw({
+    flexGrow: "1",
     borderStyle: "none",
-    backgroundColor: "transparent",
-    color: "text",
-    fontSize: "18",
+    backgroundColor: { base: "ink.700", _disabled: "transparent" },
+    color: { base: "text", _disabled: "ink.700" },
+    fontSize: "22",
     lineHeight: "1",
-    textShadow: "0 0 3px {colors.ink.950}, 0 0 3px {colors.ink.950}",
-    cursor: "pointer",
+    cursor: { base: "pointer", _disabled: "default" },
     outlineColor: { _focusVisible: "mark" },
     outlineOffset: "-4px",
     outlineStyle: { base: "none", _focusVisible: "solid" },
     outlineWidth: "2px",
   }),
-  back: css.raw({ insetInlineStart: "0" }),
-  forward: css.raw({ insetInlineEnd: "0", justifyContent: "flex-end" }),
   order: css.raw({ color: "gold", fontStyle: "normal" }),
   // Who says more takes more of the row.
   voice: css.raw({
     display: "flex",
     flexGrow: { base: "[var(--said)]", _upright: "1" },
-    flexBasis: "0",
+    flexBasis: { base: "0", _upright: "auto" },
     minInlineSize: { base: "[36cqi]", _upright: "0" },
     minBlockSize: "0",
     "--said-by": "{colors.army.accent}",
@@ -167,7 +176,7 @@ const styles = {
     animationFillMode: "backwards",
     "& *": { animationDelay: "inherit", animationFillMode: "backwards" },
   }),
-  far: css.raw({ flexDirection: "row-reverse", order: { base: "1", _upright: "0" } }),
+  far: css.raw({ flexDirection: "row-reverse" }),
   picture: css.raw({
     position: "relative",
     flexShrink: "0",
@@ -206,7 +215,7 @@ const styles = {
     fontSize: { base: "[clamp(16px, 2.3cqi, 24px)]", _upright: "18", _sideways: "15" },
   }),
   two: css.raw({
-    fontSize: { base: "[clamp(14px, 1.8cqi, 20px)]", _upright: "15", _sideways: "13" },
+    fontSize: { base: "[clamp(13px, 1.8cqi, 20px)]", _upright: "14", _sideways: "12" },
   }),
   more: css.raw({
     "& b": { display: { _upright: "inline" } },

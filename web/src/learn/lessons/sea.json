@@ -222,7 +222,7 @@
       "at": [[10, 2]],
       "ask": {
         "who": "drake",
-        "text": "Move the Tank onto the Lander at a beach or Port, sail across, and Unload it."
+        "text": "Get our Tank across. Only the Lander can carry it, and it must Unload on a beach or at a Port."
       }
     },
     {
@@ -231,7 +231,7 @@
       "at": [[13, 6]],
       "ask": {
         "who": "drake",
-        "text": "Get a foot soldier to Olaf's marked headquarters and choose Capture."
+        "text": "Capture Olaf's marked headquarters. Short of soldiers or boats? Build at our Base and our Port."
       }
     }
   ],
@@ -264,7 +264,7 @@
         [
           {
             "who": "drake",
-            "text": "That's two soldiers, so the Black Boat's full! Sail to the far beach, Unload, and pick a tile."
+            "text": "Two soldiers, so our boat is full! Sail to the far beach. Unload, pick a tile, and Unload."
           }
         ]
       ]
@@ -499,6 +499,24 @@
           {
             "who": "olaf",
             "text": "You crossed a whole SEA just to beat me? I am touched! I mean... curse you!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "boatless",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["black-boat", "lander"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "No boats left, and I can't swim that far! Our Port builds new ones. A Black Boat is cheapest."
           }
         ]
       ]

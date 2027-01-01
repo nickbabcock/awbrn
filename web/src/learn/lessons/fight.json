@@ -400,24 +400,6 @@
       ]
     },
     {
-      "id": "hurt",
-      "when": {
-        "seen": {
-          "type": "unit-changed",
-          "of": "red",
-          "reason": "combat"
-        }
-      },
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "Oh dear, that unit is hurt! The number is its HP, out of 10. With less HP, it does less damage."
-          }
-        ]
-      ]
-    },
-    {
       "id": "mech",
       "when": {
         "day": 3,
@@ -432,6 +414,24 @@
           {
             "who": "max",
             "text": "Send our Mech after his Tanks! It's slow, but it hits Tanks as hard as our own Tank does!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "hurt",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "combat"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Oh dear, that unit is hurt! The number is its HP, out of 10. With less HP, it does less damage."
           }
         ]
       ]

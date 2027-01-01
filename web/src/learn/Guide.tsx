@@ -4,11 +4,16 @@ import { CoFace } from "#/components/CoFace.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
 import { useAnnounce } from "#/ui/announce.ts";
 import { css } from "#styled/css";
-import { progressOf, type Goal, type LessonFile, type Line, type Standing } from "./lesson.ts";
+import {
+  ENEMY,
+  progressOf,
+  type Goal,
+  type LessonFile,
+  type Line,
+  type Standing,
+} from "./lesson.ts";
 import { useBeat } from "./useBeat.ts";
 
-/** The one commander of the lessons who is not on the player's side. */
-export const ENEMY = "olaf";
 export const armyOf = (who: string) => (who === ENEMY ? "bm" : "os");
 export const nameOf = (who: string) => coRoster.find(({ key }) => key === who)?.displayName ?? who;
 
@@ -64,15 +69,10 @@ export function standingWords({ log }: Standing) {
 
 /**
  * What stands to be read, in the order it was said. Where the enemy alone spoke last, what our
- * side said before stays: it may still be to do. On a morning with no news, the
- * open goal is asked for again.
+ * side said before stays: it may still be to do.
  */
-export function standingVoices({ goals }: LessonFile, standing: Standing): readonly Line[] {
+export function standingVoices(standing: Standing): readonly Line[] {
   const last = standing.log.at(-1) ?? [];
-  if (last.length === 0) {
-    const ask = goals[standing.met]?.ask;
-    return ask ? [ask] : [];
-  }
   const { far, near } = standingWords(standing);
   return far.length < last.length ? last : [...near, ...far];
 }

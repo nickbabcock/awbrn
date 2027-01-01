@@ -171,10 +171,9 @@
         },
         "times": 3
       },
-      "at": [[4, 3]],
       "ask": {
         "who": "sonja",
-        "text": "Look with a foot soldier, then shoot with the Artillery. Let them come to us."
+        "text": "They're coming to us. Put foot soldiers in front to spot them, and the Artillery behind."
       }
     },
     {
@@ -183,7 +182,7 @@
       "at": [[12, 1]],
       "ask": {
         "who": "sonja",
-        "text": "Send the Recon ahead to look, then capture Olaf's marked headquarters on foot."
+        "text": "Look before you move, and get a foot soldier to Olaf's marked headquarters to Capture it."
       }
     }
   ],
@@ -421,7 +420,7 @@
         [
           {
             "who": "sonja",
-            "text": "My data says slow down! Look with one unit, then shoot with another."
+            "text": "My data says slow down! Pull back a little, and let them walk into our Artillery."
           }
         ]
       ]

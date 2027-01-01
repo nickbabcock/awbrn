@@ -350,20 +350,6 @@
       ]
     },
     {
-      "id": "dearer",
-      "when": {
-        "goal": "power"
-      },
-      "say": [
-        [
-          {
-            "who": "max",
-            "text": "Each time you use a power, the next one costs more. So use it when lots of units are hurt!"
-          }
-        ]
-      ]
-    },
-    {
       "id": "save",
       "when": {
         "all": [
@@ -383,7 +369,7 @@
           },
           {
             "who": "max",
-            "text": "Or use the small one as soon as they're hurt. I never could save up!"
+            "text": "Each time you use one, the next costs more. So wait until lots of units are hurt!"
           }
         ]
       ]
@@ -413,7 +399,7 @@
         [
           {
             "who": "andy",
-            "text": "We're losing too many! Let's build a Tank at our Base before we go back out!"
+            "text": "We're losing too many! Let's pull back and build new units before we go out again!"
           }
         ]
       ]
