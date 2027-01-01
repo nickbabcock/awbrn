@@ -28,7 +28,7 @@ Movement and its follow-up are atomic. The core command families are:
 | `move-capture` | Move, then capture the destination property. |
 | `move-load` | Move the unit into a transport. |
 | `move-join` | Move and merge into an allied unit. |
-| `move-supply` | Move and manually supply eligible adjacent units. |
+| `move-supply` | Move and manually supply eligible adjacent units and their cargo. |
 | `move-repair` | Move and use a targeted repair capability. |
 | `move-hide` | Move and enter the unit's concealment mode. |
 | `move-reveal` | Move and leave the unit's concealment mode. |

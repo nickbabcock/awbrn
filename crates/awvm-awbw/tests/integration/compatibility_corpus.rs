@@ -31,9 +31,7 @@ fn archived_actions_have_an_advisory_local_compatibility_report() {
     assert_eq!(prefix.actions, 4_199, "fog-off prefix definition drifted");
     assert_eq!(fog_off.actions, 10_987, "fog-off archive size drifted");
     assert_eq!(fog.actions, 8_129, "fog archive size drifted");
-    // The rules refuel only units on the board. AWBW's APC also refuels the
-    // cargo of the transport beside it.
-    assert_eq!(fog.divergent, ["1391406.zip:754:Supply"]);
+    assert_eq!(fog.divergent, [""; 0]);
     assert_eq!(fog_off.divergent, [""; 0]);
 
     insta::assert_snapshot!(

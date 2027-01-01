@@ -96,9 +96,9 @@ has been granted (`semantics/turn.md` step 7):
   a positive `normal` upkeep off water except air kinds, so upkeep is nonzero
   only for air and sea units.
 - The **resupplied set** `Q(s)` is the set of units owned by `s` that a supply
-  source reaches this turn: every unit on a tile that repairs it, every unit
-  orthogonally adjacent to an owned APC on the board, and every unit loaded as
-  cargo in an owned cruiser or carrier. Membership in `Q(s)` is by geometry and
+  source reaches this turn: every unit on a tile that repairs it, every unit in
+  the supply set of an owned APC on the board (`semantics/supply.md`), and every
+  unit loaded as cargo in an owned cruiser or carrier. Membership in `Q(s)` is by geometry and
   ownership, independent of whether the unit's resources actually change.
 - `visual-hp(hp) = ceiling(hp / 10)` (`semantics/combat.md`).
 - `heal-cost(u) = cost(kind(u)) / 10`, the funds for one visual bar; every
@@ -170,9 +170,9 @@ once at both maxima it is unchanged by any later source.
    `automatic-supply { source: [x, y], units: [unit] }` when the unit's fuel or
    ammo actually changed.
 2. **APCs.** For each APC owned by `s` on the board, in ascending unit-ID order,
-   refill the fuel and ammo of every orthogonally adjacent unit (Manhattan
-   distance one) that satisfies the capability's `targets` relation and that a
-   prior source has not already topped off. The AWBW relation is `owned-units`.
+   refill the fuel and ammo of every unit in its supply set, which
+   `semantics/supply.md` defines and which includes the cargo of an adjacent
+   transport, that a prior source has not already topped off.
    Emit `automatic-supply { source: apc-id, units: [ids...] }` with the changed
    units ascending by ID, when at least one changed.
 3. **Cargo transports.** For each cruiser or carrier owned by `s`, in ascending
