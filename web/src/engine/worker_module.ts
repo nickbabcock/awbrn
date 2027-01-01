@@ -406,6 +406,7 @@ export const createGame = async (
     events.asked(generation);
     if (!keepView) comparison?.hide();
   };
+  let panic: string | undefined;
   const app: BevyApp = new glue.BevyApp(
     drawn.mode === "pixi" ? null : drawn.bevy,
     display,
@@ -415,6 +416,9 @@ export const createGame = async (
       if (event.type === "BoardView") comparison?.show();
       events.post(event);
     },
+    (message) => {
+      panic = message;
+    },
   );
   const inputBridge = new WorkerInputBridge(inputConfig, app, ({ width, height }) =>
     backend?.resize(width, height),
@@ -423,14 +427,8 @@ export const createGame = async (
   const onCrash = (error: unknown) => {
     loop.stop();
     console.error("The game engine crashed:", error);
-    const crashed = describeThrown(error);
-    try {
-      // A panic reaches JavaScript only as "unreachable": the engine kept its words.
-      crashed.message = glue.panicMessage() ?? crashed.message;
-    } catch {
-      // An engine out of stack cannot answer even this.
-    }
-    onEvents({ crashed });
+    const { message, stack } = describeThrown(error);
+    onEvents({ crashed: { message: panic ?? message, stack } });
   };
   const loop = new FrameLoop({
     engine: app,
