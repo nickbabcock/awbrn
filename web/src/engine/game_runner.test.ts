@@ -1,3 +1,4 @@
+import { chooseAnimations, useAnimationsChoice } from "./board_animations.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
@@ -8,6 +9,7 @@ import {
   type MatchBoardKey,
 } from "./game_runner.ts";
 import type { BoardNews } from "./event_post.ts";
+import { reportCrash } from "#/crash_report.ts";
 import * as chooseRenderer from "./render/choose_renderer.ts";
 import type { CanvasCourierSurface, CanvasCourierTransport } from "#/canvas_courier/index.ts";
 import type { GameWorker } from "./worker_types.ts";
@@ -16,12 +18,18 @@ import { useGameStore } from "./store.ts";
 import { MatchSession } from "#/matches/match_session.ts";
 import type { MatchWebSocketMessage } from "#/matches/match_protocol.ts";
 
+vi.mock("#/crash_report.ts", async (original) => ({
+  ...(await original<typeof import("#/crash_report.ts")>()),
+  reportCrash: vi.fn(),
+}));
+
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
 
 /** A game that accepts the motion preference every new game is given. */
 function bareGame(): GameInstance {
   return {
     setReducedMotion: vi.fn().mockResolvedValue(undefined),
+    setStillBoard: vi.fn().mockResolvedValue(undefined),
     setCoarsePointer: vi.fn().mockResolvedValue(undefined),
   } as unknown as GameInstance;
 }
@@ -137,9 +145,10 @@ describe("a GameRunner whose engine fails", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.mocked(reportCrash).mockClear();
   });
 
-  it("ends the worker of a crashed engine, and says so", async () => {
+  it("ends the worker of a crashed engine, says so and reports it", async () => {
     probes(true);
     const { runner, crashes } = await boardFixture({});
     const terminate = vi.fn();
@@ -151,6 +160,9 @@ describe("a GameRunner whose engine fails", () => {
     expect(terminate).toHaveBeenCalledOnce();
     expect(runner.engineFailure).toBe("crashed");
     expect(heard).toHaveBeenCalledOnce();
+    expect(reportCrash).toHaveBeenCalledExactlyOnceWith("browser.engine_crashed", {
+      message: "no such tile",
+    });
     runner.dispose();
   });
 
@@ -163,6 +175,8 @@ describe("a GameRunner whose engine fails", () => {
     const { runner, fail } = await boardFixture({}, { ready: false });
     await fail(new Error("no engine"));
     expect(runner.engineFailure).toBe(failure);
+    // A browser that cannot draw is not a fault of ours to hear about.
+    expect(reportCrash).toHaveBeenCalledTimes(webgl2 ? 1 : 0);
     runner.dispose();
   });
 
@@ -368,7 +382,7 @@ async function boardFixture<Exports extends Record<string, ReturnType<typeof vi.
     takes(ticket);
     hear(ticket, [{ type: "BoardFailed", generation: ticket, reason }]);
   };
-  const crashes = () => deliver({ crashed: true });
+  const crashes = () => deliver({ crashed: { message: "no such tile" } });
   return {
     runner,
     game: exports,
@@ -1282,6 +1296,51 @@ describe("GameRunner camera", () => {
       expect(query.listeners.size).toBe(0);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds the board still as the device asks, until the viewer chooses", async () => {
+    const query = stubMotionPreference(true);
+    try {
+      const { runner, internals, createGame, surface, transport } = surfaceFixture();
+      const game = bareGame();
+      createGame.mockResolvedValue(game);
+      internals.startSurface(surface, transport);
+      await internals.createGamePromise;
+      const still = vi.mocked(game.setStillBoard);
+
+      expect(still).toHaveBeenLastCalledWith(true);
+      query.change(false);
+      expect(still).toHaveBeenLastCalledWith(false);
+      chooseAnimations(false);
+      expect(still).toHaveBeenLastCalledWith(true);
+      // Only the choice counts from now on.
+      chooseAnimations(true);
+      query.change(true);
+      expect(still).toHaveBeenLastCalledWith(false);
+
+      const calls = still.mock.calls.length;
+      runner.dispose();
+      chooseAnimations(false);
+      expect(still).toHaveBeenCalledTimes(calls);
+    } finally {
+      useAnimationsChoice.setState({ choice: null });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a choice made while the engine starts", async () => {
+    try {
+      const { internals, createGame, surface, transport } = surfaceFixture();
+      const game = bareGame();
+      vi.mocked(game.setCoarsePointer).mockImplementation(async () => chooseAnimations(false));
+      createGame.mockResolvedValue(game);
+      internals.startSurface(surface, transport);
+      await internals.createGamePromise;
+
+      expect(game.setStillBoard).toHaveBeenLastCalledWith(true);
+    } finally {
+      useAnimationsChoice.setState({ choice: null });
     }
   });
 

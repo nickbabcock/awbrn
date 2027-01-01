@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimationsSwitch } from "#/matches/components/AnimationsSwitch.tsx";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { IconFlag } from "#/ui/icons.tsx";
@@ -83,6 +84,7 @@ export function MatchMenu({
         <PushToggle isSignedIn />
       </span>
       {children}
+      <AnimationsSwitch />
       {!canResign ? null : isConfirming ? (
         <span className={css(styles.confirm)}>
           <span className={css(styles.confirmText)}>

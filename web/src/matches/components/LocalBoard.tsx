@@ -11,6 +11,7 @@ import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
+import { AnimationsSwitch } from "#/matches/components/AnimationsSwitch.tsx";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
 import { BoardForecast, PhoneTargets } from "#/matches/components/AttackForecast.tsx";
 import { aimedAttack, isHeldAim } from "#/matches/components/attack_forecast.ts";
@@ -347,9 +348,9 @@ export function LocalBoard({
             />
           ) : null}
           <InkIconKey
-            icon={isPhone ? IconMore : IconKeyboard}
-            label={isPhone ? "Match menu" : "Keys"}
-            onPress={isPhone ? () => setIsMenuOpen(true) : openKeysHelp}
+            icon={IconMore}
+            label="Match menu"
+            onPress={() => setIsMenuOpen(true)}
             css={matchKeyStyles.bare}
           />
         </div>
@@ -554,8 +555,19 @@ export function LocalBoard({
       />
       {buildSheet.value ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen) : null}
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
-        {menu?.(() => setIsMenuOpen(false))}
-        {isFullscreenEnabled ? (
+        {isPhone ? (
+          menu?.(() => setIsMenuOpen(false))
+        ) : (
+          <MenuRow
+            icon={<IconKeyboard size={16} />}
+            label="Keys"
+            onClick={() => {
+              setIsMenuOpen(false);
+              openKeysHelp();
+            }}
+          />
+        )}
+        {isPhone && isFullscreenEnabled ? (
           <MenuRow
             icon={<IconFullScreen size={16} />}
             label={isFullscreen ? "Exit full screen" : "Full screen"}
@@ -566,6 +578,7 @@ export function LocalBoard({
             }}
           />
         ) : null}
+        <AnimationsSwitch />
       </ModalSheet>
       <ArmySheet
         hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}

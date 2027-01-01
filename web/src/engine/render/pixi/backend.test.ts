@@ -271,6 +271,11 @@ describe("PixiBackend", () => {
     expect(renderer.resize).toHaveBeenCalledWith(128, 32, 1);
     pixi.render(5016);
     expect([drawn(), shown()]).toEqual([3, 3]);
+    // On a still board the last frame is soon left alone.
+    pixi.setStill(true);
+    pixi.render(5100);
+    pixi.render(5200);
+    expect([drawn(), shown()]).toEqual([3, 4]);
   });
 
   it("draws a prescaled board into the target it is sent, until it is drawn straight", () => {

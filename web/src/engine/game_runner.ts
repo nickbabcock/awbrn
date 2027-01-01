@@ -1,3 +1,4 @@
+import { describeThrown, reportCrash } from "#/crash_report.ts";
 import { createClientOnlyFn } from "@tanstack/react-start";
 import { proxy, transfer, wrap } from "comlink";
 import {
@@ -38,6 +39,7 @@ import { lazyCompanion } from "./render/compare/lazy_companion";
 import type { CompareView } from "./render/compare/lazy_companion";
 import type { RendererMode } from "./render/renderer_mode";
 import { gameAssetPaths } from "./asset_manifest";
+import { boardAnimates, REDUCED_MOTION, useAnimationsChoice } from "./board_animations";
 import { useGameStore } from "./store";
 import type { GameWorker } from "./worker_types";
 import type { BoardNews } from "./event_post";
@@ -81,7 +83,7 @@ export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [1, 2, 4];
 /** The viewer's motion preference, when this page can read one. */
 function reducedMotionQuery(): MediaQueryList | undefined {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    ? window.matchMedia(REDUCED_MOTION)
     : undefined;
 }
 
@@ -268,7 +270,13 @@ export class GameRunner {
   private readonly motionQuery = reducedMotionQuery();
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
+    this.forwardStillBoard();
   };
+  private readonly forwardStillBoard = () => {
+    void this.game?.setStillBoard(this.isBoardStill());
+  };
+  /** Set with the game: a server render makes runners that are never disposed. */
+  private forgetAnimationsChoice: (() => void) | undefined;
   private readonly pointerQuery: MediaQueryList | undefined;
   /**
    * A screen that becomes a finger's, such as a tablet folding its keyboard
@@ -724,11 +732,15 @@ export class GameRunner {
     return () => this.failureListeners.delete(listener);
   };
 
-  private engineFailed(failure: EngineFailure): void {
+  private engineFailed(
+    failure: "crashed" | "unstarted",
+    reason: { message: string; stack?: string },
+  ): void {
     if (this.failure !== null) return;
     // Without WebGL2 the renderer fails first, in whichever way it does.
     this.failure = probeRendererCapabilities().webgl2 ? failure : "noWebgl2";
     for (const listener of this.failureListeners) listener();
+    if (this.failure !== "noWebgl2") reportCrash(`browser.engine_${failure}`, reason);
   }
 
   /** Send what the mailbox holds, in order, up to a board still being read. */
@@ -896,6 +908,7 @@ export class GameRunner {
     this.endTurnRequestHandler = undefined;
     this.host.dispose();
     this.motionQuery?.removeEventListener?.("change", this.forwardMotionPreference);
+    this.forgetAnimationsChoice?.();
     this.pointerQuery?.removeEventListener?.("change", this.forwardCoarsePointer);
     this.game = undefined;
     // What was not sent is never sent, and what was asked never ends: the
@@ -950,6 +963,8 @@ export class GameRunner {
           await game.setCoarsePointer(this.pointerQuery?.matches ?? false);
           if (version === this.surfaceVersion) {
             this.game = game;
+            this.forgetAnimationsChoice ??= useAnimationsChoice.subscribe(this.forwardStillBoard);
+            this.forwardStillBoard();
             this.deliverMail();
           }
           return game;
@@ -960,7 +975,7 @@ export class GameRunner {
           if (version === this.surfaceVersion) {
             // Nothing will answer what waits for this engine.
             for (const letter of this.mailbox.splice(0)) letter.drop(error);
-            this.engineFailed("unstarted");
+            this.engineFailed("unstarted", describeThrown(error));
           }
           throw error;
         });
@@ -979,7 +994,7 @@ export class GameRunner {
     if ("crashed" in news) {
       // What was asked of it goes unanswered, as the page says it crashed.
       this.rawWorker?.terminate();
-      this.engineFailed("crashed");
+      this.engineFailed("crashed", news.crashed);
       return;
     }
     if ("asked" in news) {
@@ -1365,6 +1380,10 @@ export class GameRunner {
     return (tools.parity ??= forgetOnFailure(tools, "parity", tools.game.parity()));
   }
 
+  private isBoardStill(): boolean {
+    return !boardAnimates(this.motionQuery?.matches ?? false);
+  }
+
   /** The tools asked of `game` so far; a game a renewed canvas makes asks again. */
   private toolsOf(game: GameInstance): GameTools {
     let tools = this.gameTools.get(game);
@@ -1403,8 +1422,8 @@ export class GameRunner {
     if (!this.worker) {
       this.rawWorker = spawnWorker();
       // A worker whose script did not load answers nothing.
-      this.rawWorker.addEventListener("error", () => {
-        if (!this.game) this.engineFailed("unstarted");
+      this.rawWorker.addEventListener("error", (event) => {
+        if (!this.game) this.engineFailed("unstarted", { message: event.message ?? "" });
       });
       this.worker = wrap<GameWorker>(this.rawWorker);
       // First, so the worker loads the build that renderer draws with before

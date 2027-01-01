@@ -16,6 +16,7 @@ use awbrn_client::{
     core::view::PointerInput,
     editor_document,
     features::{BoardCover, CameraCommand, ReducedMotion, input::PointerIsCoarse},
+    visuals::animation::StillBoard,
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -104,6 +105,9 @@ game_events! {
 extern "C" {
     #[wasm_bindgen(typescript_type = "(event: GameEvent) => void")]
     pub type GameEventCallback;
+
+    #[wasm_bindgen(typescript_type = "(message: string) => void")]
+    pub type PanicCallback;
 }
 
 /// One cell of the editor's palette, as a picker draws it.
@@ -190,8 +194,24 @@ impl WasmCallback {
         let Ok(js_value) = serde_wasm_bindgen::to_value(&event) else {
             return;
         };
-        let _ = self.0.call1(&JsValue::NULL, &js_value);
+        self.send(&js_value);
     }
+
+    fn send(&self, value: &JsValue) {
+        let _ = self.0.call1(&JsValue::NULL, value);
+    }
+}
+
+/// Tells `callback` what each panic says and where, as it happens: the error
+/// JavaScript then catches says only "unreachable", and an engine that has
+/// panicked should not be asked. Call it after Bevy sets its own hook, which
+/// still writes the panic to the console.
+fn report_panics(callback: WasmCallback) {
+    let log = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        callback.send(&info.to_string().into());
+        log(info);
+    }));
 }
 
 #[derive(Resource, Copy, Clone, Debug, Deserialize, Serialize, tsify::Tsify)]
@@ -384,6 +404,7 @@ impl BevyApp {
         asset_config: Ts<GameAssetConfig>,
         options: Ts<EngineOptions>,
         event_callback: Option<GameEventCallback>,
+        panic_callback: Option<PanicCallback>,
     ) -> Result<Self, JsError> {
         // JavaScript can hand over anything, so every value it passes is read
         // rather than assumed: a bad one is reported to the caller instead of
@@ -430,6 +451,9 @@ impl BevyApp {
                     silence_startup_warning: true,
                 }),
         );
+        if let Some(callback) = panic_callback {
+            report_panics(WasmCallback(JsValue::from(callback).into()));
+        }
         if canvas.is_some() {
             app.add_systems(PreStartup, setup_added_window);
         }
@@ -700,6 +724,13 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.app.world_mut().insert_resource(ReducedMotion(reduced));
+    }
+
+    /// Hold the board still while nothing happens on it, or let its units,
+    /// buildings and weather move again.
+    #[wasm_bindgen]
+    pub fn set_still_board(&mut self, still: bool) {
+        self.app.world_mut().insert_resource(StillBoard(still));
     }
 
     /// Say the page's primary pointer is coarse, a finger, before it is
