@@ -1,0 +1,599 @@
+{
+  "id": "sea",
+  "region": "Sea",
+  "title": "The strait",
+  "speaker": "drake",
+  "brief": "Ahoy! Olaf's headquarters is on the far shore, and we've got boats!",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 1, 3, 1, 1, 31, 28, 28, 28, 28, 28, 28, 28, 28, 1, 1, 38, 1, 1, 31, 28, 28, 33, 28, 32,
+        1, 1, 2, 1, 3, 1, 1, 1, 31, 28, 28, 28, 28, 32, 1, 43, 1, 1, 42, 19, 1, 1, 31, 28, 28, 28,
+        28, 28, 1, 1, 3, 1, 1, 16, 1, 2, 1, 28, 28, 28, 28, 32, 1, 133, 1, 1, 1, 16, 1, 1, 31, 28,
+        28, 33, 28, 32, 1, 1, 1, 2, 1, 39, 1, 41, 28, 28, 28, 28, 28, 28, 1, 18, 47, 1, 1, 1, 3, 1,
+        31, 28, 28, 28, 28, 32, 1, 16, 1, 1, 3, 1, 1, 1, 31, 28, 28, 28, 28, 28, 1, 43, 2, 2, 2, 1,
+        1, 3, 28, 28, 28, 28, 28, 28, 28, 3, 2
+      ],
+      "units": [
+        {
+          "position": [4, 2],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 3],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 3],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [5, 3],
+          "unit": "black-boat",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [12, 5],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [5, 6],
+          "unit": "cruiser",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 6],
+          "unit": "sub",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 6],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [5, 7],
+          "unit": "lander",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [12, 7],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 8],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [13, 8],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "The strait",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10,
+        "funds": 0
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
+    ],
+    "units": [
+      {
+        "hidden": true,
+        "at": {
+          "x": 8,
+          "y": 6
+        }
+      },
+      {
+        "fuel": 0,
+        "at": {
+          "x": 11,
+          "y": 6
+        }
+      }
+    ]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 7,
+      "path": [
+        {
+          "x": 12,
+          "y": 5
+        },
+        {
+          "x": 12,
+          "y": 4
+        }
+      ],
+      "action": {
+        "type": "capture"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        {
+          "x": 12,
+          "y": 7
+        },
+        {
+          "x": 12,
+          "y": 6
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [
+    {
+      "unit": 3,
+      "tile": [5, 3]
+    },
+    {
+      "unit": 1,
+      "tile": [5, 3]
+    },
+    {
+      "unit": 4,
+      "tile": [10, 2]
+    }
+  ],
+  "goals": [
+    {
+      "id": "ashore",
+      "text": "Land two soldiers on the far shore",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"],
+          "in": [10, 0, 13, 9]
+        },
+        "min": 2
+      },
+      "at": [[10, 2]],
+      "ask": {
+        "who": "drake",
+        "text": "Load two soldiers onto the Black Boat, sail to the marked beach, and Unload both."
+      }
+    },
+    {
+      "id": "armor",
+      "text": "Get the Tank across",
+      "by": 6,
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": "tank",
+          "in": [10, 0, 13, 9]
+        },
+        "min": 1
+      },
+      "at": [[10, 2]],
+      "ask": {
+        "who": "drake",
+        "text": "Get our Tank across. Only the Lander can carry it, and it must Unload on a beach or at a Port."
+      }
+    },
+    {
+      "id": "hq",
+      "text": "Capture Olaf's headquarters",
+      "at": [[13, 6]],
+      "ask": {
+        "who": "drake",
+        "text": "Capture Olaf's marked headquarters. Short of soldiers or boats? Build at our Base and our Port."
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Ahoy! Move the marked Infantry onto the Black Boat beside it. Choose Load, then load the Mech."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "aboard",
+      "when": {
+        "units": {
+          "army": "red",
+          "aboard": "black-boat"
+        },
+        "min": 2
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Two soldiers, so our boat is full! Sail to the far beach. Unload, pick a tile, and Unload."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "off",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "unit-unloaded"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Dry feet, well done! Landing ends that soldier's day. Anybody still aboard? Unload them too!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lander",
+      "when": {
+        "goal": "ashore"
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Now the Tank! A Lander carries any two ground units, from a beach or a Port."
+          },
+          {
+            "who": "olaf",
+            "text": "I hate boats, so my army waits HERE! And there is NO Sub of mine hiding in that water!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "warn",
+      "when": {
+        "goal": "ashore"
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "He means there IS a Sub! It's hidden until we're beside it. Keep our Cruiser by the boats."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sub",
+      "when": {
+        "any": [
+          {
+            "seen": {
+              "type": "unit-removed",
+              "of": "red",
+              "kind": ["black-boat", "lander"],
+              "reason": ["combat", "combat-counter"]
+            }
+          },
+          {
+            "seen": {
+              "type": "unit-changed",
+              "of": "red",
+              "kind": ["black-boat", "lander", "cruiser"],
+              "reason": "combat"
+            }
+          },
+          {
+            "seen": {
+              "type": "combat-engaged",
+              "by": "red",
+              "toKind": "sub"
+            }
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Look out for Olaf's Sub!"
+          },
+          {
+            "who": "drake",
+            "text": "A dived Sub shows only from right beside it. Our Cruiser can hit it!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "repair",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "combat",
+          "kind": ["infantry", "mech", "tank", "artillery", "cruiser"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Somebody's hurt! Put the Black Boat beside them and choose Repair: 1 HP, fuel and ammo."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "split",
+      "when": {
+        "goal": "armor"
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "The Tank's ashore, and nobody got seasick! Now capture Olaf's marked headquarters in the east."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "13,6"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "A soldier is dripping all over my HEADQUARTERS! I just had the carpets cleaned!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "tank",
+      "when": {
+        "doing": {
+          "kind": "tank",
+          "refused": "boat"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Whoa, not the Tank! A Black Boat carries only Infantry and Mechs, two at a time."
+          }
+        ],
+        [
+          {
+            "who": "drake",
+            "text": "My little boat can't carry a Tank! Take it to the Lander."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gun",
+      "when": {
+        "doing": {
+          "kind": "artillery",
+          "refused": "boat"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Not the Artillery, friend! A Black Boat carries only Infantry and Mechs. Try the Lander."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "third",
+      "when": {
+        "doing": {
+          "kind": ["infantry", "mech"],
+          "refused": "boat"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Sorry, friend, the Black Boat's full! It holds two soldiers and no more."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "You crossed the sea and took the headquarters! Stew for everybody!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "Olaf's got nothing left, on land or at sea, so that's the win!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You crossed a whole SEA just to beat me? I am touched! I mean... curse you!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "boatless",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["black-boat", "lander"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "No boats left, and I can't swim that far! Our Port builds new ones. A Black Boat is cheapest."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "tank", "artillery"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "That unit's gone, I'm afraid. Our Base can build another, and a boat can bring it over."
+          }
+        ],
+        [
+          {
+            "who": "drake",
+            "text": "We're taking on water! Build at our Base, keep the boats together, and try again."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "That's the battle gone. Send the Cruiser ahead next time, to find that Sub."
+          }
+        ],
+        [
+          {
+            "who": "drake",
+            "text": "Well, the tide turned on us! Get more units across before you pick a fight."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-armor",
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "No Tank ashore yet? Then go with what we've got! A foot soldier can still win this."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "The sea has defeated you! Should I unpack my BUCKET?"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "drake",
+            "text": "We're back on an earlier morning. Even the tide came back for another look!"
+          }
+        ]
+      ]
+    }
+  ]
+}

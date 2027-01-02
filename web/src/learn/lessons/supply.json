@@ -1,0 +1,598 @@
+{
+  "id": "supply",
+  "region": "Supply",
+  "title": "The long road",
+  "speaker": "jess",
+  "brief": "This column ran dry. Without fuel, a Tank can't move.",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 3, 1, 1, 2, 1, 1, 3, 1, 1, 2, 2, 2, 2, 1, 1, 3, 1, 1, 2, 1, 1, 1, 3, 1, 1, 2, 1, 3, 1,
+        1, 2, 1, 1, 1, 3, 1, 1, 43, 1, 1, 1, 1, 38, 1, 1, 3, 1, 2, 1, 1, 1, 16, 1, 3, 1, 15, 24, 22,
+        15, 15, 15, 15, 15, 15, 22, 24, 15, 1, 3, 1, 1, 16, 1, 2, 1, 1, 3, 1, 16, 1, 1, 1, 1, 38, 1,
+        16, 1, 1, 3, 1, 1, 1, 25, 43, 1, 2, 1, 1, 1, 16, 1, 2, 1, 1, 2, 1, 16, 1, 1, 1, 2, 1, 1, 21,
+        15, 15, 15, 1, 1, 1, 21, 15, 1, 2, 2, 2, 1, 3, 1, 1, 2, 3, 1, 1, 3, 1, 2, 2
+      ],
+      "units": [
+        {
+          "position": [1, 3],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 3],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [1, 4],
+          "unit": "apc",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 4],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [10, 4],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 4],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 5],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [10, 6],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "The long road",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10,
+        "funds": 2000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
+    ],
+    "units": [
+      {
+        "fuel": 0,
+        "hp": 50,
+        "at": {
+          "x": 4,
+          "y": 4
+        }
+      },
+      {
+        "ammo": 0,
+        "fuel": 2,
+        "hp": 40,
+        "at": {
+          "x": 3,
+          "y": 5
+        }
+      },
+      {
+        "ammo": 0,
+        "fuel": 2,
+        "hp": 40,
+        "at": {
+          "x": 2,
+          "y": 5
+        }
+      },
+      {
+        "ammo": 0,
+        "at": {
+          "x": 3,
+          "y": 3
+        }
+      },
+      {
+        "fuel": 0,
+        "at": {
+          "x": 11,
+          "y": 4
+        }
+      }
+    ]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 8,
+      "path": [
+        {
+          "x": 10,
+          "y": 4
+        },
+        {
+          "x": 9,
+          "y": 4
+        },
+        {
+          "x": 8,
+          "y": 4
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 3,
+      "path": [
+        {
+          "x": 8,
+          "y": 3
+        },
+        {
+          "x": 7,
+          "y": 3
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        {
+          "x": 10,
+          "y": 6
+        },
+        {
+          "x": 10,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 4,
+      "path": [
+        {
+          "x": 11,
+          "y": 3
+        },
+        {
+          "x": 10,
+          "y": 3
+        },
+        {
+          "x": 9,
+          "y": 3
+        },
+        {
+          "x": 9,
+          "y": 4
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [
+    {
+      "unit": 5,
+      "tile": [3, 4]
+    }
+  ],
+  "goals": [
+    {
+      "id": "fuel",
+      "text": "Supply two stranded units",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "reason": ["unit-supply", "automatic-supply"],
+          "of": "red",
+          "kind": ["tank", "mech"]
+        },
+        "times": 2
+      },
+      "ask": {
+        "who": "jess",
+        "text": "Move the APC beside the stranded units and choose Supply."
+      }
+    },
+    {
+      "id": "tank",
+      "text": "Get two Tanks back to 8 HP by day 4",
+      "by": 4,
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": "tank",
+          "hp": 71
+        },
+        "min": 2
+      },
+      "ask": {
+        "who": "jess",
+        "text": "We need two Tanks at 8 HP. Leave them on our marked cities overnight, or Join two."
+      },
+      "at": [
+        [2, 3],
+        [1, 6]
+      ]
+    },
+    {
+      "id": "depot",
+      "text": "Capture both of Olaf's cities",
+      "at": [
+        [11, 2],
+        [11, 6]
+      ],
+      "when": {
+        "own": [
+          [11, 2],
+          [11, 6]
+        ]
+      },
+      "ask": {
+        "who": "jess",
+        "text": "Capture both marked cities. Move a soldier onto the APC to Load, and it can carry them there."
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Four units out of fuel or ammo? Not on my watch! Move the marked APC to them and choose Supply."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "mend",
+      "when": {
+        "goal": "fuel"
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "So the APC is a lunch truck for Tanks!"
+          },
+          {
+            "who": "jess",
+            "text": "It can't fix dents. Park a Tank on our marked city overnight, or drive two together to Join."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "joined",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": "units-joined"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Two battered units in, one strong unit out! Their HP adds up."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "repaired",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "automatic-repair"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "That city fixed our unit overnight!"
+          },
+          {
+            "who": "jess",
+            "text": "It also sent us the bill, Andy. For a Tank, each HP costs 700."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "go",
+      "when": {
+        "goal": "tank"
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Two Tanks are fit. I checked every bolt! Now Olaf's cities. A soldier can Load onto the APC."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "tank"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We lost a unit. Hurt units do less damage, so nobody goes out before repairs. My rules!"
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "That unit is gone. Check the others before you go on: fuel, ammo and HP."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "We keep losing units! Bring the hurt ones home to our cities, and go out together."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gun",
+      "when": {
+        "all": [
+          {
+            "day": 3
+          },
+          {
+            "units": {
+              "army": "blue",
+              "kind": "artillery"
+            },
+            "min": 1
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Olaf's Artillery has no fuel. Disgraceful! It can still fire, but not at a Tank beside it."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olaf",
+      "when": {
+        "day": 4
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I have only two cities, so it would be very RUDE to capture them!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": ["11,2", "11,6"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Your soldier is capturing my CITY! My SANDWICH is in there!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Both cities are ours! I have high standards, and you just met them."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Olaf has no units left, so we win without his cities. I'm impressed!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You had no fuel, I had a SANDWICH, and STILL I lost!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "apclost",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": "apc",
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We lost the APC, and I'd just polished it! Our cities also refill units that start a day there."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We have no soldiers left to capture with. Destroy every unit Olaf has. That wins too."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We lost our army. Repair or join the Tanks first, then drive out together."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "Olaf won that one. Stay near our two cities at first, where we can repair."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-tank",
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "No more time for repairs. Send foot soldiers to capture Olaf's two cities in the east."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I win, because my army ate a big BREAKFAST!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "We're back on an earlier morning. Check your gauges, and go."
+          }
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,535 @@
+{
+  "id": "capture",
+  "region": "Money",
+  "title": "Mill town",
+  "speaker": "sami",
+  "brief": "Nell taught you to capture. I'll show you what it pays for!",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 1, 3, 1, 1, 2, 1, 1, 3, 47, 2, 2, 2, 2, 3, 1, 1, 1, 34, 1, 3, 1, 1, 1, 1, 1, 1, 3, 1,
+        1, 2, 1, 1, 1, 1, 18, 15, 44, 15, 1, 3, 1, 1, 34, 1, 1, 3, 1, 1, 16, 1, 1, 3, 1, 1, 1, 1, 1,
+        3, 1, 34, 1, 1, 16, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 16, 1, 1, 34, 1, 3, 1, 1, 1, 3, 1, 1, 18,
+        15, 24, 15, 15, 1, 1, 1, 34, 1, 1, 1, 18, 15, 39, 1, 1, 3, 1, 1, 2, 1, 1, 1, 3, 1, 42, 1, 1,
+        1, 1, 3, 1, 34, 1, 1, 1, 3, 2, 2, 2, 2, 1, 3, 1, 1, 2, 1, 1, 3, 1, 2, 2
+      ],
+      "units": [
+        {
+          "position": [9, 2],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 2],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [9, 4],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [4, 5],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 7],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "Mill town",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10,
+        "funds": 2000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10,
+        "funds": 0
+      }
+    ],
+    "units": [
+      {
+        "hp": 40,
+        "at": {
+          "x": 9,
+          "y": 2
+        }
+      }
+    ]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 5,
+      "path": [
+        {
+          "x": 9,
+          "y": 4
+        },
+        {
+          "x": 9,
+          "y": 5
+        },
+        {
+          "x": 8,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "capture"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 3,
+      "path": [
+        {
+          "x": 11,
+          "y": 3
+        },
+        {
+          "x": 11,
+          "y": 4
+        },
+        {
+          "x": 11,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 6
+        }
+      ],
+      "action": {
+        "type": "capture"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 1,
+      "path": [
+        {
+          "x": 9,
+          "y": 2
+        },
+        {
+          "x": 8,
+          "y": 2
+        },
+        {
+          "x": 8,
+          "y": 3
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [],
+  "goals": [
+    {
+      "id": "town",
+      "text": "Build 2 units and own 3 cities",
+      "when": {
+        "all": [
+          {
+            "seen": {
+              "type": "player-changed",
+              "turn": "red",
+              "reason": "unit-production"
+            },
+            "times": 2
+          },
+          {
+            "own": [
+              [5, 4],
+              [2, 3],
+              [5, 1],
+              [8, 5],
+              [8, 8],
+              [11, 6]
+            ],
+            "atLeast": 3
+          }
+        ]
+      },
+      "ask": {
+        "who": "sami",
+        "text": "Build at our Base whenever it's empty, and send soldiers to capture three cities."
+      },
+      "at": [[3, 7]]
+    },
+    {
+      "id": "hq",
+      "text": "Capture Olaf's headquarters",
+      "at": [[10, 0]],
+      "ask": {
+        "who": "sami",
+        "text": "Send a foot soldier to Olaf's marked headquarters, with Tanks in front, and choose Capture."
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "We have 2,000, so let's go shopping! Select our marked Base and build an Infantry for 1,000."
+          },
+          {
+            "who": "nell",
+            "text": "Sami was my best student. She still hands in homework!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "slow",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "left": [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "That soldier's hurt, so capturing takes longer. Commandos never quit! Keep choosing Capture!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "half",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Remember, if that soldier leaves, the count starts over. Guard them with a Tank!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "theirs",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "blue"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My soldier is capturing a city too! Kindly look the OTHER way!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "base",
+      "when": {
+        "day": 2,
+        "units": {
+          "army": "red"
+        },
+        "max": 5
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Is our Base empty? Then select it and build somebody. Money can't fight!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "room",
+      "when": {
+        "all": [
+          {
+            "day": 2
+          },
+          {
+            "units": {
+              "army": "red",
+              "in": [3, 7, 3, 7]
+            },
+            "min": 1
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Our Base and headquarters paid us 2,000! Move our new unit off the Base, and build again."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "income",
+      "when": {
+        "own": [
+          [5, 4],
+          [2, 3],
+          [5, 1],
+          [8, 5],
+          [8, 8],
+          [11, 6]
+        ],
+        "atLeast": 1
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "City captured! That's 1,000 more every day. A Tank costs 7,000, so let's own three cities!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "built",
+      "when": {
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Reinforcements! It can act tomorrow. Now capture cities: each one pays us 1,000 every day!"
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "Another new face! I learn everyone's name. Keep the Base busy, and save up for a Tank."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "choose",
+      "when": {
+        "goal": "town"
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Three cities! Now the real mission: capture Olaf's marked headquarters, and we win at once!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "10,0"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Why is your soldier in my HEADQUARTERS? If that capture finishes, I lose!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Mission complete! We took the headquarters, so we win. That's worth two chocolates!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Mission complete! Olaf has no units left, and that wins too. Chocolate for everyone!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My cocoa was cold, and the sun was in my EYES! That is why I lost!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "tankcity",
+      "when": {
+        "doing": {
+          "kind": "tank",
+          "lacks": ["Capture", "Fire"],
+          "on": "property"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Negative! Tanks can't capture cities. Only Infantry and Mechs can."
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "A Tank can't capture. But if it stands on Olaf's Base, he can't build there. Clever, no?"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "We lost a unit. I'm not upset, I'm planning! Keep a Tank in front of our foot soldiers."
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "That unit's gone. We can build a new one at the Base when we have the money."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Olaf won this round. I should have posted a guard! Leave somebody near our headquarters."
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "That's a defeat. Take more cities early, and we can afford more Tanks later!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I have ordered a parade! It is mostly me, marching past a very large mirror!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "We're back on an earlier morning. New plan, same boots!"
+          }
+        ]
+      ]
+    }
+  ]
+}

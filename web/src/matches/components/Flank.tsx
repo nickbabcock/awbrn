@@ -76,6 +76,8 @@ export function ArmyFlank({
   const team = teamFromId(entry.team);
   const funds = fundsOf(view);
   const income = view.isRecordOnly ? undefined : entry.stats.income;
+  // An army with nothing to spend and nothing to come is told of no money.
+  const hasMoney = funds !== null && (entry.stats.funds !== 0 || income !== 0);
   return (
     <section
       data-army={code}
@@ -144,14 +146,14 @@ export function ArmyFlank({
           <span className={css(styles.out)}>{fall?.reason ?? "Out"}</span>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
-        ) : funds !== null ? (
+        ) : hasMoney ? (
           <span className={css(styles.clock, isOn ? styles.clockLong : styles.clockLongOff)}>
             <VisuallyHidden>Funds: </VisuallyHidden>
             {funds}
           </span>
         ) : null}
       </div>
-      {funds === null || entry.eliminated ? null : (
+      {!hasMoney || entry.eliminated ? null : (
         <span className={css(styles.money)}>
           {isTimed ? (
             <b key={funds} className={css(styles.figure)}>

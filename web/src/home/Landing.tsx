@@ -15,6 +15,7 @@ import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { RouterButton } from "#/ui/links.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 import { css } from "#styled/css";
 import { Stack } from "#styled/jsx";
 
@@ -80,6 +81,13 @@ export function Landing() {
         <div className={css(styles.panel, blue)} data-army="bm">
           <div className={css(styles.join)}>
             <SignUp />
+            <RouterButton
+              label="Learn to play"
+              size="lg"
+              to="/learn"
+              variant="secondary"
+              css={css.raw(quietKey.outline, styles.go)}
+            />
           </div>
           <span aria-hidden="true" className={css(styles.ally)}>
             <CoArt coKey="rachel" facing="right" x="0px" y={0} />
@@ -280,8 +288,8 @@ const styles = {
     flexDirection: "column",
     gap: "2",
     position: "relative",
-    alignItems: { base: "flex-start", _upright: "stretch" },
-    inlineSize: { _upright: "100%" },
+    alignItems: "stretch",
+    inlineSize: { base: "fit-content", _upright: "100%" },
     marginBlockStart: { base: "[26px]", _phone: "3", _sidewaysWide: "3" },
   }),
   go: css.raw({

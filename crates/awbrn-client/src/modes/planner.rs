@@ -43,6 +43,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+pub(crate) use board::ordered;
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};

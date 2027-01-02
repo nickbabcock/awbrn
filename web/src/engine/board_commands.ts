@@ -16,6 +16,9 @@ export type BoardCommands = Pick<
   | "plannerDeleteUnit"
   | "plannerSetAfterStrikes"
   | "plannerSetLuck"
+  | "lessonOrder"
+  | "lessonPlay"
+  | "lessonPlayCpu"
   | "setReplayViewpoint"
   | "setPlayerDisplayFaction"
   | "chooseUnitAction"
@@ -100,6 +103,18 @@ export function boardCommands(
     },
     plannerSetLuck: async (luck: PlannerLuck) => {
       app.planner_set_luck(luck);
+      await taken();
+    },
+    lessonOrder: async (command: PlayerCommand) => {
+      app.lesson_order(command);
+      await taken();
+    },
+    lessonPlay: async (order: PlayerCommand) => {
+      app.lesson_play(order);
+      await taken();
+    },
+    lessonPlayCpu: async () => {
+      app.lesson_play_cpu();
       await taken();
     },
     setReplayViewpoint: async (playerId: number | null, followsActivePlayer: boolean) => {

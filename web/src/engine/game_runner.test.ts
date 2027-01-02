@@ -310,6 +310,8 @@ const BOARD_REQUESTS = new Set([
   "leaveMatchBoard",
   "loadMatchMap",
   "loadLiveMatch",
+  "loadLesson",
+  "returnLesson",
   "openEditor",
   "openBlankEditor",
 ]);
@@ -1482,6 +1484,8 @@ describe("GameRunner camera", () => {
   it.each<[string, (runner: GameRunner) => Promise<boolean>]>([
     ["an archive", (runner) => runner.loadReplay(new Uint8Array()).accepted],
     ["a move planner", (runner) => runner.loadMovePlanner(new Uint8Array(), {} as never).accepted],
+    ["a lesson", (runner) => runner.loadLesson({} as never).accepted],
+    ["a lesson gone back in", (runner) => runner.returnLesson(2).accepted],
     ["a map preview", (runner) => runner.loadMapPreview(1).accepted],
     ["the editor", (runner) => runner.openEditor({} as AwbrnMapDocument).accepted],
     ["a blank editor", (runner) => runner.openBlankEditor(20, 20).accepted],
@@ -1493,6 +1497,8 @@ describe("GameRunner camera", () => {
     const { runner, lastSent, hear, opens } = await boardFixture({
       newReplay: settles(),
       loadMovePlanner: settles(),
+      loadLesson: settles(),
+      returnLesson: settles(),
       loadMapPreview: settles(),
       openEditor: settles(),
       openBlankEditor: settles(),
@@ -1504,6 +1510,7 @@ describe("GameRunner camera", () => {
 
     // Told on a board its page already holds, so only the load forgets it.
     runner.claimBoard(seat);
+    opens();
     hear(lastSent(), [
       power,
       {
@@ -1515,17 +1522,25 @@ describe("GameRunner camera", () => {
         canRedo: false,
       },
       { type: "PlannerSelectionChanged", unit: {} } as GameEvent,
+      { type: "LessonReport", position: 1 } as GameEvent,
     ]);
     const left = () => {
-      const { moment, areaStrikes, plannerSelection } = useGameStore.getState();
-      return { moment, areaStrikes, plannerSelection };
+      const { moment, areaStrikes, plannerSelection, lesson } = useGameStore.getState();
+      return { moment, areaStrikes, plannerSelection, lesson };
     };
     expect(Object.values(left())).not.toContain(null);
     await open(runner);
-    // The board on screen stays as it was until the next opens.
+    // The board on screen stays as it was until the next opens, and a lesson left says no more.
+    hear(lastSent() - 1, [{ type: "LessonReport", position: 2 } as GameEvent]);
     expect(Object.values(left())).not.toContain(null);
+    expect(left().lesson?.position).toBe(1);
     opens();
-    expect(left()).toEqual({ moment: null, areaStrikes: null, plannerSelection: null });
+    expect(left()).toEqual({
+      moment: null,
+      areaStrikes: null,
+      plannerSelection: null,
+      lesson: null,
+    });
     runner.dispose();
   });
 

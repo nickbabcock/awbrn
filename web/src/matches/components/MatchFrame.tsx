@@ -21,6 +21,8 @@ const FLANK_MIN = 208;
 export const FLANKS_MIN = 2 * FLANK_MIN;
 /** The step keys under a replay's board, which the board leaves room for. */
 export const FOOT_HEIGHT = 56;
+/** What people say under a desktop's board, which leaves room for it too. */
+export const FOOT_TALL = 120;
 /** The least the middle takes, where the armies leave it: room for a small map's menus and step keys. */
 const MIDDLE_MIN = 560;
 

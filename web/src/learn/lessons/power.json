@@ -1,0 +1,571 @@
+{
+  "id": "power",
+  "region": "Power",
+  "title": "Two towers",
+  "speaker": "andy",
+  "brief": "Everybody's banged up, but our power meter's full enough for Hyper Repair!",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 3, 1, 1, 2, 1, 1, 2, 1, 1, 3, 2, 2, 2, 1, 1, 3, 1, 1, 1, 1, 3, 1, 1, 1, 47, 1, 1, 38,
+        1, 1, 3, 1, 1, 1, 1, 133, 3, 1, 1, 1, 1, 1, 18, 15, 15, 15, 15, 15, 15, 24, 15, 19, 1, 1, 1,
+        42, 23, 1, 1, 3, 1, 1, 2, 1, 1, 16, 1, 3, 1, 1, 16, 1, 2, 1, 1, 3, 1, 1, 1, 16, 1, 1, 3, 39,
+        24, 15, 15, 15, 15, 15, 22, 15, 15, 20, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 133, 3, 1, 1, 43, 1,
+        2, 1, 38, 1, 1, 2, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 1, 3, 1, 1, 1, 3, 1, 1, 2, 1, 2, 2
+      ],
+      "units": [
+        {
+          "position": [11, 2],
+          "unit": "mech",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [3, 3],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 3],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 3],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 3],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 3],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 6],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [9, 6],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 6],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [3, 7],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "Two towers",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerCharge": 46000,
+        "funds": 1000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerCharge": 9000
+      }
+    ],
+    "units": [
+      {
+        "hp": 60,
+        "at": {
+          "x": 4,
+          "y": 3
+        }
+      },
+      {
+        "hp": 60,
+        "at": {
+          "x": 4,
+          "y": 6
+        }
+      },
+      {
+        "hp": 60,
+        "at": {
+          "x": 3,
+          "y": 5
+        }
+      },
+      {
+        "hp": 70,
+        "at": {
+          "x": 2,
+          "y": 4
+        }
+      },
+      {
+        "hp": 80,
+        "at": {
+          "x": 3,
+          "y": 3
+        }
+      },
+      {
+        "hp": 80,
+        "at": {
+          "x": 3,
+          "y": 7
+        }
+      }
+    ]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 11,
+      "path": [
+        {
+          "x": 8,
+          "y": 6
+        },
+        {
+          "x": 7,
+          "y": 6
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 5,
+      "path": [
+        {
+          "x": 10,
+          "y": 3
+        },
+        {
+          "x": 9,
+          "y": 3
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        {
+          "x": 9,
+          "y": 6
+        },
+        {
+          "x": 8,
+          "y": 6
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 6,
+      "path": [
+        {
+          "x": 11,
+          "y": 3
+        },
+        {
+          "x": 10,
+          "y": 3
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [],
+  "goals": [
+    {
+      "id": "power",
+      "text": "Use a commander power",
+      "when": {
+        "seen": {
+          "type": "public-event",
+          "kind": "power-activated",
+          "turn": "red"
+        }
+      },
+      "ask": {
+        "who": "andy",
+        "text": "Press the power button! Hyper Repair gives every unit up to 2 HP back!"
+      }
+    },
+    {
+      "id": "tower",
+      "text": "Capture a Com Tower",
+      "at": [
+        [9, 2],
+        [8, 7]
+      ],
+      "when": {
+        "own": [
+          [9, 2],
+          [8, 7]
+        ],
+        "atLeast": 1
+      },
+      "ask": {
+        "who": "max",
+        "text": "Send a foot soldier to a marked Com Tower and choose Capture!"
+      }
+    },
+    {
+      "id": "hq",
+      "text": "Capture Olaf's headquarters",
+      "at": [[12, 1]],
+      "ask": {
+        "who": "max",
+        "text": "Capture Olaf's marked headquarters! Short of units? Build more at our Base!"
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Everybody's banged up! Press the power button! Hyper Repair gives every unit up to 2 HP back!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fill",
+      "when": {
+        "seen": {
+          "type": "combat-engaged"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Fights fill the power meter, except while a power is on. Getting hit fills it faster!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "used-cop",
+      "when": {
+        "power": "cop"
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Woohoo, HP back! Until tomorrow, we also hit 10 percent harder and take less damage!"
+          },
+          {
+            "who": "max",
+            "text": "Next, a marked Com Tower! Capture one, and all our units attack 10 percent harder!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "used-scop",
+      "when": {
+        "power": "scop"
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "That's the BIG one! Up to 5 HP back, 1 more space to move, and we hit 20 percent harder!"
+          },
+          {
+            "who": "max",
+            "text": "Next, a marked Com Tower! Capture one, and all our units attack 10 percent harder!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "save",
+      "when": {
+        "all": [
+          {
+            "goal": "power"
+          },
+          {
+            "day": 2
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "3 stars pay for Hyper Repair. All 6 pay for Hyper Upgrade, and that's up to 5 HP back!"
+          },
+          {
+            "who": "max",
+            "text": "Each time you use one, the next costs more. So wait until lots of units are hurt!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Oh no, we lost a unit! I can't fix that. Use a power while they're only hurt!"
+          }
+        ],
+        [
+          {
+            "who": "max",
+            "text": "Nobody does that to my team! Pull the hurt ones back, and then hit 'em together!"
+          }
+        ],
+        [
+          {
+            "who": "andy",
+            "text": "We're losing too many! Let's pull back and build new units before we go out again!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olaf",
+      "when": {
+        "day": 3
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My Tanks are coming! And when MY power meter is full, it will SNOW!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "tower",
+      "when": {
+        "own": [
+          [9, 2],
+          [8, 7]
+        ],
+        "atLeast": 1
+      },
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "We've got a Com Tower! Listen to it hum! All our units attack 10 percent harder now!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "push",
+      "when": {
+        "goal": "tower"
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "Next stop, Olaf's headquarters! Let's roll!"
+          },
+          {
+            "who": "andy",
+            "text": "Or wait for a power, and then attack! You pick."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,1"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Stop taking down the flag on my HEADQUARTERS! I ironed it this morning!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "snow",
+      "when": {
+        "seen": {
+          "type": "public-event",
+          "kind": "power-activated",
+          "turn": "blue"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Behold, SNOW! Your Tanks will crawl across the plains!"
+          },
+          {
+            "who": "max",
+            "text": "Snow doesn't slow your Tanks on roads! Stick to those!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "We captured the headquarters! I pressed the button, and everything got fixed!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Olaf's all out of units, so we win! I counted twice!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You pressed one button, and your whole army felt better! That is not fair!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "Aw, we lost! Let's use the power when most of our units are hurt, right before we attack!"
+          }
+        ],
+        [
+          {
+            "who": "max",
+            "text": "They beat us! Don't attack one at a time like I do. Go in together!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I have won! I was so nervous that I could not look!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "andy",
+            "text": "We're back on an earlier morning! I get to have breakfast twice!"
+          }
+        ]
+      ]
+    }
+  ]
+}

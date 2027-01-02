@@ -201,7 +201,7 @@ impl PlannerBoard {
 
 /// The result of `order` from the active army on `state`, with each luck value
 /// at `luck`, and the events of the order.
-fn ordered(
+pub(crate) fn ordered(
     state: &State,
     order: &GameCommand,
     luck: PlannerLuck,

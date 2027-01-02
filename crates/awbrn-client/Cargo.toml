@@ -12,6 +12,7 @@ workspace = true
 render = ["bevy/bevy_render", "bevy/bevy_sprite_render"]
 
 [dependencies]
+awbrn-ai = { path = "../awbrn-ai", default-features = false }
 awbrn-content = { path = "../awbrn-content", features = ["bevy"] }
 awbrn-bevy = { path = "../awbrn-bevy" }
 awbrn-game = { path = "../awbrn-game" }

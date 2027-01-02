@@ -5,12 +5,13 @@ use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardFailed,
     BoardMoment, BoardOpened, BoardView, DeleteUnitCommandRequested, DestinationRefused,
-    EditorCommand, EditorStateChanged, EndTurnRequested, EventSink, LiveFeed, LiveMatch,
-    MapAssetPathResolver, MatchMap, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
-    PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayViewpointChanged,
-    RequestedBoard, StaticAssetPathResolver, TileHoverChanged, TurnReadinessChanged,
-    UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
+    EditorCommand, EditorStateChanged, EndTurnRequested, EventSink, LessonReport, LessonSetup,
+    LiveFeed, LiveMatch, MapAssetPathResolver, MatchMap, MatchPlayers, MoveCommandRequested,
+    MovePlannerToLoad, NewDay, PlannerAfterStrikes, PlannerEdit, PlannerLuck,
+    PlannerSelectionChanged, PlayerRosterSnapshot, ProductionOptionsChanged, ReplayLoaded,
+    ReplayPositionChanged, ReplayViewpointChanged, RequestedBoard, StaticAssetPathResolver,
+    TileHoverChanged, TurnReadinessChanged, UnitActionsChanged, UnitInspectionChanged,
+    UnloadCommandRequested,
     core::coords::LogicalPx,
     core::view::PointerInput,
     editor_document,
@@ -97,6 +98,7 @@ game_events! {
     AreaStrikesPreviewed(AreaStrikesPreviewed),
     PlannerSelectionChanged(PlannerSelectionChanged),
     EditorStateChanged(EditorStateChanged),
+    LessonReport(LessonReport),
 }
 
 #[wasm_bindgen]
@@ -1077,6 +1079,51 @@ impl BevyApp {
             .offer(match_id, index, transition);
 
         Ok(())
+    }
+
+    /// Open a lesson on a position the page writes. A setup that makes no
+    /// position is refused, and the board on screen stays.
+    #[wasm_bindgen]
+    pub fn load_lesson(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "LessonSetup")] setup: JsValue,
+        generation: u32,
+    ) -> Result<(), JsError> {
+        let setup = serde_wasm_bindgen::from_value::<LessonSetup>(setup)
+            .map_err(|error| JsError::new(&format!("Invalid lesson: {error}")))?;
+        awbrn_client::open_lesson(self.app.world_mut(), setup, generation)
+            .map_err(|error| JsError::new(&format!("Invalid lesson: {error}")))
+    }
+
+    /// Put the lesson back as it stood after `position` orders.
+    #[wasm_bindgen]
+    pub fn return_lesson(&mut self, position: usize, generation: u32) -> Result<(), JsError> {
+        awbrn_client::return_lesson(self.app.world_mut(), position, generation)
+            .map_err(|error| JsError::new(&error))
+    }
+
+    /// Give the player's order on the lesson's board, in the shape of a match
+    /// command. A refused order gives the board's selection back.
+    #[wasm_bindgen]
+    pub fn lesson_order(&mut self, command: JsValue) -> Result<(), JsError> {
+        let command = serde_wasm_bindgen::from_value::<awbrn_game::GameCommand>(command)
+            .map_err(|error| JsError::new(&format!("Invalid lesson order: {error}")))?;
+        awbrn_client::order_lesson(self.app.world_mut(), &command)
+            .map_err(|error| JsError::new(&error))
+    }
+
+    /// Play an order for the enemy once the board has rested.
+    #[wasm_bindgen]
+    pub fn lesson_play(&mut self, order: JsValue) -> Result<(), JsError> {
+        let order = serde_wasm_bindgen::from_value::<awbrn_game::GameCommand>(order)
+            .map_err(|error| JsError::new(&format!("Invalid lesson order: {error}")))?;
+        awbrn_client::play_lesson(self.app.world_mut(), order).map_err(|error| JsError::new(&error))
+    }
+
+    /// Have the Easy CPU play a turn for the enemy.
+    #[wasm_bindgen]
+    pub fn lesson_play_cpu(&mut self) -> Result<(), JsError> {
+        awbrn_client::play_lesson_cpu(self.app.world_mut()).map_err(|error| JsError::new(&error))
     }
 
     #[wasm_bindgen]

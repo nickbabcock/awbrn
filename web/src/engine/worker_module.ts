@@ -8,6 +8,7 @@ import type {
   Dismissal,
   EditorCommand,
   EditorPalette,
+  LessonSetup,
   LiveFeedReport,
   MatchPlayers,
   MovePlannerSetup,
@@ -44,6 +45,9 @@ import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 
 /** Where each luck roll of a planner attack lands in its range. */
 export type PlannerLuck = "low" | "average" | "high";
+
+/** A position to open a lesson on, with the ground a map document draws. */
+export type Lesson = Omit<LessonSetup, "map"> & { map: AwbrnMapDocument };
 
 /** A point on the board canvas, in CSS pixels from its top-left corner. */
 export interface CanvasPoint {
@@ -106,6 +110,11 @@ export interface GameInstance {
     index: number,
     transition: ObservedTransition,
   ) => Promise<void>;
+  loadLesson: (lesson: Lesson, generation: number) => Promise<void>;
+  returnLesson: (position: number, generation: number) => Promise<void>;
+  lessonOrder: (command: PlayerCommand) => Promise<void>;
+  lessonPlay: (order: PlayerCommand) => Promise<void>;
+  lessonPlayCpu: () => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
   /** Take the selected unit's aim at a target in reach, or fire on it. */
@@ -500,6 +509,12 @@ export const createGame = async (
         () => app.load_live_match(map, players, observation, matchId, index, keepView, generation),
         keepView,
       );
+    },
+    loadLesson: async (lesson: Lesson, generation: number) => {
+      ask(generation, () => app.load_lesson(lesson, generation));
+    },
+    returnLesson: async (position: number, generation: number) => {
+      ask(generation, () => app.return_lesson(position, generation), true);
     },
     applyLiveTransition: async (matchId: string, index: number, transition: ObservedTransition) => {
       app.apply_live_transition(matchId, index, transition);

@@ -6,7 +6,9 @@ import {
   mapRevisionQueryOptions,
 } from "#/maps/maps.queries.ts";
 import { mapIdSchema } from "#/maps/schemas.ts";
+import { aiProfileDisplay } from "#/matches/ai_profiles.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
+import type { AiProfileId } from "#/matches/schemas.ts";
 import { NewMatchPage } from "#/matches/screens/NewMatchPage.tsx";
 import { pageHead } from "#/site_head.ts";
 
@@ -19,13 +21,17 @@ import { pageHead } from "#/site_head.ts";
  * anyway.
  */
 export interface NewMatchSearch {
+  /** The CPU to open against. */
+  cpu?: AiProfileId;
   map?: string;
 }
 
 export const Route = createFileRoute("/matches/new")({
   validateSearch: (search: Record<string, unknown>): NewMatchSearch => {
     const chosen = mapIdSchema.safeParse(search.map);
-    return chosen.success ? { map: chosen.data } : {};
+    const cpu = aiProfileDisplay(typeof search.cpu === "string" ? search.cpu : null)?.id;
+    // Named even when dropped: the router keeps what is left out as it was typed.
+    return { cpu, map: chosen.data };
   },
   loaderDeps: ({ search }) => ({ map: search.map }),
   // The form opens on a map, its seats and its dock in the first paint: the
@@ -56,5 +62,6 @@ export const Route = createFileRoute("/matches/new")({
 });
 
 function NewMatchRouteComponent() {
-  return <NewMatchPage chosenMapId={Route.useSearch().map} />;
+  const { cpu, map } = Route.useSearch();
+  return <NewMatchPage chosenCpu={cpu} chosenMapId={map} />;
 }

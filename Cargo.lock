@@ -454,6 +454,7 @@ dependencies = [
 name = "awbrn-client"
 version = "0.1.0"
 dependencies = [
+ "awbrn-ai",
  "awbrn-bevy",
  "awbrn-content",
  "awbrn-game",

@@ -29,7 +29,7 @@ import type {
   UnloadCommandRequested,
 } from "#/wasm/awbrn_wasm.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import type { CanvasPoint, GameSurfaces, PlannerLuck } from "./worker_module";
+import type { CanvasPoint, GameSurfaces, Lesson, PlannerLuck } from "./worker_module";
 import {
   chooseRendererMode,
   engineBuildFor,
@@ -424,6 +424,46 @@ export class GameRunner {
   /** Set where each luck roll of a planner attack lands in its range. */
   setPlannerLuck(luck: PlannerLuck): Promise<void> {
     return this.post((game) => game.plannerSetLuck(luck));
+  }
+
+  /**
+   * Open a lesson on the position `lesson` writes, refused with why when it
+   * makes none. The store's `lesson` says how it stands each time the board
+   * comes to rest.
+   */
+  loadLesson(lesson: Lesson): BoardHandle {
+    return this.askForBoard((game, ticket) => game.loadLesson(lesson, ticket));
+  }
+
+  /**
+   * Put the lesson back as it stood after `position` orders, as a report
+   * numbered it, with nothing more of a script to play. 0 is where it opened.
+   */
+  returnLesson(position: number): BoardHandle {
+    return this.askForBoard((game, ticket) => game.returnLesson(position, ticket));
+  }
+
+  /**
+   * Give the player's order in the lesson, as the live command handler was
+   * told it. Refused, with the board's selection put back, when the rules do
+   * not allow it or the turn is not the player's. A page that will not have
+   * the order calls {@link rejectPendingCommand} instead.
+   */
+  lessonOrder(command: PlayerCommand): Promise<void> {
+    return this.post((game) => game.lessonOrder(command));
+  }
+
+  /**
+   * Play `order` in the lesson for the enemy, in its turn and once the board
+   * is at rest. The report comes even when the rules do not allow it.
+   */
+  playLesson(order: PlayerCommand): Promise<void> {
+    return this.post((game) => game.lessonPlay(order));
+  }
+
+  /** Have the Easy CPU play a turn in the lesson for the army that has it. */
+  playLessonCpu(): Promise<void> {
+    return this.post((game) => game.lessonPlayCpu());
   }
 
   /**
@@ -1016,6 +1056,11 @@ export class GameRunner {
       }
       case "PlannerSelectionChanged": {
         useGameStore.getState().actions.setPlannerSelection(event.unit ?? null);
+        break;
+      }
+      case "LessonReport": {
+        // A board on its way means this is of the last.
+        if (this.waiting.size === 0) useGameStore.getState().actions.setLesson(event);
         break;
       }
       case "ReplayViewpointChanged": {

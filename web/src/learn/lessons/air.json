@@ -1,0 +1,610 @@
+{
+  "id": "air",
+  "region": "Air",
+  "title": "Over the wall",
+  "speaker": "eagle",
+  "brief": "No road crosses those mountains, and my B-Copters don't need one!",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 1, 3, 1, 1, 2, 2, 1, 1, 3, 1, 2, 2, 2, 1, 38, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1,
+        3, 1, 1, 2, 2, 2, 1, 1, 3, 1, 45, 1, 1, 18, 15, 15, 15, 15, 2, 2, 15, 15, 15, 22, 140, 1, 1,
+        146, 1, 1, 3, 1, 2, 2, 1, 1, 3, 16, 1, 3, 1, 1, 40, 1, 1, 1, 2, 2, 1, 1, 1, 16, 1, 1, 1, 3,
+        25, 15, 15, 15, 2, 2, 15, 15, 15, 24, 43, 1, 1, 1, 38, 1, 1, 3, 2, 2, 3, 1, 1, 3, 1, 1, 2,
+        1, 1, 1, 1, 2, 2, 1, 1, 1, 43, 1, 1, 2, 2, 2, 3, 1, 1, 3, 2, 2, 1, 3, 1, 1, 2, 2
+      ],
+      "units": [
+        {
+          "position": [10, 2],
+          "unit": "anti-air",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 2],
+          "unit": "b-copter",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [3, 3],
+          "unit": "t-copter",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 3],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 3],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [10, 3],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [13, 3],
+          "unit": "bomber",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [3, 4],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 4],
+          "unit": "b-copter",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [1, 5],
+          "unit": "fighter",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [11, 5],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [13, 5],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [2, 6],
+          "unit": "anti-air",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 6],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 6],
+          "unit": "b-copter",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 7],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "Over the wall",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10,
+        "funds": 0
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
+    ],
+    "units": [
+      {
+        "fuel": 14,
+        "at": {
+          "x": 1,
+          "y": 5
+        }
+      },
+      {
+        "hp": 50,
+        "at": {
+          "x": 10,
+          "y": 2
+        }
+      },
+      {
+        "hp": 50,
+        "at": {
+          "x": 13,
+          "y": 3
+        }
+      }
+    ]
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 2,
+      "path": [
+        {
+          "x": 11,
+          "y": 2
+        },
+        {
+          "x": 10,
+          "y": 2
+        },
+        {
+          "x": 9,
+          "y": 2
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 1,
+      "path": [
+        {
+          "x": 10,
+          "y": 2
+        },
+        {
+          "x": 10,
+          "y": 3
+        },
+        {
+          "x": 9,
+          "y": 3
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [
+    {
+      "unit": 9,
+      "tile": [7, 3]
+    },
+    {
+      "unit": 15,
+      "tile": [8, 4]
+    }
+  ],
+  "goals": [
+    {
+      "id": "gun",
+      "text": "Destroy the Artillery over the mountains",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "blue",
+          "kind": "artillery",
+          "turn": "red"
+        }
+      },
+      "at": [[8, 3]],
+      "ask": {
+        "who": "eagle",
+        "text": "Fly both B-Copters over the mountains and Fire at the marked Artillery!"
+      }
+    },
+    {
+      "id": "lift",
+      "text": "Get two soldiers over the mountains",
+      "by": 5,
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"],
+          "in": [8, 0, 13, 9]
+        },
+        "min": 2
+      },
+      "at": [[8, 2]],
+      "ask": {
+        "who": "eagle",
+        "text": "Load an Infantry onto the T-Copter, fly over the mountains, and Unload. Then fetch another!"
+      }
+    },
+    {
+      "id": "lab",
+      "text": "Capture Olaf's Lab",
+      "at": [[12, 3]],
+      "ask": {
+        "who": "eagle",
+        "text": "Get a foot soldier to Olaf's marked Lab and choose Capture!"
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "My B-Copters fly right over mountains! Fire at that Artillery. It can't hit aircraft!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "hit",
+      "when": {
+        "seen": {
+          "type": "combat-engaged",
+          "by": "red",
+          "byKind": "b-copter"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Magnificent! But careful: mountains and cities give aircraft no cover."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fuel",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Our Fighter's low on fuel! Pilots never check. At zero it crashes, so rest it on the Airport!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "copter",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "My T-Copter carries one Infantry or Mech at a time. It can even unload on a mountain. Style!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "aa",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "An Anti-Air in the east! I respect that one. It can destroy a healthy B-Copter in one attack."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sky",
+      "when": {
+        "goal": "gun"
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Olaf has a Bomber! At last, a duel! Our Fighter can shoot it down, but B-Copters can't."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "bomber",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "blue",
+          "kind": ["bomber", "b-copter"],
+          "reason": ["combat", "combat-counter"],
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "We shot one out of the sky! I hope everyone saw me wave!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "field",
+      "when": {
+        "goal": "lift"
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Two soldiers are across! Capture the marked building, Olaf's Lab, and we win!"
+          },
+          {
+            "who": "jess",
+            "text": "There's no headquarters here, so his last Lab decides it."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olaf",
+      "when": {
+        "day": 3
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Must your airplanes be so LOUD? I cannot hear my own speeches!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,3"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You are capturing my LAB? On FOOT? My scientists are at LUNCH!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "down",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["b-copter", "t-copter", "fighter", "bomber"],
+          "reason": ["combat", "combat-counter"],
+          "toKind": "anti-air"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "Olaf's Anti-Air shot that down. Send ground units to destroy it first."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "The Anti-Air again. It can move 6 spaces and then fire, so keep farther back."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "downother",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["b-copter", "t-copter", "fighter", "bomber"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "We lost an aircraft! I shall name a cloud after it. Rest or replace them at our Airport."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "crash",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": "fuel-depleted"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "jess",
+            "text": "That aircraft ran out of fuel and crashed. Watch the gauge, and land on our Airport sooner!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "That was Olaf's last Lab, so we win! And a soldier on FOOT did it! I salute you!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Every enemy is destroyed! You may be the second-finest air commander alive!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I keep a notebook about you now. The last page just says WHY!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "No soldiers left to take that Lab? Then destroy EVERY enemy! That wins too!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "artillery", "anti-air"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "WHO left that unit alone? Ah, it was me! Keep a foot soldier safe for that Lab."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "We lost a ground unit. Only a foot soldier can capture that Lab, so protect them."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "Defeated! Next time, let ground units destroy that Anti-Air before my aircraft go near."
+          }
+        ],
+        [
+          {
+            "who": "eagle",
+            "text": "I threw my scarf on the floor! Guard our Lab this time, and we'll win!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-lift",
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "No headquarters here, so capture Olaf's Lab to win! One foot soldier is enough."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I won in the SKY, and I do not even like the sky!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "eagle",
+            "text": "It's an earlier morning again! I've already forgiven everyone."
+          }
+        ]
+      ]
+    }
+  ]
+}

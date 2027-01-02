@@ -1,0 +1,458 @@
+{
+  "id": "match",
+  "region": "Olaf's headquarters",
+  "title": "Olaf's last stand",
+  "speaker": "andy",
+  "brief": "A real match! Same units, same money, same land. What could go wrong?",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 1, 3, 1, 1, 1, 1, 1, 3, 1, 2, 2, 2, 2, 34, 1, 1, 1, 3, 1, 1, 1, 18, 44, 15, 47, 1, 1,
+        1, 1, 3, 1, 1, 2, 1, 1, 25, 43, 1, 16, 1, 1, 34, 22, 15, 15, 15, 34, 15, 15, 23, 1, 1, 16,
+        1, 3, 1, 16, 1, 1, 3, 1, 2, 1, 34, 1, 1, 3, 1, 1, 3, 1, 1, 34, 1, 2, 1, 3, 1, 1, 16, 1, 3,
+        1, 16, 1, 1, 25, 15, 15, 34, 15, 15, 15, 24, 34, 1, 1, 16, 1, 38, 23, 1, 1, 2, 1, 1, 3, 1,
+        1, 1, 1, 42, 15, 39, 20, 1, 1, 1, 3, 1, 1, 1, 34, 2, 2, 2, 2, 1, 3, 1, 1, 1, 1, 1, 3, 1, 2,
+        2
+      ],
+      "units": [
+        {
+          "position": [9, 1],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 1],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [9, 2],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [4, 7],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [2, 8],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 8],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "Olaf's last stand",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "funds": 3000
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "funds": 0
+      }
+    ]
+  },
+  "marks": [],
+  "goals": [
+    {
+      "id": "win",
+      "text": "Take his headquarters or destroy his army",
+      "ask": {
+        "who": "nell",
+        "text": "Capture Olaf's headquarters or destroy his army. More cities mean more units!"
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "A real match, and a fair one! Capture Olaf's headquarters or destroy his army."
+          },
+          {
+            "who": "olaf",
+            "text": "They asked me to PRETEND to be the enemy. I have been practicing my evil laugh!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "max-tank",
+      "when": {
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        },
+        "units": {
+          "army": "red",
+          "kind": "tank"
+        },
+        "min": 2
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "You built a Tank! I'm not crying, that's sweat!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "max-other",
+      "when": {
+        "seen": {
+          "type": "player-changed",
+          "reason": "unit-production",
+          "turn": "red"
+        },
+        "units": {
+          "army": "red",
+          "kind": "tank"
+        },
+        "max": 1,
+        "day": 3
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "Not a Tank? Fine! Just remember, Infantry and Mechs capture the cities that PAY for Tanks!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "boots",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "blue",
+          "kind": "tank",
+          "reason": ["combat", "combat-counter"],
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My Tank! That was a clean, clever... I mean, it was AWFUL!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "tankdown",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": "tank",
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I destroyed your Tank! I took off my hat. For the BREEZE!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "ground",
+      "when": {
+        "own": [
+          [1, 1],
+          [1, 3],
+          [4, 5],
+          [6, 3],
+          [7, 6],
+          [9, 4],
+          [12, 6],
+          [12, 8]
+        ],
+        "atLeast": 4
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "You own four of these eight cities! Each pays 1,000 a day. Chocolate for everyone!"
+          },
+          {
+            "who": "olaf",
+            "text": "FOUR? In my day, students were polite and lost!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "snow",
+      "when": {
+        "seen": {
+          "type": "public-event",
+          "kind": "power-activated",
+          "turn": "blue"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "Behold, SNOW! Your Tanks will crawl across the plains!"
+          },
+          {
+            "who": "nell",
+            "text": "Not on the roads, Olaf."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "mega",
+      "when": {
+        "units": {
+          "army": "blue",
+          "kind": "mega-tank"
+        },
+        "min": 1
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "That's a MEGA TANK! Even I'm scared! Hit it with Artillery, then everybody at once!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "half",
+      "when": {
+        "all": [
+          {
+            "day": 5
+          },
+          {
+            "units": {
+              "army": "blue"
+            },
+            "max": 3
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Olaf's runnin' low on units, partner. I'd like to be home for supper."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,1"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "A soldier is capturing my headquarters! Guards, wake UP!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "recon", "apc", "artillery", "anti-air"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "You lost a unit. I've lost plenty, and I'm the teacher! You can build another at your Base."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "Another one gone. Guard the cities you own, and build before you attack again."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "He has the upper hand today. Stay near your Base, heal in the cities, and make him come to you."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "I WON! Please play again. It was the best day I have had all year!"
+          },
+          {
+            "who": "nell",
+            "text": "You had him worried! Take more cities in the first few days."
+          }
+        ],
+        [
+          {
+            "who": "olaf",
+            "text": "The GREAT Olaf wins again! I chewed through a glove!"
+          },
+          {
+            "who": "nell",
+            "text": "Keep one unit near your headquarters. You can beat him!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "We're back on the first morning. I've made a fresh pot of tea."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "You beat a whole army on your own! You're ready for real people now."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Olaf has no units left! You're ready for real people now."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "You were simply BETTER than me today. Now press Rematch, because I want ANOTHER try!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "farewell",
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "You beat Olaf! Drop and give me twenty! Or don't, you've earned a rest!"
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "Mission complete, soldier. I saved you the last chocolate."
+          }
+        ],
+        [
+          {
+            "who": "grit",
+            "text": "Knew you'd beat Olaf, partner. I was so sure that I slept through it."
+          }
+        ],
+        [
+          {
+            "who": "jess",
+            "text": "You kept a whole army running. Excellent work. That's my highest grade."
+          }
+        ],
+        [
+          {
+            "who": "andy",
+            "text": "You won! Can you teach ME how to do that?"
+          }
+        ],
+        [
+          {
+            "who": "drake",
+            "text": "Smooth sailing, friend! There's always a bowl of stew for you."
+          }
+        ],
+        [
+          {
+            "who": "eagle",
+            "text": "You've flown brilliantly! Second only to... no. Today, second to nobody!"
+          }
+        ],
+        [
+          {
+            "who": "sonja",
+            "text": "I gave you a 97 percent chance of winning. I've never been so happy to be off by three."
+          }
+        ]
+      ]
+    }
+  ]
+}

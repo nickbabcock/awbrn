@@ -21,7 +21,7 @@ const MAP_EDITOR_PATH_PATTERN = /^\/maps\/(new$|[^/]+\/edit$)/;
  * the runner and its state stop when the page changes, also from one of these
  * pages to the other.
  */
-const REPLAY_RUNNER_PATHS = new Set(["/replay", "/planner"]);
+const REPLAY_RUNNER_PATHS = new Set(["/replay", "/planner", "/learn"]);
 
 function isReplayPath(pathname: string): boolean {
   return REPLAY_RUNNER_PATHS.has(pathname);

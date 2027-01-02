@@ -7,6 +7,12 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["tree-models"]
+# The tree models of the Hard planner, 2.5 MB. The browser seats only Easy,
+# which reads none of them.
+tree-models = []
+
 # The opponent runs headless self-play. Keep rendering and native diagnostic
 # dependencies out of this crate so it can compile for wasm32.
 

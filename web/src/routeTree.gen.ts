@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as LearnRouteImport } from './routes/learn'
 import { Route as ModerationRouteImport } from './routes/moderation'
 import { Route as PlannerRouteImport } from './routes/planner'
 import { Route as RankedRouteImport } from './routes/ranked'
@@ -47,6 +48,11 @@ const AboutRoute = AboutRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LearnRoute = LearnRouteImport.update({
+  id: '/learn',
+  path: '/learn',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ModerationRoute = ModerationRouteImport.update({
@@ -161,6 +167,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/learn': typeof LearnRoute
   '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
@@ -187,6 +194,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/learn': typeof LearnRoute
   '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
@@ -214,6 +222,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/learn': typeof LearnRoute
   '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
@@ -242,6 +251,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/learn'
     | '/moderation'
     | '/planner'
     | '/ranked'
@@ -268,6 +278,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/learn'
     | '/moderation'
     | '/planner'
     | '/ranked'
@@ -294,6 +305,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/learn'
     | '/moderation'
     | '/planner'
     | '/ranked'
@@ -321,6 +333,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   AuthRoute: typeof AuthRoute
+  LearnRoute: typeof LearnRoute
   ModerationRoute: typeof ModerationRoute
   PlannerRoute: typeof PlannerRoute
   RankedRoute: typeof RankedRoute
@@ -365,6 +378,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/learn': {
+      id: '/learn'
+      path: '/learn'
+      fullPath: '/learn'
+      preLoaderRoute: typeof LearnRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/moderation': {
@@ -521,6 +541,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   AuthRoute: AuthRoute,
+  LearnRoute: LearnRoute,
   ModerationRoute: ModerationRoute,
   PlannerRoute: PlannerRoute,
   RankedRoute: RankedRoute,

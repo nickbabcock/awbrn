@@ -1110,11 +1110,21 @@ macro_rules! asset {
     };
 }
 
+/// A model file, or nothing in a build that seats no planner.
+macro_rules! model_file {
+    ($name:literal) => {
+        if cfg!(feature = "tree-models") {
+            include_bytes!(asset!($name)).as_slice()
+        } else {
+            &[]
+        }
+    };
+}
+
 /// The tree model for games without fog.
 pub(super) fn tree_model() -> &'static Move2Model {
     static MODEL: LazyLock<Move2Model> = LazyLock::new(|| {
-        Move2Model::from_bytes(include_bytes!(asset!("move2-nofog.awt")))
-            .expect("the move2 model is valid")
+        Move2Model::from_bytes(model_file!("move2-nofog.awt")).expect("the move2 model is valid")
     });
     &MODEL
 }
@@ -1122,8 +1132,7 @@ pub(super) fn tree_model() -> &'static Move2Model {
 /// The tree model for games with fog.
 pub(super) fn fog_tree_model() -> &'static Move2Model {
     static MODEL: LazyLock<Move2Model> = LazyLock::new(|| {
-        Move2Model::from_bytes(include_bytes!(asset!("move2-fog.awt")))
-            .expect("the fog move2 model is valid")
+        Move2Model::from_bytes(model_file!("move2-fog.awt")).expect("the fog move2 model is valid")
     });
     &MODEL
 }
@@ -1131,8 +1140,7 @@ pub(super) fn fog_tree_model() -> &'static Move2Model {
 /// The next-unit model for games without fog.
 pub(super) fn unit_model() -> &'static UnitModel {
     static MODEL: LazyLock<UnitModel> = LazyLock::new(|| {
-        UnitModel::from_bytes(include_bytes!(asset!("unit2-nofog.awt")))
-            .expect("the next-unit model is valid")
+        UnitModel::from_bytes(model_file!("unit2-nofog.awt")).expect("the next-unit model is valid")
     });
     &MODEL
 }
@@ -1140,7 +1148,7 @@ pub(super) fn unit_model() -> &'static UnitModel {
 /// The next-unit model for games with fog.
 pub(super) fn fog_unit_model() -> &'static UnitModel {
     static MODEL: LazyLock<UnitModel> = LazyLock::new(|| {
-        UnitModel::from_bytes(include_bytes!(asset!("unit2-fog.awt")))
+        UnitModel::from_bytes(model_file!("unit2-fog.awt"))
             .expect("the fog next-unit model is valid")
     });
     &MODEL

@@ -1,0 +1,636 @@
+{
+  "id": "range",
+  "region": "Range",
+  "title": "The long guns",
+  "speaker": "grit",
+  "brief": "Howdy, partner. I work for Olaf, but today I'm teachin' you to beat him.",
+  "setup": {
+    "map": {
+      "map_format": 1,
+      "width": 14,
+      "height": 10,
+      "terrain": [
+        2, 2, 2, 2, 3, 1, 1, 3, 1, 107, 2, 2, 2, 2, 2, 2, 1, 1, 3, 1, 2, 1, 1, 101, 1, 3, 2, 2, 2,
+        1, 1, 3, 1, 2, 2, 1, 3, 114, 1, 1, 3, 2, 3, 1, 3, 1, 2, 2, 1, 1, 2, 101, 3, 1, 1, 1, 1, 42,
+        1, 1, 1, 3, 1, 1, 3, 101, 1, 1, 47, 1, 15, 24, 15, 15, 15, 15, 15, 15, 15, 114, 15, 15, 24,
+        15, 1, 1, 3, 1, 2, 1, 3, 1, 1, 101, 2, 3, 1, 1, 2, 1, 1, 1, 2, 2, 1, 1, 3, 101, 1, 43, 1, 3,
+        2, 2, 1, 3, 1, 2, 1, 3, 1, 101, 3, 1, 2, 2, 2, 2, 2, 1, 1, 1, 3, 1, 1, 109, 2, 2, 2, 2
+      ],
+      "units": [
+        {
+          "position": [12, 2],
+          "unit": "artillery",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 3],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [0, 4],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [2, 4],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [4, 4],
+          "unit": "mech",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [8, 4],
+          "unit": "recon",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [0, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [1, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 5],
+          "unit": "artillery",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [6, 5],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [8, 5],
+          "unit": "md-tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [11, 5],
+          "unit": "tank",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [12, 5],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        },
+        {
+          "position": [1, 6],
+          "unit": "tank",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [3, 6],
+          "unit": "infantry",
+          "faction": "os",
+          "hp": 10
+        },
+        {
+          "position": [7, 6],
+          "unit": "infantry",
+          "faction": "bm",
+          "hp": 10
+        }
+      ],
+      "metadata": {
+        "name": "The long guns",
+        "author": "awbrn",
+        "player_count": 2
+      }
+    },
+    "armies": [
+      {
+        "faction": "os",
+        "co": "andy",
+        "powerUses": 10
+      },
+      {
+        "faction": "bm",
+        "co": "olaf",
+        "powerUses": 10
+      }
+    ],
+    "units": [
+      {
+        "fuel": 0,
+        "at": {
+          "x": 12,
+          "y": 2
+        }
+      },
+      {
+        "hp": 100,
+        "at": {
+          "x": 8,
+          "y": 5
+        }
+      },
+      {
+        "hp": 90,
+        "at": {
+          "x": 11,
+          "y": 5
+        }
+      }
+    ],
+    "seamHp": 70
+  },
+  "firstDay": [
+    {
+      "type": "moveUnit",
+      "unit_id": 11,
+      "path": [
+        {
+          "x": 8,
+          "y": 5
+        },
+        {
+          "x": 7,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 12,
+      "path": [
+        {
+          "x": 11,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 4
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    },
+    {
+      "type": "moveUnit",
+      "unit_id": 13,
+      "path": [
+        {
+          "x": 12,
+          "y": 5
+        },
+        {
+          "x": 11,
+          "y": 5
+        }
+      ],
+      "action": {
+        "type": "wait"
+      }
+    }
+  ],
+  "marks": [
+    {
+      "unit": 9,
+      "tile": [3, 5]
+    }
+  ],
+  "goals": [
+    {
+      "id": "tank",
+      "text": "Destroy the Tank with Artillery's help",
+      "when": {
+        "all": [
+          {
+            "seen": {
+              "type": "unit-removed",
+              "of": "blue",
+              "kind": "tank"
+            }
+          },
+          {
+            "seen": {
+              "type": "combat-engaged",
+              "by": "red",
+              "byKind": "artillery"
+            }
+          }
+        ]
+      },
+      "by": 1,
+      "ask": {
+        "who": "grit",
+        "text": "Fire the Artillery at that Tank from afar. If it's still standin', send in the Mech."
+      }
+    },
+    {
+      "id": "pass",
+      "text": "Keep Olaf out of the gap until day 4",
+      "at": [
+        [4, 4],
+        [4, 5]
+      ],
+      "when": {
+        "day": 4,
+        "units": {
+          "army": "blue",
+          "in": [0, 3, 4, 7]
+        },
+        "max": 0
+      },
+      "ask": {
+        "who": "grit",
+        "text": "Keep a soldier on each marked space until day 4, and let the Artillery do the work."
+      }
+    },
+    {
+      "id": "seam",
+      "text": "Break a pipe seam",
+      "at": [
+        [9, 2],
+        [9, 5]
+      ],
+      "when": {
+        "broken": [
+          [9, 5],
+          [9, 2]
+        ],
+        "atLeast": 1
+      },
+      "ask": {
+        "who": "grit",
+        "text": "Fire at a marked seam till it breaks. Artillery can hit it from two or three spaces off."
+      }
+    },
+    {
+      "id": "hq",
+      "text": "Capture Olaf's headquarters",
+      "at": [[12, 4]],
+      "ask": {
+        "who": "grit",
+        "text": "Get a foot soldier to Olaf's marked headquarters and choose Capture. Tanks go first."
+      }
+    }
+  ],
+  "moments": [
+    {
+      "id": "open",
+      "when": {
+        "start": true
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Howdy, partner. Select that marked Artillery, don't move it, and Fire at the Tank."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "easy",
+      "when": {
+        "seen": {
+          "type": "combat-engaged",
+          "by": "red",
+          "byKind": "artillery"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Hit 'em from far off, and nothin' shoots back. If it's still standin', send in the Mech."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "wall",
+      "when": {
+        "goal": "tank"
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "A big MD Tank's comin'. Put a soldier on each marked space, and let our Artillery hit it."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "late-tank",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "A big MD Tank's comin'. Put a soldier on each marked space. Our Artillery shoots over 'em."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "md",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "blue",
+          "kind": "md-tank",
+          "reason": ["combat", "combat-counter"],
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "That MD Tank's scrap now. I'd cheer, but I just got comfortable."
+          },
+          {
+            "who": "max",
+            "text": "I wanted to arm-wrestle it! I mean, good job!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "pipe",
+      "when": {
+        "goal": "pass"
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Half his army's stuck behind that pipe. Its marked seams can break, so fire at one!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "crack",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "destructible-damaged",
+          "turn": "red"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "A seam's as tough as a Neo Tank on a road, and that's a giant tank. Give it a few more hits!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gap",
+      "when": {
+        "goal": "seam"
+      },
+      "say": [
+        [
+          {
+            "who": "max",
+            "text": "The seam's gone! My Tanks can drive right through!"
+          },
+          {
+            "who": "grit",
+            "text": "So can Olaf's, Maxie. Guard the Artillery."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "olafgun",
+      "when": {
+        "all": [
+          {
+            "goal": "seam"
+          },
+          {
+            "units": {
+              "army": "blue",
+              "kind": "artillery"
+            },
+            "min": 1
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My Artillery cannot hit anything right beside it, so kindly stay away!"
+          },
+          {
+            "who": "grit",
+            "text": "Thanks for tellin' us, Boss. Real helpful."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "brink",
+      "when": {
+        "seen": {
+          "type": "tile-changed",
+          "reason": "capture-changed",
+          "turn": "red",
+          "at": "12,4"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "There is a soldier in my HEADQUARTERS! Artillery, wake up and DO something!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "You broke the wall and took the headquarters. Pull up a chair, partner, supper's on me."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "win-rout",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Olaf's got no units left, so you win. I do admire folks who skip a step."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "exit",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "That pipe was very expensive! Next time I shall build TWO!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "move",
+      "when": {
+        "doing": {
+          "kind": "artillery",
+          "lacks": "Fire",
+          "moved": true,
+          "foe": [2, 3]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Hold on there. Artillery can't move and fire on the same day. It can fire tomorrow."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gunlost",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": "artillery",
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "We lost an Artillery. It can't shoot at anything right beside it, so keep it guarded."
+          }
+        ],
+        [
+          {
+            "who": "grit",
+            "text": "There goes an Artillery. Let a Tank or a Mech stand in front next time."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "No soldiers left to capture with. Then destroy every unit Olaf's got. That wins too."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "fell",
+      "when": {
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "kind": ["infantry", "mech", "tank"],
+          "reason": ["combat", "combat-counter"]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "We lost a unit. It happens, partner. Keep the others close to the Artillery."
+          }
+        ],
+        [
+          {
+            "who": "grit",
+            "text": "That unit's gone. Let the Artillery soften 'em up before you move in."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "lost-match",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "Well, they got us. Block that gap with two soldiers, and keep the Artillery behind 'em."
+          }
+        ],
+        [
+          {
+            "who": "grit",
+            "text": "Olaf won that one. Let the Artillery shoot first, before anybody gets close."
+          }
+        ]
+      ]
+    },
+    {
+      "id": "gloat",
+      "say": [
+        [
+          {
+            "who": "olaf",
+            "text": "My wall has WON! You have been defeated by plumbing!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "again",
+      "say": [
+        [
+          {
+            "who": "grit",
+            "text": "We're back on an earlier mornin'. If only my alarm clock worked that way."
+          }
+        ]
+      ]
+    }
+  ]
+}

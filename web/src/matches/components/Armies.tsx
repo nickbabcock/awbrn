@@ -74,6 +74,9 @@ export function teamName(entry: PlayerRosterEntry): string | null {
   return team === null ? null : `Team ${teamLetter(team)}`;
 }
 
+/** How much of a star to draw filled. Until it is full, its last point stays plainly empty. */
+const drawn = (charged: number) => (charged < 1 ? charged * 0.7 : 1);
+
 /** One star of a power, `fill` of it charged. */
 function Star({
   fill,
@@ -100,7 +103,7 @@ function Star({
         <path
           d={STAR}
           className={css({ fill: "army.accent" })}
-          style={{ clipPath: `inset(0 ${(1 - gain) * 100}% 0 0)` }}
+          style={{ clipPath: `inset(0 ${(1 - drawn(gain)) * 100}% 0 0)` }}
         />
       ) : null}
       <path
@@ -113,7 +116,7 @@ function Star({
         <path
           d={STAR}
           fill="currentColor"
-          style={{ clipPath: `inset(0 ${(1 - fill) * 100}% 0 0)` }}
+          style={{ clipPath: `inset(0 ${(1 - drawn(fill)) * 100}% 0 0)` }}
         />
       ) : null}
     </svg>
