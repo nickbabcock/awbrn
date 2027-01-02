@@ -312,7 +312,6 @@ export function LocalBoard({
       }
       gain={aim?.charge?.attacker}
       head={<DayHead back={back} day={roster?.day ?? null} />}
-      isTimed={false}
       onOpen={openArmySheet}
       power={power}
       side="near"
@@ -355,7 +354,6 @@ export function LocalBoard({
           />
         </div>
       }
-      isTimed={false}
       onOpen={openArmySheet}
       isCrowded={flanks.others.length > 0}
       side="far"
@@ -363,7 +361,6 @@ export function LocalBoard({
       viewerTeam={viewerTeam}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : <TileWindow />}
       {far}
     </ArmySide>
   );
@@ -532,6 +529,7 @@ export function LocalBoard({
             canvasContainerRef={canvasContainerRef}
             isOpened={isOpened}
             layout={layout}
+            floating={isPhone || !isOpened ? null : <TileWindow />}
             notice={notice}
             overlay={
               <>

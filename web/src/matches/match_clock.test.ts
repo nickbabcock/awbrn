@@ -303,7 +303,9 @@ describe("clock pressure", () => {
     const opening = 7 * DAY;
 
     expect(clockPressure(opening, opening)).toBe("steady");
+    expect(clockPressure(2 * DAY - HOUR, opening)).toBe("steady");
     expect(clockPressure(DAY, opening)).toBe("low");
+    expect(clockPressure(16 * HOUR, opening)).toBe("low");
     expect(clockPressure(4 * HOUR, opening)).toBe("critical");
   });
 

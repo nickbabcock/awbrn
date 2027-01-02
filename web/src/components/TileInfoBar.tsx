@@ -1,4 +1,6 @@
-import { type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { clearCorner, type LabelBox } from "#/matches/components/target_labels.ts";
+import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { LabLine, type LabReadout } from "#/matches/components/UnitRules.tsx";
 import type {
   HoveredCargoUnit,
@@ -166,12 +168,12 @@ export function ReachBlock({
   );
 }
 
-function TerrainArt({ tile }: { tile: HoveredTile }) {
+function TerrainArt({ tile, rise }: { tile: HoveredTile; rise?: number }) {
   return (
     <span
       aria-label={terrainLabel(tile)}
       role="img"
-      style={terrainTileStyle(tile.terrainSpriteIndex, 2)}
+      style={terrainTileStyle(tile.terrainSpriteIndex, 2, rise)}
       className={css(docked.art)}
     />
   );
@@ -285,30 +287,105 @@ function Coordinates({ tile }: { tile: HoveredTile }) {
   );
 }
 
+const CORNERS = [
+  "2px auto auto 2px",
+  "2px 2px auto auto",
+  "auto auto 2px 2px",
+  "auto 2px 2px auto",
+];
+
+/**
+ * Keeps the readout in a corner of the table, off the tile it reads and the tiles beside it, the
+ * selected unit, its targets, the forecast and an open menu. Its home is the top left, where a
+ * whole map leaves a row for its tallest tiles.
+ */
+function useClearCorner() {
+  const ref = useRef<HTMLElement>(null);
+  const tile = useGameStore((state) => state.hoveredTile);
+  const selected = useGameStore((state) => state.inspectedUnit?.position);
+  const preview = useGameStore((state) => state.attackPreview);
+  const orders = useGameStore((state) => state.unitActions);
+  const production = useGameStore((state) => state.productionOptions);
+  useLayoutEffect(() => {
+    const place = () => {
+      const panel = ref.current;
+      const table = panel?.offsetParent;
+      const canvas = table?.querySelector("[data-board-canvas]")?.getBoundingClientRect();
+      const view = useGameStore.getState().boardView;
+      if (!panel || !table || !canvas || !view || !tile) return;
+      const surface = table.getBoundingClientRect();
+      const size = TILE_PX * view.scale;
+      /** A tile's box, with `by` tiles around it. */
+      const box = ({ x, y }: { x: number; y: number }, by = 0): LabelBox => ({
+        left: canvas.left - surface.left + (x - by - view.view.x) * size,
+        top: canvas.top - surface.top + (y - by - view.view.y) * size,
+        width: (1 + 2 * by) * size,
+        height: (1 + 2 * by) * size,
+      });
+      const tiles = [
+        selected,
+        orders?.destination,
+        ...(preview?.targets ?? []).map(({ target }) => target),
+      ].filter((at) => at !== undefined);
+      const drawn = [...table.querySelectorAll("[role=dialog], [data-forecasts] > *")].map(
+        (element) => {
+          const { height, left, top, width } = element.getBoundingClientRect();
+          return { left: left - surface.left, top: top - surface.top, width, height };
+        },
+      );
+      const corner = clearCorner(
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        surface,
+        [box(tile, 1), ...tiles.map((at) => box(at)), ...drawn],
+      );
+      panel.style.inset = CORNERS[corner]!;
+    };
+    place();
+    return useGameStore.subscribe((state, previous) => {
+      if (state.boardView !== previous.boardView) place();
+    });
+  }, [orders, preview, production, selected, tile]);
+  return ref;
+}
+
 /**
  * What the board does not show of the tile under the cursor: its shelter, what
- * is left of a capture, and the unit's cargo, ammo and fuel.
+ * is left of a capture, and the unit's cargo, ammo and fuel. It takes no press from the board.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
+  const ref = useClearCorner();
   if (tile === null) return null;
   const unit = tile.unit;
   const stock = unit === undefined ? null : stockWords(unit);
   return (
-    <section aria-label="Tile under the cursor" className={css(docked.window)}>
-      <HStack align="center" gap="2" as="span">
-        <b className={css(docked.windowName)}>{tile.terrainName}</b>
-        <DefenseStars count={tile.defenseStars} />
-      </HStack>
-      {tile.captureRemaining === undefined ? null : <span>{tile.captureRemaining} to capture</span>}
-      {stock === null || unit === undefined ? null : (
-        <>
-          <span className={css(docked.windowUnit)}>
-            <b className={css(docked.windowName)}>{unit.name}</b>
-            <Cargo units={unit.loadedUnits} />
+    <section ref={ref} aria-label="Tile under the cursor" className={css(docked.window)}>
+      <span className={css(docked.windowCell)}>
+        {/* Half a tile of what stands on it: a whole city, the foot of a tower. */}
+        <TerrainArt rise={8} tile={tile} />
+        <span>
+          <b className={css(docked.windowName)}>{tile.terrainName}</b>
+          {tile.defenseStars === 0 && tile.captureRemaining === undefined ? null : (
+            <span className={css(docked.windowLine)}>
+              <DefenseStars count={tile.defenseStars} />
+              {tile.captureRemaining === undefined ? null : (
+                <span>{tile.captureRemaining} to capture</span>
+              )}
+            </span>
+          )}
+        </span>
+      </span>
+      {unit === undefined ? null : (
+        <span className={css(docked.windowCell, docked.windowUnit)}>
+          <UnitArt factionCode={unit.factionCode} unit={unit.unit} />
+          <span>
+            <span className={css(docked.windowLine)}>
+              <b className={css(docked.windowName)}>{unit.name}</b>
+              <Cargo units={unit.loadedUnits} />
+            </span>
+            {stock}
           </span>
-          <span>{stock}</span>
-        </>
+        </span>
       )}
       {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
     </section>
@@ -457,18 +534,37 @@ const docked = {
     animationDuration: "90ms",
     animationTimingFunction: "step",
   }),
+  // No taller than the row most maps leave over them, so there it covers none of the board.
   window: css.raw({
-    display: { base: "flex", _flankSide: "none" },
-    flexDirection: "column",
-    flexShrink: "0",
-    minBlockSize: { base: "53px", _flankWide: "61px" },
-    fontSize: { base: "13", _flankWide: "15" },
+    position: "absolute",
+    zIndex: "1",
+    display: "flex",
+    alignItems: "stretch",
+    borderColor: "mark",
+    borderStyle: "solid",
+    borderWidth: "2px",
+    backgroundColor: "ink.900",
+    color: "text",
+    fontSize: "14",
     fontWeight: "550",
-    lineHeight: "1.35",
+    lineHeight: "18px",
+    whiteSpace: "nowrap",
+    pointerEvents: "none",
     userSelect: "none",
   }),
-  // Cargo stands a little over a line of the window, which keeps its height.
-  windowUnit: css.raw({ display: "flex", alignItems: "center", gap: "2", marginBlock: "[-1px]" }),
+  windowCell: css.raw({
+    display: "flex",
+    alignItems: "center",
+    gap: "2",
+    minBlockSize: "48px",
+    paddingInlineEnd: "2.5",
+  }),
+  windowLine: css.raw({ display: "flex", alignItems: "center", gap: "2", blockSize: "18px" }),
+  windowUnit: css.raw({
+    borderInlineStartColor: "rule",
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: "1px",
+  }),
   windowName: css.raw({ fontWeight: "800" }),
   art: css.raw({ display: "block", flexShrink: "0" }),
   stack: css.raw({ display: "grid", gap: "1", minInlineSize: "0" }),

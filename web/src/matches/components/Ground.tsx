@@ -13,6 +13,8 @@ export interface FrontMotion {
   area: FrontArea;
   /** Tiles deep, for a band that passes; all behind the front otherwise. */
   depth?: number;
+  /** Fills its box once over, for ground that stays. Otherwise it holds its last shape. */
+  endsWhole?: boolean;
   /** The row of the front's steps it starts at. */
   lagFrom?: number;
   lastsMs: number;
@@ -21,8 +23,7 @@ export interface FrontMotion {
 }
 
 /**
- * Ground on the move, drawn whole once the motion is over. `onMotion` hands over the running
- * animations, for a press that ends them.
+ * Ground on the move. `onMotion` hands over the running animations, for a press that ends them.
  */
 export function Ground({
   children,
@@ -43,13 +44,14 @@ export function Ground({
   // Set out before the first paint, and only once: whoever wants another
   // motion mounts another ground.
   useLayoutEffect(() => {
-    const { area, depth, lagFrom, lastsMs, side, stops } = motion;
+    const { area, depth, endsWhole = false, lagFrom, lastsMs, side, stops } = motion;
     const move = (layer: HTMLElement | null, behind: number, deep: number | undefined) =>
       layer?.animate(
         frontKeyframes(stops, (front) =>
           frontGround(area, side, front - behind, { depth: deep, lagFrom }),
         ),
-        { duration: lastsMs },
+        // Let go of, the layer is uncut: it would fill the screen until it is unmounted.
+        { duration: lastsMs, fill: endsWhole ? "none" : "forwards" },
       );
     const running = [
       move(edge.current, 0, depth === undefined ? undefined : 1),

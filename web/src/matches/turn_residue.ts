@@ -52,6 +52,34 @@ export function readinessOfTurn(
 }
 
 /**
+ * The turn the page shows. The match moves on before the board draws it, and
+ * all that shows whose turn it is follows the board, so that it changes at
+ * once. Only whether an order may be given waits for both.
+ */
+export function readDrawnTurn({
+  activeSlot,
+  boardSlot,
+  isBoardCaughtUp,
+  viewerSlot,
+}: {
+  /** Whose turn the match is on. */
+  activeSlot: number | null;
+  /** Whose turn the board is drawing, or null with no board to follow. */
+  boardSlot: number | null;
+  /** Whether the board has drawn the action the match's turn began with. */
+  isBoardCaughtUp: boolean;
+  viewerSlot: number | null;
+}): { slot: number | null; isViewers: boolean; isPlayable: boolean } {
+  const slot = boardSlot ?? activeSlot;
+  const isViewers = viewerSlot !== null && slot === viewerSlot;
+  return {
+    slot,
+    isViewers,
+    isPlayable: isViewers && activeSlot === viewerSlot && isBoardCaughtUp,
+  };
+}
+
+/**
  * Why the end-turn question is open: something is left to do, the board's
  * chord asked, or the dock's guard held the press (tap_guard.ts).
  */

@@ -170,6 +170,7 @@ import {
 } from "#/components/FailureNotices.tsx";
 import {
   describeTurnResidue,
+  readDrawnTurn,
   readinessOfTurn,
   type EndTurnAsk,
   isEndTurnAskSettled,
@@ -198,7 +199,7 @@ import {
 import { matchHeadline, sayFor } from "#/matches/match_headline.ts";
 import { matchMapName } from "#/matches/match_map_name.ts";
 import { css } from "#styled/css";
-import { HStack, Stack, VisuallyHidden } from "#styled/jsx";
+import { Stack, VisuallyHidden } from "#styled/jsx";
 
 export function MatchActivePage({
   joinSlug = null,
@@ -350,10 +351,8 @@ export function MatchActivePage({
 
   // Unknown until the board has drawn the opponent's moves: End turn, its
   // chord and its question all wait for it.
-  const turnReadiness = readinessOfTurn(
-    useGameStore((state) => state.turnReadiness),
-    turnBegan,
-  );
+  const boardReadiness = useGameStore((state) => state.turnReadiness);
+  const turnReadiness = readinessOfTurn(boardReadiness, turnBegan);
   const isPowerReady = viewerArmy !== undefined && readyPowers(viewerArmy.entry).length > 0;
   const turnResidue = describeTurnResidue(turnReadiness, isPowerReady);
   /**
@@ -430,7 +429,10 @@ export function MatchActivePage({
       // name: each is titled with its army, as the turn and the log say.
       army: withCallName(army, armies),
       isViewer: seatSlot === playerId,
-      clock: readArmyClock(clock, playerId, now, match.settings.clock.initialMs),
+      clock:
+        matchResults === null
+          ? readArmyClock(clock, playerId, now, match.settings.clock.initialMs)
+          : null,
       fall: eliminated ? readFall(falls.get(playerId), fallDays[playerId] ?? null) : null,
       onFactionChange: army.hasLiveStats
         ? (factionId) => {
@@ -467,7 +469,7 @@ export function MatchActivePage({
         armies={armies}
         connection={connection}
         isHotseat={isHotseat}
-        isTurnSpent={turnResidue === null}
+        isTurnSpent={describeTurnResidue(boardReadiness, isPowerReady) === null}
         match={match}
         matchSession={matchSession}
         onWatchReplay={watchReplay}
@@ -476,7 +478,8 @@ export function MatchActivePage({
         result={matchResults ? matchHeadline(matchResults.seats, ownSlot) : null}
         runner={runner}
         tapGuard={tapGuard}
-        turnReadiness={turnReadiness}
+        boardReadiness={boardReadiness}
+        isTurnReadinessKnown={turnReadiness !== undefined}
         viewerArmy={viewerArmy ?? null}
         viewerSlotIndex={seatSlot}
         views={views}
@@ -812,7 +815,8 @@ function ActiveMatchScreen({
   result,
   runner,
   tapGuard,
-  turnReadiness,
+  boardReadiness,
+  isTurnReadinessKnown,
   viewerArmy,
   viewerSlotIndex,
   views,
@@ -834,7 +838,10 @@ function ActiveMatchScreen({
   result: string | null;
   runner: GameRunner;
   tapGuard: { current: TapGuard };
-  turnReadiness: ReturnType<typeof useGameStore.getState>["turnReadiness"];
+  /** What is left of the turn the board is drawing, which the match may have passed. */
+  boardReadiness: ReturnType<typeof useGameStore.getState>["turnReadiness"];
+  /** Whether the board has drawn up to the turn the match is on. */
+  isTurnReadinessKnown: boolean;
   viewerArmy: MatchArmy | null;
   viewerSlotIndex: number | null;
   views: ArmyView[];
@@ -856,7 +863,6 @@ function ActiveMatchScreen({
   const reviewReturns = useSession(matchSession, (state) => state.reviewReturns);
   const isPlayer = viewerSlotIndex !== null;
   const isReviewing = isReading(review);
-  const isTurnReadinessKnown = turnReadiness !== undefined;
   const isViewerOut = viewerArmy?.entry.eliminated ?? false;
   // A fogged match has no board a watcher may read, so it offers them no
   // controls for reading one either; nor does a match a signed-out viewer
@@ -980,17 +986,26 @@ function ActiveMatchScreen({
   // The log's lines were made for a seat or for somebody watching, and are
   // said to the same.
   const lineViewer = viewerType({ viewerSlot: viewerSlotIndex });
-  const isOwed = isViewerTurn && !isReviewing && !isViewerOut;
   const isConnected = status === "connected";
   const mover = armies.find((army) => army.entry.playerId === activePlayerSlot) ?? null;
+  const drawnTurn = readDrawnTurn({
+    activeSlot: activePlayerSlot,
+    boardSlot: engineFailure
+      ? null
+      : (armies.find((army) => army.isActive)?.entry.playerId ?? null),
+    isBoardCaughtUp: isTurnReadinessKnown,
+    viewerSlot: viewerSlotIndex,
+  });
+  const drawnMover = armies.find((army) => army.entry.playerId === drawnTurn.slot) ?? null;
+  const isOwed = drawnTurn.isViewers && !isReviewing && !isViewerOut;
   // Whose units the board reads to this viewer as "yours".
   const ownSeat = yourSeat(viewerArmy ?? undefined, armies);
   const title = result
     ? result
     : isOwed && !isHotseat
       ? "Your turn"
-      : mover
-        ? `${callName(mover, armies)}'s turn`
+      : drawnMover
+        ? `${callName(drawnMover, armies)}'s turn`
         : (mapName ?? match.name);
   // A review heads the page with the moment being read, not the turn the
   // match is on: whose turn it is now is not what the board shows.
@@ -1068,7 +1083,9 @@ function ActiveMatchScreen({
           ? "Waiting for the board to catch up with the match."
           : undefined;
   // No order that changes the turn is given on a board it has yet to be drawn on.
-  const isTurnPlayable = isConnected && isViewerTurn && isTurnReadinessKnown && !isReviewing;
+  const isTurnPlayable = isConnected && drawnTurn.isPlayable && !isReviewing;
+  const isLeftKnown = isOwed && boardReadiness?.action !== undefined;
+  const isEndTurnUp = isConnected && isLeftKnown;
   const buildBlockedReason = isConnected ? undefined : "Reconnect to the match to send this order.";
   const activatePower = (level: ActivatablePowerLevel) => {
     if (matchSession.activatePower(level)) setProductionOptions(null);
@@ -1083,7 +1100,7 @@ function ActiveMatchScreen({
   // An aim held by a press is put by the forecast and Fire, not by a menu.
   const hasOrders = unitActions !== null && !isHeldAim(unitActions.options, aim);
   const hasBuild = productionOptions?.site !== undefined;
-  const isSelecting = inspectedUnit !== null && isViewerTurn && !isReviewing;
+  const isSelecting = inspectedUnit !== null && isOwed;
 
   // Each notice carries the way out of what failed, and stays until its cause
   // clears: there is no close key.
@@ -1299,10 +1316,8 @@ function ActiveMatchScreen({
 
   const isOver = result !== null && !isReviewing;
   // A finished match lights who won it, not whose turn it was.
-  const isLit = (view: ArmyView) =>
-    isOver ? winners.includes(view.army.entry.playerId) : view.army.isActive;
-  // The army whose turn the board is drawing, which the match may have passed.
-  const drawnMover = armies.find((army) => army.isActive) ?? mover;
+  const isLit = ({ army }: ArmyView) =>
+    isOver ? winners.includes(army.entry.playerId) : army.entry.playerId === drawnTurn.slot;
   const flanks = pickFlanks(
     views,
     (isOver ? winners.find((slot) => slot !== viewerSlotIndex) : undefined) ??
@@ -1312,13 +1327,13 @@ function ActiveMatchScreen({
   const viewerTeam = teamFromId(viewerEntry?.team);
   const sides = { isHotseat, isOver, isOwed, near: flanks.near, result, winners };
 
-  const idle = isOwed && isTurnReadinessKnown ? (turnReadiness?.idle ?? []) : [];
+  const idle = isLeftKnown ? boardReadiness.idle : [];
   const showUnit = (tile: { x: number; y: number }) => {
     void runner.centerOn(tile).catch((error: unknown) => {
       console.error("Error showing a unit yet to act:", error);
     });
   };
-  const freeSites = isOwed && isTurnReadinessKnown ? (turnReadiness?.freeSites ?? 0) : 0;
+  const freeSites = isLeftKnown ? boardReadiness.freeSites : 0;
   const pressNext = () => {
     const canvas = runner.host.canvas;
     if (canvas) pressBoardKey(canvas, "KeyE");
@@ -1367,10 +1382,10 @@ function ActiveMatchScreen({
   const endTurnKey = (size: "flank" | "dock") => (
     <EndTurnKey
       factionCode={factionCode}
-      isDisabled={!isTurnPlayable}
-      isLoading={pending.endTurn}
+      isDisabled={!isEndTurnUp}
+      isLoading={pending.endTurn || (isEndTurnUp && !isTurnPlayable)}
       isQuiet={aim !== null}
-      isSpent={isTurnSpent && isViewerTurn}
+      isSpent={isTurnSpent}
       onPress={() => requestEndTurn("button")}
       size={size}
       tooltip={endTurnTooltip}
@@ -1387,6 +1402,7 @@ function ActiveMatchScreen({
       isDisabled={isCalculatorOpen || playerRoster === null}
       label="Calculator"
       onPress={() => setIsCalculatorOpen(true)}
+      css={matchKeyStyles.bare}
     />
   );
   const near = (
@@ -1400,9 +1416,9 @@ function ActiveMatchScreen({
       gain={gainOf(flanks.near)}
       head={<DayHead back={back} day={headingDay} />}
       isLit={flanks.near ? isLit(flanks.near) : undefined}
-      isTimed={!isOver}
       onOpen={openArmySheet}
       power={power}
+      holdsSay={isSeatPlaying && !isHotseat}
       say={flanks.near ? sayFor(flanks.near, sides) : null}
       side="near"
       view={flanks.near}
@@ -1418,14 +1434,10 @@ function ActiveMatchScreen({
       foot={
         isPhone ? null : isReviewOffered ? (
           <SessionFlankReviewKeys exit={liveExit} matchSession={matchSession}>
-            {calculatorKey}
             <WholeMapKey isWide={!isReviewing} runner={runner} />
           </SessionFlankReviewKeys>
         ) : (
-          <HStack gap="1.5">
-            {calculatorKey}
-            <WholeMapKey isWide runner={runner} />
-          </HStack>
+          <WholeMapKey isWide runner={runner} />
         )
       }
       head={
@@ -1443,6 +1455,7 @@ function ActiveMatchScreen({
                 css={matchKeyStyles.bare}
               />
             ) : null}
+            {isPhone ? null : calculatorKey}
             {isFullscreenEnabled ? fullscreenKey : null}
             <InkIconKey
               icon={IconMore}
@@ -1455,7 +1468,6 @@ function ActiveMatchScreen({
       }
       gain={gainOf(flanks.far)}
       isLit={flanks.far ? isLit(flanks.far) : undefined}
-      isTimed={!isOver}
       onOpen={openArmySheet}
       say={flanks.far ? sayFor(flanks.far, sides) : null}
       isCrowded={flanks.others.length > 0}
@@ -1464,7 +1476,6 @@ function ActiveMatchScreen({
       viewerTeam={viewerTeam}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : <TileWindow lab={labReadout} />}
       {isReviewOffered && hasOutline ? (
         <SessionTurnLog
           armies={armies}
@@ -1478,7 +1489,7 @@ function ActiveMatchScreen({
 
   const dockMain =
     goKey ??
-    (drawnMover === null || result !== null || (isOwed && drawnMover === viewerArmy) ? null : (
+    (drawnMover === null || result !== null || isOwed ? null : (
       <WaitCell>{callName(drawnMover, armies)}'s turn</WaitCell>
     ));
   const dockMiddle =
@@ -1638,7 +1649,12 @@ function ActiveMatchScreen({
             canvasContainerRef={canvasContainerRef}
             isOpened={isOpened}
             layout={layout}
-            floating={calculator}
+            floating={
+              <>
+                {isPhone || !isOpened ? null : <TileWindow lab={labReadout} />}
+                {calculator}
+              </>
+            }
             notice={notice}
             overlay={
               <>

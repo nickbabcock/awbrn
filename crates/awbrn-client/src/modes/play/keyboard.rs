@@ -1145,7 +1145,12 @@ mod tests {
     fn a_tile_pressed_after_a_target_lets_go_of_the_aim() {
         let (mut app, target, sent) = tank_and_target();
         let menus = capture::<UnitActionsChanged>(&mut app);
-        click_tile(&mut app, target);
+        app.world_mut()
+            .write_message(crate::modes::play::TargetNamed {
+                target,
+                fires: false,
+            });
+        app.update();
         // Beside the target, where an aim left over would hide Wait.
         click_tile(&mut app, Pos::new(2, 0));
         app.update();

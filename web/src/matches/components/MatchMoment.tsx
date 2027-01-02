@@ -135,16 +135,16 @@ function Crossing({
 }) {
   const [isOver, setIsOver] = useState(false);
   const { lastsMs } = moment;
-  useEffect(() => {
-    const timer = window.setTimeout(() => setIsOver(true), lastsMs);
-    return () => window.clearTimeout(timer);
-  }, [lastsMs]);
+  const endWithMotion = ([front]: Animation[]) => {
+    front?.addEventListener("finish", () => setIsOver(true));
+  };
   if (isOver) return null;
   const columns = Math.ceil(area.width / area.tile);
   if (moment.kind === "turn") {
     return (
       <Ground
         factionCode={words.factionCode}
+        onMotion={endWithMotion}
         motion={{
           area,
           depth: TURN_DEPTH,
@@ -168,6 +168,7 @@ function Crossing({
   return (
     <Ground
       factionCode={words.factionCode}
+      onMotion={endWithMotion}
       motion={{
         area,
         lastsMs,

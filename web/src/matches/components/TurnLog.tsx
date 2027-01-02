@@ -394,10 +394,10 @@ const styles = {
   log: css.raw({
     display: { base: "flex", _flankSide: "none" },
     flexDirection: "column",
+    flexGrow: "1",
     flexShrink: "1",
     gap: "[3px]",
     minBlockSize: "0",
-    marginBlockStart: "auto",
   }),
   title: css.raw({
     display: "flex",

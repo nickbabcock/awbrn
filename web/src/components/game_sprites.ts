@@ -77,7 +77,7 @@ export function terrainSpriteStyle(index: number, scale = 1): CSSProperties {
 }
 
 /**
- * The tile square of one terrain cell, without what rises above it.
+ * The tile square of one terrain cell, with `rise` of the pixels above it.
  *
  * A terrain cell is 16 wide and 32 tall because the upper half holds the peak,
  * the roof or the tower that overhangs the tile behind it. Somewhere the whole
@@ -85,17 +85,17 @@ export function terrainSpriteStyle(index: number, scale = 1): CSSProperties {
  * a control on a row beside other controls — only the square is wanted, and
  * the square alone still tells a city from a sea from a wood.
  */
-export function terrainTileStyle(index: number, scale = 1): CSSProperties {
+export function terrainTileStyle(index: number, scale = 1, rise = 0): CSSProperties {
   const column = index % TERRAIN_SHEET.columns;
   const row = Math.floor(index / TERRAIN_SHEET.columns);
   const tile = TERRAIN_SHEET.cellHeight / 2;
 
   return {
     width: `${TERRAIN_SHEET.cellWidth * scale}px`,
-    height: `${tile * scale}px`,
+    height: `${(tile + rise) * scale}px`,
     backgroundImage: `url(${tilesTextureUrl})`,
     backgroundSize: `${TERRAIN_SHEET.cellWidth * TERRAIN_SHEET.columns * scale}px ${TERRAIN_SHEET.cellHeight * TERRAIN_SHEET.rows * scale}px`,
-    backgroundPosition: `-${column * TERRAIN_SHEET.cellWidth * scale}px -${(row * TERRAIN_SHEET.cellHeight + tile) * scale}px`,
+    backgroundPosition: `-${column * TERRAIN_SHEET.cellWidth * scale}px -${(row * TERRAIN_SHEET.cellHeight + tile - rise) * scale}px`,
     backgroundRepeat: "no-repeat",
     imageRendering: "pixelated",
   };

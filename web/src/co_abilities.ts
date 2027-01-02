@@ -10,6 +10,9 @@
  * Effect text is plain English written against that ruleset. The spec remains
  * the source of truth for the numbers; `co_abilities.test.ts` checks the star
  * counts and which layers exist against the same data.
+ *
+ * A commander is read by both sides, so the words never say "you": "units" are the
+ * commander's own, and where that could be missed the commander is named.
  */
 
 export interface CoPowerText {
@@ -32,30 +35,30 @@ export interface CoAbilities {
 export const coAbilities: Readonly<Record<string, CoAbilities>> = {
   adder: {
     dayToDay: null,
-    power: { name: "Sideslip", stars: 2, effect: "All your units gain +1 movement." },
-    superPower: { name: "Sidewinder", stars: 5, effect: "All your units gain +2 movement." },
+    power: { name: "Sideslip", stars: 2, effect: "All of Adder's units gain +1 movement." },
+    superPower: { name: "Sidewinder", stars: 5, effect: "All of Adder's units gain +2 movement." },
   },
   andy: {
     dayToDay: null,
-    power: { name: "Hyper Repair", stars: 3, effect: "Heal all your units 2 HP." },
+    power: { name: "Hyper Repair", stars: 3, effect: "All of Andy's units heal 2 HP." },
     superPower: {
       name: "Hyper Upgrade",
       stars: 6,
-      effect: "Heal all your units 5 HP. Units gain +10% attack and +1 movement.",
+      effect: "All of Andy's units heal 5 HP, and gain +10% attack and +1 movement.",
     },
   },
   colin: {
     dayToDay: "Units cost 20% less, but have -10% attack.",
-    power: { name: "Gold Rush", stars: 2, effect: "Your funds are multiplied by 1.5." },
+    power: { name: "Gold Rush", stars: 2, effect: "Colin's funds are multiplied by 1.5." },
     superPower: {
       name: "Power of Money",
       stars: 6,
-      effect: "Units gain +1% attack for every 300 of your funds.",
+      effect: "Units gain +1% attack for every 300 of Colin's funds.",
     },
   },
   drake: {
     dayToDay:
-      "Naval units gain +1 movement and +10% defense. Air units lose 30% attack. Rain does not slow your units.",
+      "Naval units gain +1 movement and +10% defense. Air units lose 30% attack. Rain does not slow Drake's units.",
     power: {
       name: "Tsunami",
       stars: 4,
@@ -120,12 +123,12 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     power: {
       name: "Black Wave",
       stars: 5,
-      effect: "Your units heal 1 HP. Enemy units lose 1 HP but cannot be killed.",
+      effect: "Hawke's units heal 1 HP. Enemy units lose 1 HP but cannot be killed.",
     },
     superPower: {
       name: "Black Storm",
       stars: 9,
-      effect: "Your units heal 2 HP. Enemy units lose 2 HP but cannot be killed.",
+      effect: "Hawke's units heal 2 HP. Enemy units lose 2 HP but cannot be killed.",
     },
   },
   jake: {
@@ -194,7 +197,8 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "High Society",
       stars: 6,
-      effect: "Urban bonus rises to +130%. Units gain +3% attack for each urban property you own.",
+      effect:
+        "Urban bonus rises to +130%. Units gain +3% attack for each urban property Kindle owns.",
     },
   },
   koal: {
@@ -243,7 +247,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: { name: "Lady Luck", stars: 6, effect: "Luck ranges from 0% to +99%." },
   },
   olaf: {
-    dayToDay: "Unaffected by snow. Rain slows his units the way snow does.",
+    dayToDay: "Unaffected by snow. Rain slows Olaf's units the way snow does.",
     power: { name: "Blizzard", stars: 3, effect: "The weather becomes snow for a turn." },
     superPower: {
       name: "Winter Fury",
@@ -258,7 +262,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
       name: "Covering Fire",
       stars: 6,
       effect:
-        "Three missiles strike enemy groups. Each takes 3 HP from all units within 2 tiles, yours too, but cannot kill.",
+        "Three missiles strike enemy groups. Each takes 3 HP from all units within 2 tiles, Rachel's too, but cannot kill.",
     },
   },
   sami: {
@@ -276,16 +280,16 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     },
   },
   sasha: {
-    dayToDay: "Earn +100 funds from each income property. Labs and comm towers do not count.",
+    dayToDay: "Each income property pays +100 funds. Labs and comm towers do not count.",
     power: {
       name: "Market Crash",
       stars: 2,
-      effect: "Enemy power bars shrink by 10% for every 5,000 of your funds.",
+      effect: "Enemy power bars shrink by 10% for every 5,000 of Sasha's funds.",
     },
     superPower: {
       name: "War Bonds",
       stars: 6,
-      effect: "Earn funds equal to half the value of the damage you deal to enemy units.",
+      effect: "Sasha earns funds equal to half the value of the damage dealt to enemy units.",
     },
   },
   sensei: {
@@ -295,17 +299,18 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
       name: "Copter Command",
       stars: 2,
       effect:
-        "B-copters gain +15% attack. Place an infantry, ready to act, on each empty city you own.",
+        "B-copters gain +15% attack. An infantry, ready to act, appears on each empty city Sensei owns.",
     },
     superPower: {
       name: "Airborne Assault",
       stars: 6,
-      effect: "B-copters gain +15% attack. Place a mech, ready to act, on each empty city you own.",
+      effect:
+        "B-copters gain +15% attack. A mech, ready to act, appears on each empty city Sensei owns.",
     },
   },
   sonja: {
     dayToDay:
-      "Units gain +1 vision in fog. Enemies cannot see your units' HP. Counterattacks deal 50% more damage. Luck on attacks ranges from -9% to +9%.",
+      "Units gain +1 vision in fog. Enemies cannot see the HP of Sonja's units. Counterattacks deal 50% more damage. Luck on attacks ranges from -9% to +9%.",
     power: {
       name: "Enhanced Vision",
       stars: 3,
@@ -325,13 +330,13 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
       name: "Meteor Strike",
       stars: 6,
       effect:
-        "A meteor strikes the most valuable enemy group. All units within 2 tiles, yours too, lose 4 HP but cannot be killed.",
+        "A meteor strikes the most valuable enemy group. All units within 2 tiles, Sturm's too, lose 4 HP but cannot be killed.",
     },
     superPower: {
       name: "Meteor Strike II",
       stars: 10,
       effect:
-        "A meteor strikes the most valuable enemy group. All units within 2 tiles, yours too, lose 8 HP but cannot be killed.",
+        "A meteor strikes the most valuable enemy group. All units within 2 tiles, Sturm's too, lose 8 HP but cannot be killed.",
     },
   },
   "von-bolt": {
