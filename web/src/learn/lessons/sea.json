@@ -253,12 +253,11 @@
     {
       "id": "aboard",
       "when": {
-        "seen": {
-          "type": "unit-changed",
-          "of": "red",
-          "reason": "unit-loaded"
+        "units": {
+          "army": "red",
+          "aboard": "black-boat"
         },
-        "times": 2
+        "min": 2
       },
       "say": [
         [

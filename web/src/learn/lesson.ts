@@ -1,6 +1,12 @@
 import type { Lesson } from "#/engine/worker_module.ts";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import type { LessonReport, Observation, ObservedEvent, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type {
+  LessonReport,
+  Observation,
+  ObservedEvent,
+  ObservedUnitRef,
+  UnitKind,
+} from "#/wasm/awbrn_wasm.js";
 
 /*
  * What a lesson says and asks, read from the reports of its board. A lesson is a match: nothing here
@@ -27,16 +33,18 @@ export interface Condition {
   /** So many of these pipe seams are open ground. */
   broken?: readonly At[];
   atLeast?: number;
-  /** Units the player sees now. `in` is a box, corners included; `hp` is the least, out of 100. */
+  /** Units the player sees now. `in` is a box, corners included; `hp` is the least, out of 100;
+   * `aboard` is what carries them. */
   units?: {
     army: Army;
     kind?: OneOrMore<UnitKind>;
     in?: readonly [number, number, number, number];
     hp?: number;
+    aboard?: UnitKind;
   };
   min?: number;
   max?: number;
-  /** An event the player saw, `times` over. */
+  /** An event the player saw, `times` over; each of their own units counts once. */
   seen?: Seen;
   times?: number;
   /** The player has a power of this level in effect. */
@@ -400,7 +408,14 @@ export function tallyOf(
   if (!seen) return null;
   const wanted = Object.entries(seen);
   const done = happened.filter((event) => wanted.every(([key, value]) => isOne(event[key], value)));
-  return { done: done.length, of: times };
+  // An enemy is known only by its tile, where another may stand later.
+  const counted = new Set(
+    done.map((event) => {
+      const unit = event.unit as ObservedUnitRef | undefined;
+      return unit?.type === "friendly" ? unit.unit : event;
+    }),
+  );
+  return { done: counted.size, of: times };
 }
 
 /** How far a goal has come, over all the parts of it that can be counted. */
@@ -429,6 +444,14 @@ function unitsOf(board: Observation, wanted: NonNullable<Condition["units"]>) {
       const [x, y] = location.position;
       const [left, top, right, bottom] = wanted.in;
       if (x < left || y < top || x > right || y > bottom) return false;
+    }
+    if (wanted.aboard) {
+      const carrier = location.type === "cargo" ? location.transport : null;
+      const isAboard = board.units.some(
+        ({ kind, ref }) =>
+          kind === wanted.aboard && ref.type === "friendly" && ref.unit === carrier,
+      );
+      if (!isAboard) return false;
     }
     const points = typeof hp === "number" ? hp : hp === "hidden" ? 0 : hp.displayed * 10;
     return points >= (wanted.hp ?? 0);

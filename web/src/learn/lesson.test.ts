@@ -216,6 +216,29 @@ describe("a lesson's reports", () => {
     expect(progressOf(goal, opened)).toEqual({ done: 2, of: 3 });
   });
 
+  it("counts each of the player's units once, and every enemy lost on one tile", () => {
+    const tally = (units: unknown[]) =>
+      progressOf(
+        { id: "", text: "", ask: line("ask"), when: { seen: { type: "unit-removed" }, times: 3 } },
+        { ...opened, happened: units.map((unit) => removed(unit)) } as never,
+      )?.done;
+    const own = (unit: number) => ({ type: "friendly", unit });
+    expect([tally([own(1), own(1), own(2)]), tally([TANK_AT(3), TANK_AT(3)])]).toEqual([2, 2]);
+  });
+
+  it("knows who is aboard which kind of boat", () => {
+    const boats = [red(7, "black-boat", 5, 1), red(8, "lander", 6, 1)];
+    const full = (...transports: number[]) => {
+      const cargo = transports.map((transport, slot) =>
+        red(9 + slot, "infantry", 0, 0, { location: { type: "cargo", transport, slot } }),
+      );
+      const { observation: board } = report(1, "0", [], { units: [...boats, ...cargo] });
+      const when = { units: { army: "red", aboard: "black-boat" }, min: 2 } as const;
+      return holds(when, { ...opened, board });
+    };
+    expect([full(7, 8), full(7, 7)]).toEqual([false, true]);
+  });
+
   it("tells a unit the boat will not take from one that is only too far away", () => {
     const boat = (id: string, passengers: number) => {
       const cargo = Array.from({ length: passengers }, (_, slot) =>

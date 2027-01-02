@@ -59,8 +59,6 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
     set({ failure: cause instanceof Error ? cause.message : String(cause) });
 
   let report: LessonReport | null = null;
-  // The only report heard next, once the board goes back to it.
-  let awaited: number | null = null;
   let scripted = 0;
   let mornings: readonly Morning[] = [];
 
@@ -70,8 +68,6 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
     return runner.playLesson(script[scripted++] ?? { type: "endTurn" });
   };
   const onReport = (next: LessonReport) => {
-    if (awaited !== null && next.position !== awaited) return;
-    awaited = null;
     report = next;
     const standing = hear(lesson, play.standing, next);
     set({ isGiving: false, standing });
@@ -123,7 +119,7 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
 
   return {
     order: async (command: PlayerCommand) => {
-      if (awaited !== null || !report?.isPlayerTurn || play.standing.end !== null) {
+      if (!report?.isPlayerTurn || play.standing.end !== null) {
         return runner.rejectPendingCommand();
       }
       const { observation, position } = report;
@@ -146,7 +142,8 @@ export function openLesson(runner: LessonRunner, lesson: LessonFile, show: (play
       const morning = mornings[at];
       if (!morning) return;
       mornings = mornings.slice(0, at);
-      awaited = morning.position;
+      // No order is given until the board stands there again.
+      report = null;
       scripted = 0;
       set({ isGiving: false, standing: startAgain(lesson, morning.standing, standing) });
       runner.returnLesson(morning.position).accepted.catch(fail);

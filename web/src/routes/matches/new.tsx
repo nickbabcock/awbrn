@@ -29,7 +29,7 @@ export interface NewMatchSearch {
 export const Route = createFileRoute("/matches/new")({
   validateSearch: (search: Record<string, unknown>): NewMatchSearch => {
     const chosen = mapIdSchema.safeParse(search.map);
-    const cpu = aiProfileDisplay(String(search.cpu))?.id;
+    const cpu = aiProfileDisplay(typeof search.cpu === "string" ? search.cpu : null)?.id;
     // Named even when dropped: the router keeps what is left out as it was typed.
     return { cpu, map: chosen.data };
   },

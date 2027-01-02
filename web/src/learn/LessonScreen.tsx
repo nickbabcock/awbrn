@@ -49,7 +49,7 @@ export function LessonScreen({
     <Dialog
       // What was asked cannot be done in the enemy's turn.
       isPast={!isTurn && standing.end === null}
-      inHand={doing.unit?.unit}
+      inHand={doing.unit ? `${doing.unit.position.x},${doing.unit.position.y}` : undefined}
       standing={standing}
     />
   );

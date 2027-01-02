@@ -79,9 +79,7 @@ it("goes back to the morning the open goal began, and plays the first day's scri
   game.tryAgain();
   expect(runner.returnLesson).toHaveBeenLastCalledWith(5);
   expect(play.standing).toMatchObject({ met: 1, end: null });
-  // A report of the board left behind is not heard, and no order is given until the other stands.
-  await rest(8, { day: 2, outcome: "lost" });
-  expect(play.standing.end).toBeNull();
+  // No order is given until the board stands there again.
   await game.order(order(3));
   expect(runner.rejectPendingCommand).toHaveBeenCalledTimes(1);
   await rest(5, { day: 2 });

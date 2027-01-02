@@ -462,6 +462,8 @@ export function LocalBoard({
             />
             {dockEnd}
           </>
+        ) : isOver && pageKey ? (
+          <DockSlots end={null} main={pageKey} middle={null} />
         ) : (
           <WaitCell>
             {failure || engineFailure

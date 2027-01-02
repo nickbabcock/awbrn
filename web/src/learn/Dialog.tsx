@@ -30,7 +30,7 @@ export function Dialog({
   isPast,
   standing,
 }: {
-  /** The unit in hand. To pick one up, as to hear something new, brings the box back to now. */
+  /** Where the unit in hand stands. To pick one up, as to hear something new, brings the box back to now. */
   inHand: string | undefined;
   /** What was said is over, and steps back. */
   isPast: boolean;

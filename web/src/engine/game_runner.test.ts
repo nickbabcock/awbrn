@@ -1510,6 +1510,7 @@ describe("GameRunner camera", () => {
 
     // Told on a board its page already holds, so only the load forgets it.
     runner.claimBoard(seat);
+    opens();
     hear(lastSent(), [
       power,
       {
@@ -1529,8 +1530,10 @@ describe("GameRunner camera", () => {
     };
     expect(Object.values(left())).not.toContain(null);
     await open(runner);
-    // The board on screen stays as it was until the next opens.
+    // The board on screen stays as it was until the next opens, and a lesson left says no more.
+    hear(lastSent() - 1, [{ type: "LessonReport", position: 2 } as GameEvent]);
     expect(Object.values(left())).not.toContain(null);
+    expect(left().lesson?.position).toBe(1);
     opens();
     expect(left()).toEqual({
       moment: null,

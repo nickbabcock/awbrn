@@ -1059,7 +1059,8 @@ export class GameRunner {
         break;
       }
       case "LessonReport": {
-        useGameStore.getState().actions.setLesson(event);
+        // A board on its way means this is of the last.
+        if (this.waiting.size === 0) useGameStore.getState().actions.setLesson(event);
         break;
       }
       case "ReplayViewpointChanged": {
