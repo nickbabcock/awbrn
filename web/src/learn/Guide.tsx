@@ -4,11 +4,16 @@ import { CoFace } from "#/components/CoFace.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
 import { useAnnounce } from "#/ui/announce.ts";
 import { css } from "#styled/css";
-import { tallyOf, type Goal, type LessonFile, type Line, type Standing } from "./lesson.ts";
+import {
+  ENEMY,
+  progressOf,
+  type Goal,
+  type LessonFile,
+  type Line,
+  type Standing,
+} from "./lesson.ts";
 import { useBeat } from "./useBeat.ts";
 
-/** The one commander of the lessons who is not on the player's side. */
-export const ENEMY = "olaf";
 export const armyOf = (who: string) => (who === ENEMY ? "bm" : "os");
 export const nameOf = (who: string) => coRoster.find(({ key }) => key === who)?.displayName ?? who;
 
@@ -62,9 +67,15 @@ export function standingWords({ log }: Standing) {
   };
 }
 
-/** How many times `who` has spoken. */
-export const spokenBy = (who: string, { log }: Standing) =>
-  log.filter((lines) => lines.some((line) => line.who === who)).length;
+/**
+ * What stands to be read, in the order it was said. Where the enemy alone spoke last, what our
+ * side said before stays: it may still be to do.
+ */
+export function standingVoices(standing: Standing): readonly Line[] {
+  const last = standing.log.at(-1) ?? [];
+  const { far, near } = standingWords(standing);
+  return far.length < last.length ? last : [...near, ...far];
+}
 
 function useAnnounceLines(lines: readonly Line[]) {
   const announce = useAnnounce();
@@ -102,7 +113,7 @@ export function GoalLine({
   const isWon = end === "won";
   const isMet =
     met > shown && happened.some(({ id, type }) => type === "goal" && id === goals[shown]?.id);
-  // One too late, or taken back, gives its place at once.
+  // One too late, or started again, gives its place at once.
   if (met !== shown && !isMet && !isWon) setShown(met);
   useBeat(isMet && !isWon, FILLED_MS, () => setShown(met));
   const goal = goals[isWon ? goals.length - 1 : shown];
@@ -111,16 +122,10 @@ export function GoalLine({
   // The last goal was not met, and its place is kept so the board stays where it is.
   const isRout = standing.said["win-rout"] !== undefined;
   // A match won another way leaves what was counted short.
-  const tally = isWon
-    ? null
-    : [goal.when, ...(goal.when?.all ?? [])]
-        .map((when) => when && tallyOf(when, standing))
-        .find((counted) => counted && counted.of > 1);
+  const tally = isWon ? null : progressOf(goal, standing);
   return (
     <p className={css(styles.goal, isRow && styles.goalRow, isRout && styles.goalHidden)}>
-      <span className={css(styles.goalWord)}>
-        Goal{tally ? ` ${Math.min(tally.done, tally.of)}/${tally.of}` : ""}
-      </span>
+      <span className={css(styles.goalWord)}>Goal{tally ? ` ${tally.done}/${tally.of}` : ""}</span>
       <b className={css(styles.goalText, isRow && styles.goalTextRow)}>
         {goal.text}
         {isFilled ? (

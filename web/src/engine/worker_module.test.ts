@@ -109,7 +109,7 @@ describe("createGame", () => {
   it.each(["frame", "error", "unhandledrejection"])(
     "stops the loop and tells the page when the engine crashes in a %s",
     async (where) => {
-      fakeEngine("pixi");
+      const made = fakeEngine("pixi");
       const backend = fakeBackend();
       const told: BoardNews[] = [];
       const { tick, uncaught } = await start({ mode: "pixi", pixi }, (news) => told.push(news));
@@ -121,17 +121,29 @@ describe("createGame", () => {
         throw other;
       });
       expect(tick).toThrow(other);
-      uncaught.get("error")!({ error: other });
+      const preventDefault = vi.fn();
+      uncaught.get("error")!({ error: other, preventDefault });
+      expect(preventDefault).not.toHaveBeenCalled();
       expect(told).toEqual([]);
 
       const trap = new WebAssembly.RuntimeError("unreachable");
       if (where === "frame") {
         update.mockImplementationOnce(() => {
+          (made[0]![5] as (message: string) => void)("panicked at board.rs:12:5");
           throw trap;
         });
         expect(tick).toThrow(trap);
-      } else uncaught.get(where)!({ error: trap, reason: trap });
-      expect(told).toEqual([{ crashed: true }]);
+      } else uncaught.get(where)!({ error: trap, reason: trap, preventDefault });
+      expect(preventDefault).toHaveBeenCalledTimes(where === "error" ? 1 : 0);
+      expect(told).toEqual([
+        {
+          crashed: {
+            // A trap that is no panic, as running out of stack, has only its own words.
+            message: where === "frame" ? "panicked at board.rs:12:5" : "RuntimeError: unreachable",
+            stack: trap.stack,
+          },
+        },
+      ]);
       update.mockClear();
       tick();
       expect(update).not.toHaveBeenCalled();

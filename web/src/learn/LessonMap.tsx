@@ -9,8 +9,8 @@ import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { css } from "#styled/css";
-import { ENEMY, Speaker, Speech, standingWords } from "./Guide.tsx";
-import { lastTile, momentOf, type At, type LessonFile, type Standing } from "./lesson.ts";
+import { Speaker, Speech, standingWords } from "./Guide.tsx";
+import { ENEMY, lastTile, momentOf, type At, type LessonFile, type Standing } from "./lesson.ts";
 import { LESSONS, nextLesson, REGIONS } from "./lessons.ts";
 import picture from "./map.png?url";
 import { Wave } from "./Wave.tsx";
@@ -30,10 +30,13 @@ export interface Victory {
 
 /** The nine lessons as nine regions of one map: red once won, blue until then. */
 export function LessonMap({
+  isBack,
   onStart,
   taken,
   won,
 }: {
+  /** The player comes from a lesson. */
+  isBack: boolean;
   onStart: (lesson: LessonFile) => void;
   taken: readonly string[];
   /** The lesson the player comes from, if they won it. */
@@ -58,8 +61,8 @@ export function LessonMap({
 
   // The board that had the focus is gone.
   useEffect(() => {
-    if (won) mapRef.current?.focus();
-  }, [won]);
+    if (isBack) mapRef.current?.focus();
+  }, [isBack]);
   // Their picture is there when the next lesson opens.
   useEffect(() => {
     new Image().src = getCoFullArt(selected.speaker)?.url ?? "";

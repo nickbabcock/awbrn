@@ -17,6 +17,7 @@ import { Route as ModerationRouteImport } from './routes/moderation'
 import { Route as PlannerRouteImport } from './routes/planner'
 import { Route as RankedRouteImport } from './routes/ranked'
 import { Route as ReplayRouteImport } from './routes/replay'
+import { Route as ApiCrashReportsRouteImport } from './routes/api/crash-reports'
 import { Route as MapsIndexRouteImport } from './routes/maps/index'
 import { Route as MapsMapIdRouteImport } from './routes/maps/$mapId'
 import { Route as MapsNewRouteImport } from './routes/maps/new'
@@ -72,6 +73,11 @@ const RankedRoute = RankedRouteImport.update({
 const ReplayRoute = ReplayRouteImport.update({
   id: '/replay',
   path: '/replay',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCrashReportsRoute = ApiCrashReportsRouteImport.update({
+  id: '/api/crash-reports',
+  path: '/api/crash-reports',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MapsIndexRoute = MapsIndexRouteImport.update({
@@ -166,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
+  '/api/crash-reports': typeof ApiCrashReportsRoute
   '/maps/$mapId': typeof MapsMapIdRoute
   '/maps/new': typeof MapsNewRoute
   '/matches/$matchId': typeof MatchesMatchIdRoute
@@ -192,6 +199,7 @@ export interface FileRoutesByTo {
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
+  '/api/crash-reports': typeof ApiCrashReportsRoute
   '/maps/$mapId': typeof MapsMapIdRoute
   '/maps/new': typeof MapsNewRoute
   '/matches/$matchId': typeof MatchesMatchIdRoute
@@ -219,6 +227,7 @@ export interface FileRoutesById {
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
+  '/api/crash-reports': typeof ApiCrashReportsRoute
   '/maps/$mapId': typeof MapsMapIdRoute
   '/maps/new': typeof MapsNewRoute
   '/matches/$matchId': typeof MatchesMatchIdRoute
@@ -247,6 +256,7 @@ export interface FileRouteTypes {
     | '/planner'
     | '/ranked'
     | '/replay'
+    | '/api/crash-reports'
     | '/maps/$mapId'
     | '/maps/new'
     | '/matches/$matchId'
@@ -273,6 +283,7 @@ export interface FileRouteTypes {
     | '/planner'
     | '/ranked'
     | '/replay'
+    | '/api/crash-reports'
     | '/maps/$mapId'
     | '/maps/new'
     | '/matches/$matchId'
@@ -299,6 +310,7 @@ export interface FileRouteTypes {
     | '/planner'
     | '/ranked'
     | '/replay'
+    | '/api/crash-reports'
     | '/maps/$mapId'
     | '/maps/new'
     | '/matches/$matchId'
@@ -326,6 +338,7 @@ export interface RootRouteChildren {
   PlannerRoute: typeof PlannerRoute
   RankedRoute: typeof RankedRoute
   ReplayRoute: typeof ReplayRoute
+  ApiCrashReportsRoute: typeof ApiCrashReportsRoute
   MapsMapIdRoute: typeof MapsMapIdRoute
   MapsNewRoute: typeof MapsNewRoute
   MatchesMatchIdRoute: typeof MatchesMatchIdRoute
@@ -400,6 +413,13 @@ declare module '@tanstack/react-router' {
       path: '/replay'
       fullPath: '/replay'
       preLoaderRoute: typeof ReplayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/crash-reports': {
+      id: '/api/crash-reports'
+      path: '/api/crash-reports'
+      fullPath: '/api/crash-reports'
+      preLoaderRoute: typeof ApiCrashReportsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/maps/': {
@@ -526,6 +546,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlannerRoute: PlannerRoute,
   RankedRoute: RankedRoute,
   ReplayRoute: ReplayRoute,
+  ApiCrashReportsRoute: ApiCrashReportsRoute,
   MapsMapIdRoute: MapsMapIdRoute,
   MapsNewRoute: MapsNewRoute,
   MatchesMatchIdRoute: MatchesMatchIdRoute,

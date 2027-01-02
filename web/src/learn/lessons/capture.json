@@ -1,9 +1,9 @@
 {
   "id": "capture",
-  "region": "Capture",
+  "region": "Money",
   "title": "Mill town",
   "speaker": "sami",
-  "brief": "These cities don't belong to anybody yet. Let's change that!",
+  "brief": "Nell taught you to capture. I'll show you what it pays for!",
   "setup": {
     "map": {
       "map_format": 1,
@@ -171,18 +171,21 @@
       }
     }
   ],
-  "marks": [
-    {
-      "unit": 6,
-      "tile": [5, 4]
-    }
-  ],
+  "marks": [],
   "goals": [
     {
       "id": "town",
-      "text": "Own three cities and build a unit",
+      "text": "Build 2 units and own 3 cities",
       "when": {
         "all": [
+          {
+            "seen": {
+              "type": "player-changed",
+              "turn": "red",
+              "reason": "unit-production"
+            },
+            "times": 2
+          },
           {
             "own": [
               [5, 4],
@@ -193,58 +196,23 @@
               [11, 6]
             ],
             "atLeast": 3
-          },
-          {
-            "seen": {
-              "type": "player-changed",
-              "turn": "red",
-              "reason": "unit-production"
-            }
           }
         ]
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "Send each foot soldier to a different city, with the Tanks in front. Then build at the Base!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "Send an Infantry to capture the marked city. Then select our empty Base and build a unit."
-            }
-          ],
-          "mark": [5, 1]
-        }
-      ]
+      "ask": {
+        "who": "sami",
+        "text": "Build at our Base whenever it's empty, and send soldiers to capture three cities."
+      },
+      "at": [[3, 7]]
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "Tanks clear the road, and a foot soldier captures. Send both to Olaf's headquarters!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sami",
-              "text": "The marked building is Olaf's headquarters. A healthy Infantry captures it in two days."
-            }
-          ],
-          "mark": [10, 0]
-        }
-      ]
+      "at": [[10, 0]],
+      "ask": {
+        "who": "sami",
+        "text": "Send a foot soldier to Olaf's marked headquarters, with Tanks in front, and choose Capture."
+      }
     }
   ],
   "moments": [
@@ -257,7 +225,7 @@
         [
           {
             "who": "sami",
-            "text": "Cities pay us every day! Move the marked Infantry onto the city ahead and choose Capture."
+            "text": "We have 2,000, so let's go shopping! Select our marked Base and build an Infantry for 1,000."
           },
           {
             "who": "nell",
@@ -280,7 +248,7 @@
         [
           {
             "who": "sami",
-            "text": "That soldier's hurt, so capturing takes longer. Keep choosing Capture until it's done!"
+            "text": "That soldier's hurt, so capturing takes longer. Commandos never quit! Keep choosing Capture!"
           }
         ]
       ]
@@ -298,7 +266,7 @@
         [
           {
             "who": "sami",
-            "text": "Capture started! Choose it again tomorrow. If the soldier leaves, the count starts over."
+            "text": "Remember, if that soldier leaves, the count starts over. Guard them with a Tank!"
           }
         ]
       ]
@@ -334,7 +302,32 @@
         [
           {
             "who": "sami",
-            "text": "Our Base builds units! Select it while it's empty, and pick one we can afford."
+            "text": "Is our Base empty? Then select it and build somebody. Money can't fight!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "room",
+      "when": {
+        "all": [
+          {
+            "day": 2
+          },
+          {
+            "units": {
+              "army": "red",
+              "in": [3, 7, 3, 7]
+            },
+            "min": 1
+          }
+        ]
+      },
+      "say": [
+        [
+          {
+            "who": "sami",
+            "text": "Our Base and headquarters paid us 2,000! Move our new unit off the Base, and build again."
           }
         ]
       ]
@@ -356,7 +349,7 @@
         [
           {
             "who": "sami",
-            "text": "City captured! It pays us 1,000 every morning. Let's own three!"
+            "text": "City captured! That's 1,000 more every day. A Tank costs 7,000, so let's own three cities!"
           }
         ]
       ]
@@ -374,7 +367,13 @@
         [
           {
             "who": "sami",
-            "text": "Reinforcements! It can act tomorrow. Move it off the Base then, so we can build again."
+            "text": "Reinforcements! It can act tomorrow. Now capture cities: each one pays us 1,000 every day!"
+          }
+        ],
+        [
+          {
+            "who": "sami",
+            "text": "Another new face! I learn everyone's name. Keep the Base busy, and save up for a Tank."
           }
         ]
       ]
@@ -388,7 +387,7 @@
         [
           {
             "who": "sami",
-            "text": "Three cities! Now capture Olaf's headquarters, and we win at once."
+            "text": "Three cities! Now the real mission: capture Olaf's marked headquarters, and we win at once!"
           }
         ]
       ]
@@ -464,7 +463,7 @@
         [
           {
             "who": "sami",
-            "text": "Still a Tank! Send an Infantry or a Mech. Andy asks me this every time."
+            "text": "A Tank can't capture. But if it stands on Olaf's Base, he can't build there. Clever, no?"
           }
         ]
       ]
@@ -499,7 +498,7 @@
         [
           {
             "who": "sami",
-            "text": "Olaf won this round. Next time, leave somebody near our headquarters."
+            "text": "Olaf won this round. I should have posted a guard! Leave somebody near our headquarters."
           }
         ],
         [
@@ -522,18 +521,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "sami",
-            "text": "That order is undone. Carry on, soldier!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

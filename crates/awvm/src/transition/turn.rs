@@ -625,36 +625,12 @@ fn supply_from_adjacent_transports(
             .units
             .get(source_id)
             .expect("supply source remains on board");
-        let source_position = board_position(source).expect("supply source remains on board");
-        let source_owner = source.owner;
-        let source_team = next.player(incoming.seat).team.clone();
-        let supply_targets = ruleset::profile(source.kind)
+        let targets = ruleset::profile(source.kind)
             .supply
             .ok_or(ExecuteError::UnsupportedRuleset)?
             .targets;
-        let mut target_ids: Vec<_> = next
-            .units
-            .iter()
-            .filter(|unit| {
-                unit.id != source_id
-                    && supply_target_eligible(
-                        next,
-                        source_owner,
-                        &source_team,
-                        unit.owner,
-                        supply_targets,
-                    )
-                    && board_position(unit).is_some_and(|position| {
-                        position.x.abs_diff(source_position.x)
-                            + position.y.abs_diff(source_position.y)
-                            == 1
-                    })
-            })
-            .map(|unit| unit.id)
-            .collect();
-        target_ids.sort();
         let mut changed = Vec::new();
-        for target_id in target_ids {
+        for target_id in transport::adjacent_supply_set(next, source_id, targets) {
             resupplied.insert(target_id);
             let target = next
                 .units

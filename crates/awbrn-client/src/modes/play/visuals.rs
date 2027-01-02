@@ -12,7 +12,7 @@ use crate::features::event_bus::{DestinationRefused, EventSink, RefusalReason, U
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
 use crate::features::whole_map::WholeMapOutline;
 use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece, CourseFade};
-use crate::visuals::animation::UnitPathAnimation;
+use crate::visuals::animation::{StillBoard, UnitPathAnimation};
 use crate::visuals::board_frame::BoardFrame;
 use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowLook, CourseArrowSpriteKind, build_course_arrow_spawns,
@@ -734,12 +734,12 @@ fn reticle_breathes_out(elapsed_seconds: f32) -> bool {
 
 pub(crate) fn animate_attack_target_reticle(
     time: Res<Time>,
-    reduced_motion: Option<Res<ReducedMotion>>,
+    still_board: Option<Res<StillBoard>>,
     mut quarters: Query<(&ReticleQuarter, &mut Transform)>,
 ) {
-    // Still, a reticle is whole: the at-rest step is the art as drawn.
-    let out = !reduced_motion.is_some_and(|reduced| reduced.0)
-        && reticle_breathes_out(time.elapsed_secs());
+    // On a still board a reticle is whole: the at-rest step is the art as drawn.
+    let out =
+        !still_board.is_some_and(|still| still.0) && reticle_breathes_out(time.elapsed_secs());
     let step = if out { TARGET_RETICLE_BREATH } else { 0.0 };
     for (quarter, mut transform) in &mut quarters {
         let translation = quarter.rest + (quarter.outward * step).extend(0.0);
@@ -1569,8 +1569,8 @@ mod tests {
         }
         assert_eq!(advance(&mut app, 0.6), rest, "and back in");
 
-        app.insert_resource(ReducedMotion(true));
-        assert_eq!(advance(&mut app, 0.6), rest, "still under reduced motion");
+        app.insert_resource(StillBoard(true));
+        assert_eq!(advance(&mut app, 0.6), rest, "still on a still board");
     }
 
     /// A hurt unit aiming from another tile, and its hurt target, both keep

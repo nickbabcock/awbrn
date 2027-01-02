@@ -1,3 +1,5 @@
+import type { CrashEvent } from "./crash_report.ts";
+
 /**
  * Failures with nobody to tell: an alarm, a publish handed to `waitUntil`, a
  * notification. Each is one object with a fixed `event`, which Workers Logs
@@ -8,6 +10,7 @@
  * it was given, so do not report a query that carries one of those.
  */
 export type FailureEvent =
+  | CrashEvent
   | "match.ai_turn_eased"
   | "match.ai_turn_failed"
   | "match.alarm_failed"

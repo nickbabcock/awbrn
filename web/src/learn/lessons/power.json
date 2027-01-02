@@ -248,28 +248,18 @@
           "turn": "red"
         }
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Press Hyper Repair! Every hurt unit gets up to 2 HP back, and every unit hits harder."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Use Hyper Repair now, or keep fighting until Hyper Upgrade is ready. It fixes up to 5 HP."
-            }
-          ]
-        }
-      ]
+      "ask": {
+        "who": "andy",
+        "text": "Press the power button! Hyper Repair gives every unit up to 2 HP back!"
+      }
     },
     {
       "id": "tower",
-      "text": "Capture a Com Tower to hit harder",
+      "text": "Capture a Com Tower",
+      "at": [
+        [9, 2],
+        [8, 7]
+      ],
       "when": {
         "own": [
           [9, 2],
@@ -277,48 +267,19 @@
         ],
         "atLeast": 1
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "There's a Com Tower in the north and one in the south. Capture one, just like a city!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "andy",
-              "text": "Move a foot soldier onto the marked Com Tower and choose Capture each day until it's ours."
-            }
-          ],
-          "mark": [8, 7]
-        }
-      ]
+      "ask": {
+        "who": "max",
+        "text": "Send a foot soldier to a marked Com Tower and choose Capture!"
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "max",
-              "text": "Fighting fills the meter again. Use your next power on the day you attack!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "max",
-              "text": "The marked building is Olaf's headquarters! Clear it with Tanks, then send a foot soldier."
-            }
-          ],
-          "mark": [12, 1]
-        }
-      ]
+      "at": [[12, 1]],
+      "ask": {
+        "who": "max",
+        "text": "Capture Olaf's marked headquarters! Short of units? Build more at our Base!"
+      }
     }
   ],
   "moments": [
@@ -331,7 +292,7 @@
         [
           {
             "who": "andy",
-            "text": "Everybody's banged up! Press Hyper Repair, and every unit gets up to 2 HP back!"
+            "text": "Everybody's banged up! Press the power button! Hyper Repair gives every unit up to 2 HP back!"
           }
         ]
       ]
@@ -361,7 +322,11 @@
         [
           {
             "who": "andy",
-            "text": "Woohoo! Up to 2 HP back for everyone! And we hit harder until our next turn!"
+            "text": "Woohoo, HP back! Until tomorrow, we also hit 10 percent harder and take less damage!"
+          },
+          {
+            "who": "max",
+            "text": "Next, a marked Com Tower! Capture one, and all our units attack 10 percent harder!"
           }
         ]
       ]
@@ -375,35 +340,66 @@
         [
           {
             "who": "andy",
-            "text": "That's the BIG one! Up to 5 HP back, one more space to move, and we hit harder!"
+            "text": "That's the BIG one! Up to 5 HP back, 1 more space to move, and we hit 20 percent harder!"
+          },
+          {
+            "who": "max",
+            "text": "Next, a marked Com Tower! Capture one, and all our units attack 10 percent harder!"
           }
         ]
       ]
     },
     {
-      "id": "climb",
+      "id": "save",
       "when": {
-        "goal": "power"
+        "all": [
+          {
+            "goal": "power"
+          },
+          {
+            "day": 2
+          }
+        ]
       },
       "say": [
         [
           {
             "who": "andy",
-            "text": "Let's capture a Com Tower! With one, all our units attack 10 percent harder."
+            "text": "3 stars pay for Hyper Repair. All 6 pay for Hyper Upgrade, and that's up to 5 HP back!"
+          },
+          {
+            "who": "max",
+            "text": "Each time you use one, the next costs more. So wait until lots of units are hurt!"
           }
         ]
       ]
     },
     {
-      "id": "dearer",
+      "id": "fell",
       "when": {
-        "goal": "power"
+        "seen": {
+          "type": "unit-removed",
+          "of": "red",
+          "reason": ["combat", "combat-counter"]
+        }
       },
       "say": [
         [
           {
+            "who": "andy",
+            "text": "Oh no, we lost a unit! I can't fix that. Use a power while they're only hurt!"
+          }
+        ],
+        [
+          {
             "who": "max",
-            "text": "Each time you use a power, the next one costs more. So wait until lots of units need it!"
+            "text": "Nobody does that to my team! Pull the hurt ones back, and then hit 'em together!"
+          }
+        ],
+        [
+          {
+            "who": "andy",
+            "text": "We're losing too many! Let's pull back and build new units before we go out again!"
           }
         ]
       ]
@@ -417,7 +413,7 @@
         [
           {
             "who": "olaf",
-            "text": "I have a power meter too! When mine is ready, it will SNOW!"
+            "text": "My Tanks are coming! And when MY power meter is full, it will SNOW!"
           }
         ]
       ]
@@ -435,7 +431,7 @@
         [
           {
             "who": "andy",
-            "text": "We've got a Com Tower! All our units attack 10 percent harder now!"
+            "text": "We've got a Com Tower! Listen to it hum! All our units attack 10 percent harder now!"
           }
         ]
       ]
@@ -533,30 +529,6 @@
       ]
     },
     {
-      "id": "fell",
-      "when": {
-        "seen": {
-          "type": "unit-removed",
-          "of": "red",
-          "reason": ["combat", "combat-counter"]
-        }
-      },
-      "say": [
-        [
-          {
-            "who": "andy",
-            "text": "Oh no, we lost a unit! I can't fix that. Use a power while they're only hurt!"
-          }
-        ],
-        [
-          {
-            "who": "max",
-            "text": "Nobody does that to my team! Pull the hurt ones back, and then hit 'em together!"
-          }
-        ]
-      ]
-    },
-    {
       "id": "lost-match",
       "say": [
         [
@@ -585,18 +557,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "andy",
-            "text": "Whoa, that order's undone! The meter went back, too!"
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

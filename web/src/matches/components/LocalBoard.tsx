@@ -11,6 +11,7 @@ import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
+import { AnimationsSwitch } from "#/matches/components/AnimationsSwitch.tsx";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
 import { BoardForecast, PhoneTargets } from "#/matches/components/AttackForecast.tsx";
 import { aimedAttack, isHeldAim } from "#/matches/components/attack_forecast.ts";
@@ -31,6 +32,7 @@ import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
   DockRow,
   FLANKS_MIN,
+  FOOT_TALL,
   FullscreenKey,
   InkIconKey,
   MatchFrame,
@@ -87,9 +89,9 @@ export function LocalBoard({
   back,
   boardCount,
   dockEnd,
-  dockKeys = null,
   failure = null,
   far,
+  foot,
   goKey: pageKey,
   hasNext = true,
   isOver = false,
@@ -102,9 +104,7 @@ export function LocalBoard({
   runner,
   scoreline,
   seat,
-  stands,
   title,
-  words,
 }: {
   asks: ReturnType<typeof useAsk>;
   back: ReactNode;
@@ -112,12 +112,12 @@ export function LocalBoard({
   boardCount: number;
   /** A phone's keys after the three places of its dock. */
   dockEnd?: ReactNode;
-  /** A phone's keys where the white one stands, while there is none. */
-  dockKeys?: ReactNode;
   /** Why there is no board. */
   failure?: ReactNode;
-  /** What stands under the far army on a desktop. */
+  /** What stands under the far army, off an upright phone. */
   far?: ReactNode;
+  /** What stands under the board off an upright phone, `FOOT_TALL` high on a desktop. */
+  foot?: ReactNode;
   /** The page's own white key. */
   goKey?: ReactNode;
   /** Offers the next unit or base, as a match does. */
@@ -125,7 +125,7 @@ export function LocalBoard({
   /** No more orders are taken. */
   isOver?: boolean;
   /** The page's keys, over the near side's on a desktop. */
-  keys: ReactNode;
+  keys?: ReactNode;
   /** What an engine that failed takes with it. */
   lost: string;
   /** The page's rows of a phone's menu. */
@@ -141,14 +141,7 @@ export function LocalBoard({
   scoreline?: ReactNode;
   /** The player's own army. Without one, each army is the player's in its turn. */
   seat?: number;
-  /**
-   * Who stands at the head of each side. A guest is not the near army's commander, whose details
-   * would be a stranger's.
-   */
-  stands?: { near: ReactNode; far: ReactNode; isGuest: boolean };
   title: string;
-  /** What each of them says, under their picture. */
-  words?: { near: ReactNode; far: ReactNode };
 }) {
   const {
     canvasContainerRef,
@@ -179,6 +172,7 @@ export function LocalBoard({
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
   const tableRef = useRef<HTMLDivElement>(null);
   const layout = useTableLayout(isPhone ? tableRef : surfaceRef, boardMap, {
+    beneath: isPhone || foot === undefined ? 0 : FOOT_TALL,
     beside: isPhone ? 0 : FLANKS_MIN,
     fills: isPhone,
   });
@@ -196,7 +190,6 @@ export function LocalBoard({
     setSheetArmyId(playerId);
     setIsArmySheetOpen(true);
   };
-  const openNear = stands?.isGuest ? undefined : openArmySheet;
 
   // The board takes the keys once it is drawn.
   useEffect(() => {
@@ -319,13 +312,11 @@ export function LocalBoard({
       }
       gain={aim?.charge?.attacker}
       head={<DayHead back={back} day={roster?.day ?? null} />}
-      onOpen={openNear}
+      onOpen={openArmySheet}
       power={power}
       side="near"
-      stand={stands?.near}
       view={flanks.near}
       viewerTeam={viewerTeam}
-      words={words?.near}
     >
       {near ??
         (power.armed === null ? (
@@ -356,9 +347,9 @@ export function LocalBoard({
             />
           ) : null}
           <InkIconKey
-            icon={isPhone ? IconMore : IconKeyboard}
-            label={isPhone ? "Match menu" : "Keys"}
-            onPress={isPhone ? () => setIsMenuOpen(true) : openKeysHelp}
+            icon={IconMore}
+            label="Match menu"
+            onPress={() => setIsMenuOpen(true)}
             css={matchKeyStyles.bare}
           />
         </div>
@@ -366,13 +357,11 @@ export function LocalBoard({
       onOpen={openArmySheet}
       isCrowded={flanks.others.length > 0}
       side="far"
-      stand={stands?.far}
       view={flanks.far}
       viewerTeam={viewerTeam}
-      words={words?.far}
     >
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
-      {isPhone ? null : far}
+      {far}
     </ArmySide>
   );
 
@@ -450,7 +439,7 @@ export function LocalBoard({
           <>
             <DockSlots
               end={mode === "side" || isOver ? null : endTurnKey("dock")}
-              main={goKey ?? dockKeys}
+              main={goKey}
               middle={
                 power.armed !== null ? (
                   <DockStopKey label="Cancel" onPress={power.letGo} />
@@ -463,13 +452,15 @@ export function LocalBoard({
                   <DockPowerKey
                     entry={active}
                     onArm={power.strongest ? () => power.arm(power.strongest!) : undefined}
-                    onOpen={openNear && (() => openNear(active.playerId))}
+                    onOpen={() => openArmySheet(active.playerId)}
                   />
                 )
               }
             />
             {dockEnd}
           </>
+        ) : isOver && pageKey ? (
+          <DockSlots end={null} main={pageKey} middle={null} />
         ) : (
           <WaitCell>
             {failure || engineFailure
@@ -513,6 +504,7 @@ export function LocalBoard({
             runner={runner}
           />
         }
+        foot={foot}
         fullscreenMode={fullscreenMode}
         heading={mover ? `${mover.army.name}'s turn` : title}
         label={title}
@@ -559,8 +551,19 @@ export function LocalBoard({
       />
       {buildSheet.value ? renderBuildMenu(buildSheet.value, "sheet", buildSheet.isOpen) : null}
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
-        {menu?.(() => setIsMenuOpen(false))}
-        {isFullscreenEnabled ? (
+        {isPhone ? (
+          menu?.(() => setIsMenuOpen(false))
+        ) : (
+          <MenuRow
+            icon={<IconKeyboard size={16} />}
+            label="Keys"
+            onClick={() => {
+              setIsMenuOpen(false);
+              openKeysHelp();
+            }}
+          />
+        )}
+        {isPhone && isFullscreenEnabled ? (
           <MenuRow
             icon={<IconFullScreen size={16} />}
             label={isFullscreen ? "Exit full screen" : "Full screen"}
@@ -571,6 +574,7 @@ export function LocalBoard({
             }}
           />
         ) : null}
+        <AnimationsSwitch />
       </ModalSheet>
       <ArmySheet
         hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}

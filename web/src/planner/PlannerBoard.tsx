@@ -173,7 +173,14 @@ export function PlannerBoard({
       dockEnd={<div className={css(styles.undo)}>{undoKey}</div>}
       failure={failure ? <PlannerNoBoardNotice words={failure} /> : null}
       far={
-        <div className={css({ display: "flex", flexDirection: "column" }, armyGround, styles.side)}>
+        <div
+          className={css(
+            // A phone has these in its menu.
+            { display: { base: "flex", _sideways: "none" }, flexDirection: "column" },
+            armyGround,
+            styles.side,
+          )}
+        >
           {tools}
         </div>
       }

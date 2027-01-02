@@ -39,6 +39,8 @@ description = "Build the Wasm bundle for ci"
 run = [
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-wasm --no-default-features --features draw-list",
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_wasm.wasm --out-dir ./web/src/wasm",
+    # Under the 25 MiB that the preview takes in one file.
+    "wasm-opt --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-simd -O1 ./web/src/wasm/awbrn_wasm_bg.wasm -o ./web/src/wasm/awbrn_wasm_bg.wasm",
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-server",
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
@@ -101,6 +103,14 @@ depends = ["pnpm-install"]
 dir = "web"
 run = [
     "pnpm run test"
+]
+
+[tasks."test:browser"]
+description = "Open the built site in Chrome and check that its pages and board work, after build:wasm"
+depends = ["pnpm-install"]
+dir = "web"
+run = [
+    "pnpm run test:browser"
 ]
 
 [tasks."test:awvm"]

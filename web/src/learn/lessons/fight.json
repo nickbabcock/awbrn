@@ -3,7 +3,7 @@
   "region": "Fight",
   "title": "The river crossing",
   "speaker": "nell",
-  "brief": "Olaf's army is on its way across the river. Let's meet it at the village!",
+  "brief": "Welcome to the war games! Every nation sent its best teacher, and Olaf offered to play the enemy.",
   "setup": {
     "map": {
       "map_format": 1,
@@ -221,25 +221,10 @@
           "by": "red"
         }
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Select the marked Tank. Drive it along the road until it's right beside Olaf's Infantry."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Stop your Tank on the marked tile, choose Fire, and pick the Infantry."
-            }
-          ],
-          "mark": [5, 4]
-        }
-      ]
+      "ask": {
+        "who": "nell",
+        "text": "Attack the Infantry by the bridge. Stop a Tank beside it and choose Fire."
+      }
     },
     {
       "id": "village",
@@ -253,29 +238,23 @@
         ],
         "atLeast": 2
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Only Infantry and Mechs can capture. Put each one on a city and choose Capture."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Capture the marked city with one Infantry, and the city just east with another."
-            }
-          ],
-          "mark": [2, 3]
-        }
-      ]
+      "at": [
+        [2, 3],
+        [4, 3],
+        [4, 5]
+      ],
+      "ask": {
+        "who": "nell",
+        "text": "Capture two of the marked cities. Choose Capture with the same soldier each day."
+      }
     },
     {
       "id": "bridges",
-      "text": "Hold both bridges on day 6 or later",
+      "text": "Have a unit on each bridge on day 6 or later",
+      "at": [
+        [7, 4],
+        [7, 7]
+      ],
       "when": {
         "all": [
           {
@@ -297,25 +276,10 @@
           }
         ]
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Put one unit on each of the two bridges. On day 6 or later, that wins!"
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "nell",
-              "text": "Put one unit on the marked bridge and another on the bridge north of it."
-            }
-          ],
-          "mark": [7, 7]
-        }
-      ]
+      "ask": {
+        "who": "nell",
+        "text": "On day 6, we need a unit on both bridges. Until then, fight from the cities and heal."
+      }
     }
   ],
   "moments": [
@@ -333,6 +297,23 @@
           {
             "who": "max",
             "text": "Finally! My Tank's been warmed up for an hour!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "forecast",
+      "when": {
+        "doing": {
+          "moved": true,
+          "foe": [1, 1]
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "See the numbers? First, the damage we'd do, out of 100. Take is the damage we'd get back."
           }
         ]
       ]
@@ -395,39 +376,25 @@
         [
           {
             "who": "olaf",
-            "text": "So, NELL has a new student! My whole army is coming for that village!"
+            "text": "So, NELL has a new student! HALF my army is coming! The rest cannot find their boots!"
+          },
+          {
+            "who": "nell",
+            "text": "He says that every time! If you started a capture, choose Capture again today."
           }
         ]
       ]
     },
     {
-      "id": "forecast",
+      "id": "today",
       "when": {
-        "day": 2
+        "day": 6
       },
       "say": [
         [
           {
             "who": "nell",
-            "text": "Before you Fire, look at the forecast. It shows how much each side will lose."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "hurt",
-      "when": {
-        "seen": {
-          "type": "unit-changed",
-          "of": "red",
-          "reason": "combat"
-        }
-      },
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "Oh dear, that unit is hurt! The number is its HP. With less HP, it does less damage."
+            "text": "Day 6 is here! Put one unit on each marked bridge, and we win!"
           }
         ]
       ]
@@ -446,7 +413,25 @@
         [
           {
             "who": "max",
-            "text": "Send our Mech after his Tanks! It's slow, but it hits as hard as my own Tanks do!"
+            "text": "Send our Mech after his Tanks! It's slow, but it hits Tanks as hard as our own Tank does!"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "hurt",
+      "when": {
+        "seen": {
+          "type": "unit-changed",
+          "of": "red",
+          "reason": "combat"
+        }
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "Oh dear, that unit is hurt! The number is its HP, out of 10. With less HP, it does less damage."
           }
         ]
       ]
@@ -480,7 +465,7 @@
         [
           {
             "who": "nell",
-            "text": "Two cities are ours, and hurt units heal there! Now hold both bridges on day 6 or later."
+            "text": "Two cities are ours! Fight from there, and hurt units heal. On day 6, we need both bridges!"
           }
         ]
       ]
@@ -537,6 +522,23 @@
       ]
     },
     {
+      "id": "short",
+      "when": {
+        "units": {
+          "army": "red"
+        },
+        "max": 1
+      },
+      "say": [
+        [
+          {
+            "who": "nell",
+            "text": "We're one unit short for two bridges! Destroy every unit Olaf has left, and we still win."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell",
       "when": {
         "seen": {
@@ -555,7 +557,13 @@
         [
           {
             "who": "nell",
-            "text": "That unit is gone. If you'd like another try, press Take back. I won't tell a soul!"
+            "text": "That unit is gone, but we can still win! Keep the others close together."
+          }
+        ],
+        [
+          {
+            "who": "nell",
+            "text": "Another unit gone. Pull the others back to a city and heal. There's no rush!"
           }
         ]
       ]
@@ -594,7 +602,7 @@
         [
           {
             "who": "nell",
-            "text": "Never mind the village. Let's take the river! Put one unit on each bridge."
+            "text": "Never mind the village. Be on both marked bridges on day 6, and we win!"
           }
         ]
       ]
@@ -611,18 +619,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "nell",
-            "text": "That order is undone. It's our little secret."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

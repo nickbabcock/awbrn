@@ -13,6 +13,7 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
   // Only this browser knows, so the server draws neither.
   const [taken, setTaken] = useState<readonly string[] | null>(null);
   const [victory, setVictory] = useState<Victory | null>(null);
+  const [isBack, setIsBack] = useState(false);
   const lesson = lessonById(lessonId);
 
   const arrive = useEffectEvent(async () => {
@@ -26,7 +27,9 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
 
   // However a lesson is opened, the last victory is over.
   useEffect(() => {
-    if (lesson) setVictory(null);
+    if (!lesson) return;
+    setVictory(null);
+    setIsBack(true);
   }, [lesson]);
 
   const start = ({ id }: LessonFile) => void navigate({ search: { lesson: id } });
@@ -45,5 +48,5 @@ export function LearnPage({ lessonId }: { lessonId?: string }) {
       />
     );
   }
-  return <LessonMap onStart={start} taken={taken} won={victory} />;
+  return <LessonMap isBack={isBack} onStart={start} taken={taken} won={victory} />;
 }

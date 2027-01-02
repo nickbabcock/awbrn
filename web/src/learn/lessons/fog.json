@@ -155,25 +155,10 @@
           "byKind": "artillery"
         }
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Artillery shoots three spaces but sees only one. Another unit has to find the enemy first."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Move an Infantry onto the marked mountain. Then Fire the Artillery without moving it."
-            }
-          ],
-          "mark": [2, 3]
-        }
-      ]
+      "ask": {
+        "who": "sonja",
+        "text": "Climb the mountain with an Infantry to find an enemy. Then Fire the Artillery from where it is."
+      }
     },
     {
       "id": "wood",
@@ -186,48 +171,19 @@
         },
         "times": 3
       },
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Look with one unit, then shoot with another. Send a foot soldier up to the trees."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Put a foot soldier on the marked tile and another two spaces south. Keep the Artillery behind."
-            }
-          ],
-          "mark": [4, 3]
-        }
-      ]
+      "ask": {
+        "who": "sonja",
+        "text": "They're coming to us. Put foot soldiers in front to spot them, and the Artillery behind."
+      }
     },
     {
       "id": "hq",
       "text": "Capture Olaf's headquarters",
-      "hints": [
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Send the Recon first. It sees five spaces, more than any other unit we have."
-            }
-          ]
-        },
-        {
-          "say": [
-            {
-              "who": "sonja",
-              "text": "Bring a foot soldier to the marked headquarters. Watch for an Artillery hidden nearby."
-            }
-          ],
-          "mark": [12, 1]
-        }
-      ]
+      "at": [[12, 1]],
+      "ask": {
+        "who": "sonja",
+        "text": "Look before you move, and get a foot soldier to Olaf's marked headquarters to Capture it."
+      }
     }
   ],
   "moments": [
@@ -240,7 +196,7 @@
         [
           {
             "who": "sonja",
-            "text": "Fog hides enemies until we get close. Infantry sees farther from a mountain, so climb!"
+            "text": "Fog hides the enemy. My studies indicate a superb view from the mountaintops, so climb!"
           }
         ]
       ]
@@ -258,7 +214,7 @@
         [
           {
             "who": "sonja",
-            "text": "An enemy Artillery! We can see it now, so ours can fire."
+            "text": "An enemy Artillery, right where I predicted! Now ours can fire."
           },
           {
             "who": "kanbei",
@@ -276,7 +232,7 @@
         [
           {
             "who": "sonja",
-            "text": "More are coming through the woods. We can't see a unit there until we're right next to it."
+            "text": "I've studied woods. Units there stay hidden until we're right beside them, and more are coming!"
           }
         ]
       ]
@@ -293,13 +249,13 @@
         [
           {
             "who": "sonja",
-            "text": "Our unit bumped into a hidden enemy, so its day is over. That's called an ambush."
+            "text": "Our unit bumped into a hidden enemy, so its day is over. My notes call that an ambush."
           }
         ],
         [
           {
             "who": "sonja",
-            "text": "Another ambush. Send the Recon first. It sees five spaces."
+            "text": "Another ambush? It's all in my notes! Send the Recon first. It sees five spaces."
           }
         ]
       ]
@@ -335,7 +291,7 @@
         [
           {
             "who": "sonja",
-            "text": "Three enemies are gone! Now capture Olaf's headquarters in the northeast."
+            "text": "Three enemies gone, and two pages of notes! Now capture Olaf's headquarters in the northeast."
           }
         ]
       ]
@@ -433,6 +389,24 @@
       ]
     },
     {
+      "id": "stranded",
+      "when": {
+        "units": {
+          "army": "red",
+          "kind": ["infantry", "mech"]
+        },
+        "max": 0
+      },
+      "say": [
+        [
+          {
+            "who": "sonja",
+            "text": "We have no soldiers left to capture with. Destroying every enemy unit also wins."
+          }
+        ]
+      ]
+    },
+    {
       "id": "fell2",
       "when": {
         "seen": {
@@ -446,7 +420,7 @@
         [
           {
             "who": "sonja",
-            "text": "We've lost more units, so let's slow down. Look with one unit, then shoot with another."
+            "text": "My data says slow down! Pull back a little, and let them walk into our Artillery."
           }
         ]
       ]
@@ -491,18 +465,7 @@
       ]
     },
     {
-      "id": "back",
-      "say": [
-        [
-          {
-            "who": "sonja",
-            "text": "That order is undone. You still remember what you saw, though. I'd call that research."
-          }
-        ]
-      ]
-    },
-    {
-      "id": "back-day",
+      "id": "again",
       "say": [
         [
           {

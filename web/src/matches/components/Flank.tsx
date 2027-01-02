@@ -46,10 +46,8 @@ export function ArmyFlank({
   say,
   side,
   isTall = side === "near",
-  stand,
   view,
   viewerTeam = null,
-  words,
 }: {
   children?: ReactNode;
   foot?: ReactNode;
@@ -64,19 +62,15 @@ export function ArmyFlank({
   isLit?: boolean;
   /** Its commander takes the height to spare: the near side, which lists the least, unless said. */
   isTall?: boolean;
-  /** Opens the army sheet (the CO, the powers, the faction picker), where there is one to open. */
-  onOpen?: () => void;
+  /** Opens the army sheet (the CO, the powers, the faction picker). */
+  onOpen: () => void;
   /** The viewer's hold on this army's power. */
   power?: ArmedPowerState;
   /** What heads the side: "Your turn". */
   say?: string | null;
   side: FlankSide;
-  /** Who stands at its head, where it is not its commander. */
-  stand?: ReactNode;
   view: ArmyView;
   viewerTeam?: number | null;
-  /** What whoever stands there says, under their picture, which takes the height it can. */
-  words?: ReactNode;
 }) {
   const { army, clock, fall } = view;
   const entry = army.entry;
@@ -91,7 +85,6 @@ export function ArmyFlank({
     : armyFigures(entry).filter(
         ({ label }) => label !== "Funds" && (hasMoney || label !== "Income"),
       );
-  const speaks = words !== undefined;
   return (
     <section
       data-army={code}
@@ -100,7 +93,7 @@ export function ArmyFlank({
     >
       <div
         data-army={code}
-        className={css(styles.head, (speaks || isTall) && styles.headGiving, {
+        className={css(styles.head, isTall && styles.headGiving, {
           backgroundColor: isOn ? "army.accent" : "army.soft",
           color: isOn ? "army.on" : "army.text",
         })}
@@ -110,7 +103,6 @@ export function ArmyFlank({
             window with no room for the picture. */}
         <button
           aria-hidden="true"
-          disabled={!onOpen}
           onClick={onOpen}
           // A press leaves the focus where it was, not on a key nobody can hear.
           onMouseDown={(event) => event.preventDefault()}
@@ -120,7 +112,6 @@ export function ArmyFlank({
             styles.stand,
             isCrowded && styles.standCrowded,
             isTall && styles.standTall,
-            speaks && styles.standSpeaking,
           )}
         >
           <span
@@ -129,15 +120,12 @@ export function ArmyFlank({
               backgroundColor: isOn ? "army.dark" : "army.wash",
             })}
           />
-          {stand ?? (
-            <CoArt
-              coKey={entry.coKey}
-              facing={side === "near" ? "right" : "left"}
-              isOut={entry.eliminated}
-            />
-          )}
+          <CoArt
+            coKey={entry.coKey}
+            facing={side === "near" ? "right" : "left"}
+            isOut={entry.eliminated}
+          />
         </button>
-        {speaks ? <div className={css(styles.words)}>{words}</div> : null}
         {say ? (
           <span aria-hidden="true" className={css(styles.say, say.length > 10 && styles.sayLong)}>
             {say}
@@ -152,14 +140,13 @@ export function ArmyFlank({
             aria-haspopup="dialog"
             aria-label={[
               `${army.name}${view.isViewer ? " (you)" : ""}`,
-              onOpen && coName(entry),
+              coName(entry),
               teamName(entry),
               isOn && !say ? "on the move" : null,
             ]
               .filter(Boolean)
               .join(", ")
-              .concat(onOpen ? ": open army details" : "")}
-            disabled={!onOpen}
+              .concat(": open army details")}
             onClick={onOpen}
             type="button"
             className={css(styles.who)}
@@ -199,7 +186,7 @@ export function ArmyFlank({
       {view.isRecordOnly || entry.eliminated ? null : (
         <PowerBlock entry={entry} gain={gain} power={power} />
       )}
-      <div className={css(styles.rest, speaks && styles.restSpeaking)}>{children}</div>
+      <div className={css(styles.rest)}>{children}</div>
       {foot ? (
         <div className={css({ display: "flex", flexDirection: "column" }, styles.foot)}>{foot}</div>
       ) : null}
@@ -216,7 +203,7 @@ export function ArmySide({
   view,
   ...flank
 }: Omit<Parameters<typeof ArmyFlank>[0], "onOpen" | "view"> & {
-  onOpen?: (playerId: number) => void;
+  onOpen: (playerId: number) => void;
   view: ArmyView | null;
 }) {
   if (view === null) {
@@ -238,9 +225,7 @@ export function ArmySide({
       </div>
     );
   }
-  return (
-    <ArmyFlank {...flank} onOpen={onOpen && (() => onOpen(view.army.entry.playerId))} view={view} />
-  );
+  return <ArmyFlank {...flank} onOpen={() => onOpen(view.army.entry.playerId)} view={view} />;
 }
 
 /** The near side's head: the way back and the day. */
@@ -511,7 +496,7 @@ const styles = {
     overflow: "hidden",
     borderStyle: "none",
     backgroundColor: "transparent",
-    cursor: { base: "pointer", _disabled: "default" },
+    cursor: "pointer",
   }),
   standCrowded: css.raw({
     blockSize: {
@@ -534,39 +519,10 @@ const styles = {
       _flankShorterRoomy: "auto",
     },
   }),
-  // The picture gives way before the words do.
+  // The picture gives way before the figures do.
   headGiving: css.raw({
     flexShrink: "1",
     minBlockSize: { base: "0", _flankShorterRoomy: "176px" },
-  }),
-  standSpeaking: css.raw({
-    flexShrink: "[9999]",
-    minBlockSize: "64px",
-    blockSize: {
-      base: "42cqh",
-      _flankWide: "42cqh",
-      _flankShort: "42cqh",
-      _flankShorterTall: "42cqh",
-      _flankShorterRoomy: "auto",
-    },
-  }),
-  words: css.raw({
-    display: "flex",
-    flexDirection: "column",
-    flexShrink: "1",
-    minBlockSize: { base: "[3lh]", _empty: "0" },
-    overflowY: "auto",
-    gap: "2",
-    // Beside the picture, where it stands at the head's end.
-    paddingInlineEnd: { _flankShorterRoomy: "[96px]" },
-    marginBlockEnd: { base: "2.5", _empty: "0" },
-    fontSize: {
-      base: "18",
-      _flankWide: "[24px]",
-      _flankShort: "16",
-      _flankShorter: "15",
-      _flankSide: "13",
-    },
   }),
   steps: css.raw({
     display: "flex",
@@ -606,7 +562,7 @@ const styles = {
     fontSize: { base: "15", _flankWide: "[19px]" },
     fontWeight: "600",
     textAlign: "start",
-    cursor: { base: "pointer", _disabled: "default" },
+    cursor: "pointer",
     outlineColor: { _focusVisible: "currentColor" },
     outlineOffset: "2px",
     outlineStyle: { base: "none", _focusVisible: "solid" },
@@ -796,8 +752,6 @@ const styles = {
     minBlockSize: "0",
     overflowY: "clip",
   }),
-  // The picture over it gives way instead.
-  restSpeaking: css.raw({ flexShrink: "0" }),
   foot: css.raw({ flexShrink: "0", gap: { base: "2.5", _flankSide: "1.5" } }),
   otherList: css.raw({
     display: "grid",

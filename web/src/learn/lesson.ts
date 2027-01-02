@@ -1,6 +1,12 @@
 import type { Lesson } from "#/engine/worker_module.ts";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import type { LessonReport, Observation, ObservedEvent, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type {
+  LessonReport,
+  Observation,
+  ObservedEvent,
+  ObservedUnitRef,
+  UnitKind,
+} from "#/wasm/awbrn_wasm.js";
 
 /*
  * What a lesson says and asks, read from the reports of its board. A lesson is a match: nothing here
@@ -27,16 +33,18 @@ export interface Condition {
   /** So many of these pipe seams are open ground. */
   broken?: readonly At[];
   atLeast?: number;
-  /** Units the player sees now. `in` is a box, corners included; `hp` is the least, out of 100. */
+  /** Units the player sees now. `in` is a box, corners included; `hp` is the least, out of 100;
+   * `aboard` is what carries them. */
   units?: {
     army: Army;
     kind?: OneOrMore<UnitKind>;
     in?: readonly [number, number, number, number];
     hp?: number;
+    aboard?: UnitKind;
   };
   min?: number;
   max?: number;
-  /** An event the player saw, `times` over. */
+  /** An event the player saw, `times` over; each of their own units counts once. */
   seen?: Seen;
   times?: number;
   /** The player has a power of this level in effect. */
@@ -88,10 +96,12 @@ export interface Goal {
   text: string;
   /** Without it, only winning the match meets it. */
   when?: Condition;
+  /** What to do for it, said again on a morning with no other word of it. */
+  ask: Line;
+  /** What it is about on the board, each marked until a unit of the player's stands there. */
+  at?: readonly At[];
   /** The last day it is worth meeting on. The next goal then takes its place. */
   by?: number;
-  /** An idea first, then the units and tiles, with one of them marked. */
-  hints: readonly { say: readonly Line[]; mark?: At }[];
 }
 
 /**
@@ -125,20 +135,18 @@ export interface LessonFile {
 /** An event, with whose units it touched, of what kind, in whose turn. */
 type Happening = Readonly<Record<string, unknown>>;
 
-/** How a lesson stands. Kept whole for each order, so an order taken back takes back what was said. */
+/** How a lesson stands. Kept whole for each morning, so to start again from one is to unsay the rest. */
 export interface Standing {
   board: Observation | null;
   /** How many goals are behind the player, met or too late, in order. */
   met: number;
-  /** How many hints the open goal has given. */
-  hinted: number;
+  /** The day the open goal began. */
+  began: number;
   happened: readonly Happening[];
   /** How often each moment spoke, and how much had happened by then. */
   said: Readonly<Record<string, { times: number; at: number }>>;
   /** What was said, oldest first. */
   log: readonly (readonly Line[])[];
-  /** Where a hint points. */
-  mark: At | null;
   /** Where the player last lost a unit, until they next end their turn. */
   fell: At | null;
   end: "won" | "lost" | null;
@@ -147,15 +155,16 @@ export interface Standing {
 export const OPENING: Standing = {
   board: null,
   met: 0,
-  hinted: 0,
+  began: 1,
   happened: [],
   said: {},
   log: [],
-  mark: null,
   fell: null,
   end: null,
 };
 
+/** The one commander of the lessons who is not on the player's side. */
+export const ENEMY = "olaf";
 /** The player's seat in every lesson. */
 export const PLAYER = 0;
 export const isPlayers = (id: unknown) => id === String(PLAYER);
@@ -193,14 +202,19 @@ export function hear(lesson: LessonFile, was: Standing, report: LessonReport): S
   if (was.board !== null && !isPlayers(was.board.turn.active_player)) {
     next = { ...next, log: [...next.log, []] };
   }
-  return late ? call(lesson, next, [`late-${late}`]) : speak(lesson, next);
+  const isMorning = next.log.length > was.log.length;
+  next = late ? call(lesson, next, [`late-${late}`]) : speak(lesson, next);
+  // A morning with nothing new from the player's side asks for the open goal again.
+  const ask = lesson.goals[next.met]?.ask;
+  return isMorning && ask && !next.log.at(-1)?.some(({ who }) => who !== ENEMY)
+    ? say(next, [...(next.log.at(-1) ?? []), ask])
+    : next;
 }
 
 const passed = (was: Standing, id: string, type: "goal" | "goal-late"): Standing => ({
   ...was,
   met: was.met + 1,
-  hinted: 0,
-  mark: null,
+  began: was.board?.turn.day ?? was.began,
   happened: [...was.happened, { type, id }],
 });
 
@@ -208,7 +222,7 @@ const isBlueLoss = ({ of, reason, type }: Happening) =>
   type === "unit-removed" && of === "blue" && /^(combat|fuel)/.test(String(reason));
 
 function end(lesson: LessonFile, was: Standing, how: "won" | "lost", ...cues: string[]): Standing {
-  return call(lesson, { ...was, end: how, mark: null }, cues);
+  return call(lesson, { ...was, end: how }, cues);
 }
 
 export const momentOf = (lesson: LessonFile, id: string) =>
@@ -261,42 +275,37 @@ export function watch(lesson: LessonFile, was: Standing, doing: Doing): Standing
   return was.end === null && isTurn ? speak(lesson, was, doing) : was;
 }
 
-/** The open goal's next hint: the idea, then where. */
-export function hint(lesson: LessonFile, was: Standing): Standing {
-  const hints = lesson.goals[was.met]?.hints ?? [];
-  const given = hints[Math.min(was.hinted, hints.length - 1)];
-  if (!given) return was;
-  return say({ ...was, hinted: was.hinted + 1, mark: given.mark ?? null }, given.say);
-}
-
-/** Back in `to`. What was said by name stays said. One order back, where a unit was lost stays marked. */
-export function takeBack(
-  lesson: LessonFile,
-  to: Standing,
-  from: Standing,
-  cue: "back" | "back-day",
-): Standing {
+/** Back in `to`, after a loss. What was said by name stays said. */
+export function startAgain(lesson: LessonFile, to: Standing, from: Standing): Standing {
   const byName = Object.entries(from.said).filter(([id]) => !momentOf(lesson, id)?.when);
   const said = { ...to.said, ...Object.fromEntries(byName) };
-  const fell = cue === "back" ? (from.fell ?? to.fell) : null;
-  return call(lesson, { ...to, said, fell, mark: null }, [cue]);
+  return call(lesson, { ...to, said, fell: null }, ["again"]);
 }
 
-/** The tile the lesson points at: a hint's, the first order's next, or where a unit was lost. */
-export function markOf(
+/** The tiles the lesson points at: the first order's next, where a unit was lost, or the goal's. */
+export function marksOf(
   lesson: LessonFile,
-  { board, fell, mark, met }: Standing,
+  { board, fell, met }: Standing,
   { menu, unit: inHand }: Doing,
-): { tile: At; isLoss?: boolean } | null {
-  if (mark) return { tile: mark };
+): readonly { tile: At; isLoss?: boolean }[] {
   for (const { unit, tile } of met === 0 && board ? lesson.marks : []) {
     const found = board!.units.find(({ ref }) => ref.type === "friendly" && ref.unit === unit);
     if (found?.action !== "ready" || found.location.type !== "board") continue;
-    if (!inHand || !isAt(found.location, inHand.position)) return { tile: found.location.position };
+    if (!inHand || !isAt(found.location, inHand.position))
+      return [{ tile: found.location.position }];
     // From there on the board shows the way itself.
-    return menu || same(found.location.position, tile) ? null : { tile };
+    return menu || same(found.location.position, tile) ? [] : [{ tile }];
   }
-  return fell ? { tile: fell, isLoss: true } : null;
+  const isHeld = (tile: At) =>
+    board?.units.some(
+      ({ location, owner }) =>
+        isPlayers(owner) && location.type === "board" && same(location.position, tile),
+    );
+  const goal = lesson.goals[met]?.at ?? [];
+  return [
+    ...(fell ? [{ tile: fell, isLoss: true }] : []),
+    ...goal.filter((tile) => !(fell && same(tile, fell))).map((tile) => ({ tile })),
+  ].filter(({ tile }) => !isHeld(tile));
 }
 
 const same = (a: At, b: At) => a[0] === b[0] && a[1] === b[1];
@@ -399,18 +408,51 @@ export function tallyOf(
   if (!seen) return null;
   const wanted = Object.entries(seen);
   const done = happened.filter((event) => wanted.every(([key, value]) => isOne(event[key], value)));
-  return { done: done.length, of: times };
+  // An enemy is known only by its tile, where another may stand later.
+  const counted = new Set(
+    done.map((event) => {
+      const unit = event.unit as ObservedUnitRef | undefined;
+      return unit?.type === "friendly" ? unit.unit : event;
+    }),
+  );
+  return { done: counted.size, of: times };
+}
+
+/** How far a goal has come, over all the parts of it that can be counted. */
+export function progressOf(
+  { when }: Goal,
+  standing: Standing,
+): { done: number; of: number } | null {
+  const counts = [when, ...(when?.all ?? [])].flatMap((part) => {
+    if (!part) return [];
+    const { min, units } = part;
+    const found = units && min && standing.board ? unitsOf(standing.board, units).length : 0;
+    return tallyOf(part, standing) ?? (min ? { done: found, of: min } : []);
+  });
+  const of = counts.reduce((sum, count) => sum + count.of, 0);
+  const done = counts.reduce((sum, count) => sum + Math.min(count.done, count.of), 0);
+  return of > 1 ? { done, of } : null;
 }
 
 const tileAt = (board: Observation, [x, y]: At) => board.board.tiles[y]?.[x];
 
 function unitsOf(board: Observation, wanted: NonNullable<Condition["units"]>) {
   return board.units.filter(({ hp, kind, location, owner }) => {
-    if (location.type !== "board" || !isOne(kind, wanted.kind)) return false;
-    if (isPlayers(owner) !== (wanted.army === "red")) return false;
-    const [x, y] = location.position;
-    const [left, top, right, bottom] = wanted.in ?? [0, 0, Infinity, Infinity];
-    if (x < left || y < top || x > right || y > bottom) return false;
+    if (!isOne(kind, wanted.kind) || isPlayers(owner) !== (wanted.army === "red")) return false;
+    if (wanted.in) {
+      if (location.type !== "board") return false;
+      const [x, y] = location.position;
+      const [left, top, right, bottom] = wanted.in;
+      if (x < left || y < top || x > right || y > bottom) return false;
+    }
+    if (wanted.aboard) {
+      const carrier = location.type === "cargo" ? location.transport : null;
+      const isAboard = board.units.some(
+        ({ kind, ref }) =>
+          kind === wanted.aboard && ref.type === "friendly" && ref.unit === carrier,
+      );
+      if (!isAboard) return false;
+    }
     const points = typeof hp === "number" ? hp : hp === "hidden" ? 0 : hp.displayed * 10;
     return points >= (wanted.hp ?? 0);
   });

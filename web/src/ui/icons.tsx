@@ -244,6 +244,15 @@ export const IconWholeMap = drawn(
   { strokeLinecap: "round", strokeLinejoin: "round" },
 );
 
+export const IconMotion = drawn(
+  "IconMotion",
+  <>
+    <circle cx="15.5" cy="12" r="5.5" />
+    <path d="M4 7.5h4.5M2.5 12H6M4 16.5h4.5" />
+  </>,
+  { strokeLinecap: "round" },
+);
+
 export const IconLog = drawn(
   "IconLog",
   <>

@@ -2,16 +2,18 @@ import { describe, expect, it } from "vitest";
 import { coRoster } from "#/co_roster.ts";
 import type { LessonReport, ObservedEvent, ObservedUnit, UnitKind } from "#/wasm/awbrn_wasm.js";
 import {
+  ENEMY,
   hear,
   holds,
-  markOf,
+  marksOf,
   OPENING,
-  takeBack,
+  progressOf,
+  startAgain,
   watch,
   type Doing,
   type LessonFile,
 } from "./lesson.ts";
-import { ENEMY, standingWords } from "./Guide.tsx";
+import { standingVoices, standingWords } from "./Guide.tsx";
 import { LESSONS } from "./lessons.ts";
 
 const red = (unit: number, kind: UnitKind, x: number, y: number, more = {}) =>
@@ -71,10 +73,15 @@ const LESSON = {
       id: "kill",
       text: "",
       when: { seen: { type: "unit-removed", of: "blue", kind: "tank" } },
-      hints: [],
     },
-    { id: "hold", text: "", by: 3, when: { day: 3, units: { army: "red" }, min: 2 }, hints: [] },
-    { id: "hq", text: "", hints: [] },
+    {
+      id: "hold",
+      text: "",
+      ask: line("hold it"),
+      by: 3,
+      when: { day: 3, units: { army: "red" }, min: 2 },
+    },
+    { id: "hq", text: "" },
   ],
   moments: [
     { id: "open", when: { start: true }, say: [[line("open")]] },
@@ -146,7 +153,7 @@ describe("a lesson's reports", () => {
     const loss = report(2, "1", [removed({ type: "friendly", unit: 2 })], { outcome: "lost" });
     const lost = hear(LESSON, killed, loss);
     expect([lost.end, texts(lost).at(-1)]).toEqual(["lost", "lost+ha"]);
-    const back = takeBack(LESSON, killed, lost, "back-day");
+    const back = startAgain(LESSON, killed, lost);
     expect([back.end, back.met]).toEqual([null, 1]);
     expect(texts(hear(LESSON, back, loss)).at(-1)).toBe("lost again");
   });
@@ -163,29 +170,73 @@ describe("a lesson's reports", () => {
     expect(texts(routed).at(-1)).toBe("routed");
   });
 
-  it("clears yesterday's words from a new day that has none", () => {
+  it("asks for the open goal again on a new day that brings no words", () => {
     const evening = hear(LESSON, killed, report(1, "1", [turn]));
     expect(standingWords(evening).near).toEqual([line("met")]);
-    expect(standingWords(hear(LESSON, evening, morning(2, [turn]))).near).toEqual([]);
+    const quiet = hear(LESSON, evening, morning(2, [turn]));
+    expect(standingVoices(quiet)).toEqual([line("hold it")]);
   });
 
   it("marks the first order, then where a unit was lost until the turn ends", () => {
     const idle: Doing = { menu: null, refused: null, unit: null };
     const inHand = { unit: "tank", position: { x: 1, y: 1 } } as const;
-    expect(markOf(LESSON, opened, idle)).toEqual({ tile: [1, 1] });
-    expect(markOf(LESSON, opened, { ...idle, unit: inHand })).toEqual({ tile: [3, 1] });
+    expect(marksOf(LESSON, opened, idle)).toEqual([{ tile: [1, 1] }]);
+    expect(marksOf(LESSON, opened, { ...idle, unit: inHand })).toEqual([{ tile: [3, 1] }]);
     // One to fire from where it stands is marked until it is in hand.
     const still = { ...LESSON, marks: [{ unit: 1, tile: [1, 1] }] } as LessonFile;
-    expect(markOf(still, opened, idle)).toEqual({ tile: [1, 1] });
-    expect(markOf(still, opened, { ...idle, unit: inHand })).toBeNull();
+    expect(marksOf(still, opened, idle)).toEqual([{ tile: [1, 1] }]);
+    expect(marksOf(still, opened, { ...idle, unit: inHand })).toEqual([]);
 
-    const lost = hear(LESSON, killed, report(1, "0", [removed({ type: "friendly", unit: 2 })]));
+    const without = { units: [START[0]!, START[2]!] };
+    const loss = [removed({ type: "friendly", unit: 2 })];
+    const lost = hear(LESSON, killed, report(1, "0", loss, without));
     const mark = { tile: [2, 1], isLoss: true };
-    expect(markOf(LESSON, lost, idle)).toEqual(mark);
-    const back = takeBack(LESSON, killed, lost, "back");
-    expect(markOf(LESSON, back, idle)).toEqual(mark);
-    expect(markOf(LESSON, hear(LESSON, back, report(1, "1", [turn])), idle)).toBeNull();
-    expect(markOf(LESSON, takeBack(LESSON, killed, lost, "back-day"), idle)).toBeNull();
+    expect(marksOf(LESSON, lost, idle)).toEqual([mark]);
+    expect(marksOf(LESSON, hear(LESSON, lost, report(1, "1", [turn])), idle)).toEqual([]);
+    expect(marksOf(LESSON, startAgain(LESSON, killed, lost), idle)).toEqual([]);
+  });
+
+  it("marks what the goal is about until the player stands there, and counts all its parts", () => {
+    const at = [
+      [1, 1],
+      [4, 1],
+    ] as const;
+    const when = {
+      all: [
+        { own: [[0, 0]] as const, atLeast: 1 },
+        { units: { army: "red" }, min: 2 },
+        { units: { army: "blue" }, max: 0 },
+      ],
+    } as const;
+    const goal = { id: "two", text: "", ask: line("ask"), at, when };
+    const two = { ...LESSON, marks: [], goals: [goal] };
+    expect(marksOf(two, opened, { menu: null, refused: null, unit: null })).toEqual([
+      { tile: [4, 1] },
+    ]);
+    expect(progressOf(goal, opened)).toEqual({ done: 2, of: 3 });
+  });
+
+  it("counts each of the player's units once, and every enemy lost on one tile", () => {
+    const tally = (units: unknown[]) =>
+      progressOf(
+        { id: "", text: "", ask: line("ask"), when: { seen: { type: "unit-removed" }, times: 3 } },
+        { ...opened, happened: units.map((unit) => removed(unit)) } as never,
+      )?.done;
+    const own = (unit: number) => ({ type: "friendly", unit });
+    expect([tally([own(1), own(1), own(2)]), tally([TANK_AT(3), TANK_AT(3)])]).toEqual([2, 2]);
+  });
+
+  it("knows who is aboard which kind of boat", () => {
+    const boats = [red(7, "black-boat", 5, 1), red(8, "lander", 6, 1)];
+    const full = (...transports: number[]) => {
+      const cargo = transports.map((transport, slot) =>
+        red(9 + slot, "infantry", 0, 0, { location: { type: "cargo", transport, slot } }),
+      );
+      const { observation: board } = report(1, "0", [], { units: [...boats, ...cargo] });
+      const when = { units: { army: "red", aboard: "black-boat" }, min: 2 } as const;
+      return holds(when, { ...opened, board });
+    };
+    expect([full(7, 8), full(7, 7)]).toEqual([false, true]);
   });
 
   it("tells a unit the boat will not take from one that is only too far away", () => {
@@ -230,16 +281,13 @@ it.each(LESSONS.map((lesson) => [lesson.id, lesson] as const))(
       "win",
       "exit",
       "lost-match",
-      "back",
+      "again",
       ...goals.flatMap(({ by, id }) => (by ? [`late-${id}`] : [])),
     ];
     expect(ids).toEqual(expect.arrayContaining(named));
     expect(new Set(ids).size).toBe(ids.length);
 
-    const spoken = [
-      ...moments.flatMap(({ say }) => say.flat()),
-      ...goals.flatMap(({ hints }) => hints.flatMap(({ say }) => say)),
-    ];
+    const spoken = [...goals.map(({ ask }) => ask), ...moments.flatMap(({ say }) => say.flat())];
     const known = coRoster.map(({ key }) => key);
     expect(spoken.filter(({ text, who }) => !text || !known.includes(who))).toEqual([]);
     expect(spoken.filter(({ text }) => text.length > 95)).toEqual([]);
